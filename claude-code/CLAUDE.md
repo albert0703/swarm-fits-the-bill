@@ -39,11 +39,3 @@ When a fact the human holds decides it (what they want, something outside the re
 
 **A proof is for the human to read.** When the human asks you to prove, show, explain or convince, the first reply walks the path from input to result step by step. Per step: what it does, in plain words; its mechanism, the reason it is right for a class of inputs, not for one case; its scope, the inputs it covers and where it stops, with what happens past that point; two examples or more, a real input picked by a stated method (random, or the human's pick) and an unusual input that could break the step, each as input -> output -> right answer, in words. Then the counts that back it, with how each set was made. A test run supports these steps and does not replace them; raw output goes in a linked file, and the reply says what it shows. If you cannot name a step's mechanism and scope, you have fixed cases, not the step: say so.
 
-**Reports.** A report, review, plan or option pick gets a plain reply that links its markdown file. The markdown document is the record that later skills and subagents read: complete, with tables, field lists and citations. When the human asks for slides, build them with the `checkpoint-deck` skill.
-
-**Skill routing.** When a request matches a skill in the session's available-skills list, load it with the `Skill` tool before acting; answer directly for a quick question or a small scoped edit. A skill once loaded governs the task until its workflow ends or the human cancels it; a follow-up that continues the same work (an objection to its design, a status question, a re-pick) stays inside it.
-
-| Request | Skill |
-|---|---|
-| PR work: a design or change to make as a PR; a commit, check, review or failing-test fix on a branch that is or will be a PR; a restack, push, or opening or updating a PR; a PR merged | `pr-pipeline` |
-| Bug, error, wrong output, outside PR work | `investigate`, unless one read-only check confirms the cause and a narrow fix (then fix it and run the focused test) |
