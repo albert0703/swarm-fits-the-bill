@@ -2,68 +2,69 @@
 
 Context management is all you need: a balance between token price, time, human load and accuracy.
 
-For a Claude Code user on one or two Max plans: enough tokens for a swarm of agents, and still a limit.
+A repo that respects your token price and your attention, where others, like superpowers or grill-me, treat one as free.
 
-A session's window says 1M tokens. By the author's observation its work stays right to about 250k: past that it makes things up more, and a call sends the history again, so a long history is paid many times. So a long job is spread over sessions, and what is built around the model has three contexts to manage: a session's window, what a called agent is given, and the human's attention.
+## Context is the price
 
-## The equation
+Context is the biggest factor in token price. A call sends the whole history again, and as the context grows, accuracy drops dramatically.
 
-A swarm pays four costs. The first is fixed, and the other three trade against one another.
+| Context | Token cost | Accuracy (MRCR, Claude Opus 5) |
+|---|---|---|
+| 128k | 0.25× | 91% |
+| 256k | 1× | 66% |
+| 512k | 4× | 43% |
+
+Token cost: by the numbers of one measured session in [CALCULATION.md](CALCULATION.md).
+
+Accuracy: the MRCR test of [Context Arena](https://contextarena.ai/), as reported in [Opus 5 and the 1M Promise](https://gabrielmoraru.com/opus-5-1m-context-window/).
+
+Context accuracy is hard to raise: the memory, GPUs and compute behind it grow only steadily, and a model provider will not give you unlimited thinking tokens or time to keep a long context accurate. A model that stays capable across a 1M window is not coming soon.
+
+Therefore, this skill gives a structure, with clean agent and task division, that lets an agent swarm run reliably at a 250k-token setting.
+
+## The cost of one task
+
+The cost of one task is its base work plus three costs that depend on how the task is run:
 
 ```math
 \text{Total Cost} = \underbrace{C_{\text{base}}(W)}_{\text{Base work}} + \underbrace{C_{\text{exec}}(N, k)}_{\text{History + re-reads + reviews}} + \underbrace{C_{\text{redo}}(A + B + C + D)}_{\text{Local + mismatch + downstream + intent redo}} + \underbrace{C_{\text{human}}(K, S, \tau)}_{\text{Switch floor + focus time}}
 ```
 
-A lever that lowers one of the three raises another. Coupled code cut into small tasks carries less history, and pays in re-reads and in mismatches. A review per small task cuts $C_{\text{redo}}$ and raises $C_{\text{exec}}$: it burns a reviewer's tokens and time per task. A question to the human per stage cuts wrong builds, and takes them out of their own work. A guess in place of the question builds to a wrong target.
+| Term | What it is |
+|---|---|
+| Base work, W | The work itself. Splitting does not change it. |
+| Execution overhead, N and k | What splitting into N agents with k compactions each adds: history carried along, files read again, reviews. |
+| Redo, A to D | Work done again: A a miss inside one piece, B two pieces that do not fit, C work built on a wrong result, D work built on a wrong reading of you. |
+| Human load, K, S and τ | Your attention: K blocks of focus, S the cost of a switch, τ your focus time. |
 
-| Term | Name | What it is |
-|---|---|---|
-| $C_{\text{base}}(W)$ | Base work | The work itself, $W$. Splitting does not change it. |
-| $C_{\text{exec}}(N, k)$ | Execution overhead | What the split adds in tokens: history carried along, files a fresh agent reads again, and checks. The costly check is a review: a reviewer is one of the $N$ agents, so a review added raises this term. $k$ is the compactions of a session. |
-| $A$ | Local redo | A miss inside one piece, which its author fixes. Cheap. |
-| $B$ | Mismatch redo | The work of two agents does not fit together. |
-| $C$ | Downstream redo | Later work was built on a wrong result, and is redone with it. |
-| $D$ | Intent redo | Work built on a wrong reading of the human. |
-| $C_{\text{human}}(K, S, \tau)$ | Human load | The human's attention: $K$ blocks of focus, $S$ what a switch costs before they are useful again, $\tau$ their focus time. |
+Those three trade against one another across token price, accuracy, human load and time. More reviews raise accuracy but cost tokens and time; fewer questions to you lower your load but risk building the wrong thing. Lowering one alone raises another, so a good setup makes a good trade-off between them.
 
-The equation is the bill, and the designs do not come out of it. A stop in the skill was found from a failure in live work, and the equation says what the stop buys and what it pays. Time has no term in it: it shows in the clock a called agent runs on.
+Generally, if your hourly pay is 10 to 100 USD, A and B redo is not worth your time, and C and D redo is. If you are curious and want to see the calculation, see [`CALCULATION.md`](CALCULATION.md) or run `node calculate.mjs`.
 
-The equation in numbers is a script you can run:
+## The approach
 
-```
-node calculate.mjs
-```
+1. **Divide by limits.** Build the structure in advance to fit each session's context, instead of giving a session a token count to guess how much it can hold and hoping the model provider saves tokens for you.
+2. **Guard the costly C and D mistakes.** A wrong result or a wrong reading of you is caught before work builds on it.
+3. **Decide, don't babysit.** Sessions solve what they can and bring you what is yours to decide.
 
-It asks your pay and prints what an hour of you is worth in tokens, what a job costs under four setups, and which questions to you are worth their cost. [`CALCULATION.md`](CALCULATION.md) shows its output and how a number was picked.
+## Top five designs that save the most
 
-## What the skill provides
+Percentages are of a job's token cost, by the cost equation above.
 
-Common stacks give a session a title in an org chart, or hand the human a set of commands to route. An org chart carries the price list of people, and around a model the prices run the other way: a handover starts a session from zero, a review is a new context that reads the work from its start, and the one in charge is the slowest context to reload. A set of commands leaves the routing to the human, who holds the pipeline in mind. Both treat one cost as free, the tokens or the human's attention, which is right for an author whose tokens are free.
+**1. Division by the 250k limit.** The work is divided and orchestrated to respect a session's 250k limit, how many sessions run in parallel, and how the tasks differ, with no duplication. A task's size is named in advance from the cost equation, instead of a session guessing blind and hoping the model thinks it through.
+Token price **27% lower**; time lower; human load slightly higher; accuracy higher.
 
-Here the balance is set in the structure, ahead of the work. A session is not asked to weigh cost. It gets a count it can keep: one compaction, two rounds on a finding, 30 and 60 minutes.
+**2. Self-managing sessions.** The session routes the work to the right part by itself, instead of you triggering a command per stage. A session is given the context and warnings it needs, when it needs them, and no more.
+Token price **9% lower**; time lower; human load lower.
 
-**1. A spec and a plan, kept while the work runs** ([the reasoning](harness-note/1-spec-and-plan.md)). The dearest redo is a job built to the wrong target ($D$), and the target wears away in a long chat. So it stands in two files.
+**3. Custom compaction.** A compaction stops being a second copy of the session's plan, and stops writing a false, shrunken version of your skill and rules. They stay in their files, and the summary carries what is new.
+Token price **11% lower**; time lower; human load lower; accuracy higher.
 
-- The session keeps the two files current as it works. They are not written once up front and not at the end, so a session that has just compacted reads them and goes on.
-- A requirement is not the human's words. The session rewrites what they said into a line that holds their stance, with a pointer to their message, and marks a line that is its own.
-- The plan does not run ahead of the work: a step the work has not reached stays an outline, and a finished step leaves the file.
+**4. Direction check.** The main session gathers the facts it needs, then settles the direction with you. Then a Haiku check (not built yet) detects when the work drifts from your intention, and a subagent double checks that the main session read you right and prevents the main session from overbinding it, instead of agents building on a wrong reading of you.
+Token price **40% lower**; human load higher; accuracy higher.
 
-**2. One coordination loop, with the human in it** ([the reasoning](harness-note/2-coordination-loop.md)). A cut, a check and a question are trades on the equation, so one loop in the main session makes them.
-
-- Main keeps what a few calls finish and hands the rest to a role named by its work: lead, designer, investigator, implementer, test writer, reviewer, helper. The role sets the model: the strong model where a session judges, the cheap one for mechanical work. Coupled work stays with one agent ($B$).
-- The human talks to one session, which routes the job. They type no command per stage.
-- A session first finds out what it can, then asks the human where their intention decides, early and once ($D$ against $K$ and $S$). A pick goes to the human, and work does not.
-- Checks go where a mistake multiplies ($C$, $D$): a plan is reviewed before it fans out, and a called agent holds its task against the human's own last messages. A single piece gets the cheapest check that can show it wrong, and some local redo ($A$) is accepted.
-- A called agent runs on a clock: at 30 minutes it tells its caller whether what is left ends in time or how to split it, at 60 it hands back what it has, and the rest goes out as smaller pieces.
-
-**3. What a session needs, when it needs it** ([the reasoning](harness-note/3-what-a-session-needs.md)). What sits in a session's window is paid again on a call, so a session gets what its next act needs.
-
-- A session loads the prompt for its own job when the job starts, not the full skill.
-- A caller sends an agent out from a fixed template of seven lines: a brief job, what judges it, the evidence to bring back. The caller's reasoning and its guess of the answer stay out.
-- The prompt holds the general direction. A failure seen in live work becomes a hook: it fires when a session makes that mistake, says how to do the thing right, and stays silent when the act is right.
-- A lesson enters the skill through its author's edit after a failure, not through a memory that a session writes for itself.
-
-A part's link leads to its reasoning: the other ways, with a stack that takes one, and why this skill does not. The framing the three parts share is in [`harness-note/0-common-framing.md`](harness-note/0-common-framing.md). The note is unfinished.
+**5. Work with plan files.** An orchestrator session actively maintains the plan and spec during its work, instead of guessing it at the start without the facts, or writing it at the end from memory when a long context has dropped its accuracy. So work is dispatched and handed off cleanly to subagent or recover after compact.
+Token price and time being calculated; human load lower; accuracy higher.
 
 ## Install
 
@@ -72,17 +73,11 @@ claude plugin marketplace add albert0703/affordable-agent-swarm
 claude plugin install agent-swarm@affordable-agent-swarm
 ```
 
-It needs Claude Code and Node.js on the PATH. Tried on Windows with Claude Code 2.1.325 and Node 24; macOS and Linux are not tried yet.
+Then set auto-compaction to 250k or 300k: run `/autocompact 250k` or `/autocompact 300k` in Claude Code, for each model you use.
 
-Claude Code then offers 16 options: a model and an effort per agent type, and the timer's minutes. An empty option keeps the skill's default. `TUNING.md`, which the option texts name, is not in the repository yet.
+Add [`claude-code/CLAUDE.md`](claude-code/CLAUDE.md) to your own `~/.claude/CLAUDE.md`; it tells a session when to load the skill.
 
-To check an install, run the doctor of the installed copy, which lies in `~/.claude/plugins/cache/affordable-agent-swarm/agent-swarm/0.0.2/`:
-
-```
-node skills/agent-swarm/scripts/doctor.mjs
-```
-
-It prints one line per check: `ok`, or `fault` with its fix.
+It needs Claude Code and Node.js on the PATH. To check the install, run `node skills/agent-swarm/scripts/doctor.mjs` in the plugin's folder.
 
 ## Uninstall
 
@@ -90,11 +85,9 @@ It prints one line per check: `ok`, or `fault` with its fix.
 claude plugin marketplace remove affordable-agent-swarm
 ```
 
-This removes the plugin with its marketplace. Claude Code leaves these behind: the plugin's cache copy, two empty keys in `settings.json` (`enabledPlugins`, `extraKnownMarketplaces`) and a third, `pluginConfigs`, when an option was set, two record files with no entry (`installed_plugins.json`, `known_marketplaces.json`) and an empty `marketplaces` folder. The plugin's own folder `~/.agent-swarm/` stays too: it holds the plan state of a session.
-
 ## In the repository
 
-`skills/agent-swarm/` is the skill: its text, a reference file per agent type, the hook scripts and their tests. `agents/` and `hooks/` are what Claude Code loads beside it. `claude-code/CLAUDE.md` is the author's text for a user's own `~/.claude/CLAUDE.md`; its first part says when a session loads the skill, which the plugin does not send at a session's start. The fixtures under `scripts/tests/fixtures/` are specs and plans written in earlier sessions, with names and ids replaced. Comments in the scripts name design documents, such as "the hooks design", that are not published. `harness-note/` is the author's note on the designs, for a reader who takes the method without the files. `calculate.mjs` is the equation in numbers, `calculate.test.mjs` its tests, and `CALCULATION.md` its output with how a number was picked.
+`harness-note/` explains how each design works and why the other ways lose.
 
 ## Licence
 
