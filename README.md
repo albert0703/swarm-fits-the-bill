@@ -68,18 +68,27 @@ Token price and time being calculated; human load lower; accuracy higher.
 
 ## Install
 
+It needs [Claude Code](https://code.claude.com/docs/en/setup), [Node.js](https://nodejs.org) 22 or newer and [Git](https://git-scm.com). In Claude Code, type these three lines, one at a time:
+
 ```
-claude plugin marketplace add albert0703/affordable-agent-swarm
-claude plugin install agent-swarm@affordable-agent-swarm
+/plugin marketplace add albert0703/affordable-agent-swarm
+/plugin install agent-swarm@affordable-agent-swarm
+/agent-swarm:setup
 ```
 
-Then set auto-compaction to 250k or 300k: run `/autocompact 250k` or `/autocompact 300k` in Claude Code, for each model you use.
+The third line shows what it would change in your files, asks, and then:
 
-Add [`claude-code/CLAUDE.md`](claude-code/CLAUDE.md) to your own `~/.claude/CLAUDE.md`; it tells a session when to load the skill.
+- adds a few lines to your own `~/.claude/CLAUDE.md`, from [`claude-code/CLAUDE.md`](claude-code/CLAUDE.md); they tell a session when to load the skill;
+- sets auto-compaction to 250k or 300k if you pick one, and leaves it as you have it if you do not. To set it yourself, run `/autocompact 250k` or `/autocompact 300k` for each model you use;
+- checks the install.
 
-It needs Claude Code and Node.js on the PATH. To check the install, run `node skills/agent-swarm/scripts/doctor.mjs` in the plugin's folder.
+Then start a new session and give it a job. `/agent-swarm:setup undo` puts your files back.
+
+If Claude Code does not know `/agent-swarm:setup`, type `/reload-plugins` and then the third line again.
 
 ## Uninstall
+
+Type `/agent-swarm:setup undo` in Claude Code first. Then:
 
 ```
 claude plugin marketplace remove affordable-agent-swarm
