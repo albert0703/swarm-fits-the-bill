@@ -376,7 +376,7 @@ async function replayExpected(form, agents = [], { pay = 40, there: set, lists }
   const against = { tokensUsd: base.cost * other.tokensUsd / ran.tokensUsd, time: clock * other.time / ran.time, humanLoad: other.humanLoad * level, rightAtCheckin: other.rightAtCheckin };
   for (const one of [asRan, against]) one.bill = one.tokensUsd + pay * one.humanLoad / 60;
   const [withThem, without] = side === 'skill' ? [asRan, against] : [against, asRan];
-  return { side, there, clock, cost: a.totals.cost, heldCost: held.cost, ran: asRan, other: against,
+  return { side, there, work: workOf(content, side, there), rows, clock, cost: a.totals.cost, heldCost: held.cost, ran: asRan, other: against,
     saved: { bill: without.bill - withThem.bill, tokens: without.tokensUsd - withThem.tokensUsd, time: without.time - withThem.time } };
 }
 
@@ -1455,31 +1455,54 @@ test('page-names, the replay\'s words: the folded table heads the log\'s side "W
 });
 
 /**
- * What the page lacks of the words "left a log": where the line that names the agent calls gives a count over #ticker's
- * count of agents at the end, it says how many of the calls left a log the page was given (`given`).
+ * The line of #replay, outside its folded log, that names the session's agent calls, at the session's end, and #ticker's
+ * count of agents there.
  */
-async function wrongLeft(browser, given) {
+async function callsLine(browser) {
   await setRange(browser, '#playhead', 'max');
   const { lines, ticker } = await inPage(browser, () => {
     const holders = [...document.querySelectorAll('#replay *')].filter((el) => !el.closest('#r-log') && [...el.childNodes].some((node) => node.nodeType === 3 && /agent calls?/i.test(node.textContent)));
     return { lines: [...new Set(holders.map((el) => el.closest('p, li, div, summary, td') ?? el))].map((el) => el.textContent.replace(/\s+/g, ' ').trim()), ticker: document.querySelector('#ticker')?.textContent ?? '' };
   });
-  const text = lines.join(' ');
-  const calls = Number(/(\d+) agent calls?/i.exec(text)?.[1]), agents = Number(/(\d+) agents?\b/i.exec(ticker)?.[1]);
-  if (!(calls > agents)) return [`control: the line names ${calls} agent calls and #ticker ${agents} agents: "${text}" / "${ticker}"`];
-  const said = text.split(/(?<=[.!?])\s+/).filter((sentence) => /left a log/i.test(sentence));
-  const count = new RegExp(`\\b(${given}|${['no', 'one', 'two', 'three'][given]})\\b`, 'i');
-  return said.some((sentence) => count.test(sentence)) ? [] : [`no sentence says that ${given} of the ${calls} calls "left a log", where #ticker counts ${agents} agents: "${text}"`];
+  return { text: lines.join(' '), agents: Number(/(\d+) agents?\b/i.exec(ticker)?.[1]) };
 }
 
-test('page-names, the replay\'s words: where the agent calls named are more than #ticker\'s agents, the line says how many left a log the page was given (the sample\'s 2 of 3, pinned; a dropped log\'s 1 of 3)', { skip: SKIP }, async (t) => {
-  const sample = await openPage();
-  await eventually(() => wrongLeft(sample, 2));
-  // 3 calls: one starts no agent, and of the 2 agents started the log of one is given.
-  const log = madeSessions(t, { main: grown([4_000, 16_000], 40_000, 5), agents: Array(2).fill(grown([12_000, 0], 35_000, 4)), refused: 1 });
+const COUNT_WORDS = ['no', 'one', 'two', 'three'];
+/**
+ * The number a sentence of the line gives at `phrase`: with `after` the first behind it, else (and failing that) the last
+ * before it. "of the 3 calls", with 3 = `whole`, is the number counted from, not the answer. null with no such number.
+ */
+function countAt(text, phrase, whole, after) {
+  const sentence = text.split(/(?<=[.!?])\s+/).find((one) => one.toLowerCase().includes(phrase));
+  if (sentence === undefined) return null;
+  const total = `(?:${whole}|${COUNT_WORDS[whole]})`;
+  const from = new RegExp(`\\bof\\s+(?:(?:the|its|these|those)\\s+)?${total}\\b(?:\\s+(?:agent\\s+)?(?:calls?|agents?))?|\\b${total}\\s+agent\\s+calls?\\b`, 'gi');
+  const numbers = (piece) => [...piece.replace(from, ' ').matchAll(/(?<![\d.])\b(\d+|none|no|one|two|three)\b(?![\d.]*\d)/gi)]
+    .map(([, number]) => /\d/.test(number) ? Number(number) : number.toLowerCase() === 'none' ? 0 : COUNT_WORDS.indexOf(number.toLowerCase()));
+  const at = sentence.toLowerCase().indexOf(phrase);
+  return (after ? numbers(sentence.slice(at + phrase.length))[0] : undefined) ?? numbers(sentence.slice(0, at)).at(-1) ?? null;
+}
+
+/** A dropped log of the main session with `agents` agents and `refused` more calls that start none; the logs of `logs` of the agents are given. */
+async function openCalls(t, { agents = 2, refused = 0, logs }) {
+  const log = madeSessions(t, { main: grown([4_000, 16_000], 40_000, 5), agents: Array(agents).fill(grown([12_000, 0], 35_000, 4)), refused });
   const browser = await openPage();
-  await giveLog(browser, log.paths.slice(0, 2), log.form.calls.length + log.agents[0].calls.length);
-  await eventually(() => wrongLeft(browser, 1));
+  await giveLog(browser, log.paths.slice(0, 1 + logs), [log.form, ...log.agents.slice(0, logs)].reduce((sum, one) => sum + one.calls.length, 0));
+  return browser;
+}
+
+test('page-names, the replay\'s words: where the agent calls named are more than #ticker\'s agents, the line says how many of them started an agent, in "started an agent", and holds no "left a log" (the sample\'s 2 of 3; a dropped log\'s 2 of 3 with 1 log given)', { skip: SKIP }, async (t) => {
+  // 3 calls, of which 1 starts no agent: on the sample every agent's log is there, on the dropped log one of the two.
+  for (const [name, open] of [['the sample', openPage], ['a dropped log', () => openCalls(t, { refused: 1, logs: 1 })]]) {
+    const browser = await open();             // one browser serves the pages: open each when its turn comes
+    await eventually(async () => {
+      const { text, agents } = await callsLine(browser);
+      if (agents !== 2 || !/agent calls?/i.test(text)) return [`control: ${name}: #ticker counts ${agents} agents, and the line of the calls is "${text}"`];
+      const wrong = countAt(text, 'started an agent', 3, false) === 2 ? [] : [`${name}: the line does not say that 2 of the 3 calls "started an agent": "${text}"`];
+      if (/left a log/i.test(text)) wrong.push(`${name}: the line holds "left a log": "${text}"`);
+      return wrong;
+    });
+  }
 });
 
 test('page-names, the replay\'s words: no sentence of #r-limit starts with a count of logs in lower case', { skip: SKIP }, async (t) => {
@@ -1587,4 +1610,68 @@ test('page-names #r-saved, his time: the count "you" of a dropped log follows #r
   await eventually(() => wrongYou(browser, there));
   await setCheck(browser, '#r-how input#r-there', false);
   await eventually(() => wrongYou(browser, away));
+});
+
+test('page-names, the replay\'s words: where the page was given the log of fewer agents than the calls started, the line of the calls says of how many, in "was given the log", and that the others\' tokens are "not counted"; with each agent\'s log it holds neither phrase', { skip: SKIP }, async (t) => {
+  // [the case, how its page opens, the agents started, the logs of agents the page was given]
+  const cases = [
+    ['1 call of 3 starts none, 1 log of the 2 agents', () => openCalls(t, { refused: 1, logs: 1 }), 2, 1],
+    ['each of the 2 calls starts an agent, as many as #ticker counts, 1 log', () => openCalls(t, { logs: 1 }), 2, 1],
+    ['the main log alone: each of its 3 calls starts an agent, no agent\'s log', () => openCalls(t, { agents: 3, logs: 0 }), 3, 0],
+    ['the sample: 1 call of 3 starts none, each agent\'s log there', openPage, 2, 2],
+    ['each of the 2 calls starts an agent, both logs', () => openCalls(t, { logs: 2 }), 2, 2],
+  ];
+  for (const [name, open, started, given] of cases) {
+    const browser = await open();
+    await eventually(async () => {
+      const { text, agents } = await callsLine(browser);
+      if (agents !== started || !/agent calls?/i.test(text)) return [`control: ${name}: #ticker counts ${agents} agents, and the line of the calls is "${text}"`];
+      const wrong = [];
+      if (given < started) {
+        if (countAt(text, 'was given the log', started, true) !== given) wrong.push(`${name}: the line does not say that the page "was given the log" of ${given}: "${text}"`);
+        if (!/not counted/i.test(text)) wrong.push(`${name}: the line does not say that the others' tokens are "not counted": "${text}"`);
+      } else {
+        for (const phrase of [/was given the log/i, /not counted/i]) if (phrase.test(text)) wrong.push(`${name}: the line holds "${phrase.source}": "${text}"`);
+      }
+      if (/left a log/i.test(text)) wrong.push(`${name}: the line holds "left a log": "${text}"`);
+      return wrong;
+    });
+  }
+});
+
+/** A made log without the skill whose job is one of the calculation's own runs (1M): neither side is read off a line. */
+async function logOnARun(t) {
+  const contexts = cycles(9, UNDER);
+  const { work, there } = await replayExpected(madeLog(t, { contexts }).form);
+  contexts[contexts.length - 1] += Math.round((1 - work) / (await exported('workOf'))(1, 'noskill', there) * 1e6);   // the last reply's context, to 1M of work
+  return madeLog(t, { contexts });
+}
+
+test('page-names, how it is counted: where a side is read off a line between two runs, it says "the calculation\'s runs of one session" with the two sizes, with no "its runs" and no sentence that the side is read off the line, and the sentence on the mark stays; a job on a run has none of these words', { skip: SKIP }, async (t) => {
+  const session = (await sampleModule()).sampleSession();
+  const plain = plainLog(t), onRun = await logOnARun(t);
+  // [the case, the log to drop (none: the sample), what replayExpected() reads it as, the two sizes of its line]
+  const cases = [
+    ['the sample', null, await replayExpected(session.main, Object.values(session.agents)), [0.82, 1]],
+    ['a dropped log without the skill', plain, await replayExpected(plain.form), [2, 3]],
+    ['a dropped log whose job is one of the runs', onRun, await replayExpected(onRun.form), null],
+  ];
+  for (const [name, log, expected, sizes] of cases) {
+    assert.deepEqual(['noskill', 'skill'].map((id) => expected.rows[id].lineBetween ?? null), [sizes, null], `control: ${name}: the line of each side's row, at ${expected.work}M of work`);
+    const browser = await openPage();
+    if (log) await giveLog(browser, log.path, log.replies);
+    await eventually(async () => {
+      const text = await shownText(browser, '#r-how');
+      if (!/the job in it/i.test(text)) return [`control: ${name}: #r-how does not say how it is counted: "${text}"`];
+      const own = /the calculation['’]s runs of one session/i;
+      if (!sizes) return own.test(text) ? [`${name}: #r-how speaks of runs of one session with no side read off a line: "${text}"`] : [];
+      const sentence = text.split(/(?<=[.!?])\s+/).find((one) => own.test(one));
+      const wrong = sentence === undefined ? [`${name}: #r-how does not hold "the calculation's runs of one session": "${text}"`]
+        : sizes.filter((size) => !new RegExp(`(?<![\\d.])${String(size).replace('.', '\\.')}M\\b`).test(sentence)).map((size) => `${name}: the sentence on those runs does not give ${size}M: "${sentence}"`);
+      if (/\bits runs\b/i.test(text)) wrong.push(`${name}: #r-how holds "its runs": "${text}"`);
+      if (/\bside(?: (?:with|without)(?: the)?(?: five)? designs)? is read off\b/i.test(text)) wrong.push(`${name}: #r-how still says the side is read off the line: "${text}"`);
+      if (name === 'the sample' && !/its figures extend the 5M job['’]s and are no figure of a run/i.test(text)) wrong.push(`${name}: the sentence on the mark is gone: "${text}"`);
+      return wrong;
+    });
+  }
 });
