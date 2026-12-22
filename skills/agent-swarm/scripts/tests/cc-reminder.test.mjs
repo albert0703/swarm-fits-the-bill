@@ -18,7 +18,7 @@
 // Every case runs in a folder of its own under the temp folder (made-up session id, no path or id of the machine): the hook runs in a
 // folder other than the payload's cwd, with PLAN_FILE_STATE_DIR, HOME and TEMP in the case's folder and the clock PLAN_FILE_NOW. Times in the
 // transcripts and the change times of the plan files are made up (year 2099): a message is later than a change time when its minute is higher,
-// and the plan the hook makes itself (the real clock) is older than every message.
+// and a change time of the real clock is older than every message.
 // How a case runs the code:
 //   - hook A's decision (what `plan-file.mjs` prints) is `planFileAnswer` of plan-lib.mjs, which `plan-file.mjs` runs on the payload. The cases
 //     that check what hook A prints call it in this process (outputOf), with the payload as cc-hook.mjs's `translate` gives it to the script (the
@@ -30,7 +30,7 @@
 //   - the processes run async: the cases of the file run at the same time, each in a folder of its own;
 //   - a case that calls `planFileAnswer` runs in the working folder of the test process, not in the case's `hookCwd` folder; that folder is not
 //     the payload's cwd (`proj`) either, and no case of this file puts a plan in `hookCwd`;
-//   - PLAN_FILE_CLOCK=node: the plan the hook makes gets node's local time and no powershell.exe starts (no case checks Windows's time).
+//   - PLAN_FILE_CLOCK=node: no powershell.exe starts for a local time (no case checks Windows's time).
 // Run: node --test tests\cc-reminder.test.mjs   (in skills\agent-swarm\scripts)
 import { describe, test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -53,7 +53,7 @@ const TEMPLATE = readFileSync(join(SCRIPTS, 'plan-template.md'), 'utf8');
 const REMINDER = (n, seqs) => `agent-swarm: ${n} messages of the human since your plan or a spec last changed (seq ${seqs.join(', ')}). Hold them against the plan: what he decided, corrected or asked for goes into the plan or the spec with its seq.`;
 
 // ---- today's lines (a run of the plugin before the change) --------------------------------------------------------------------------
-const PLAN_LINE = (c, { specs = [], made = false, later = false } = {}) => `Plan of this session: ${c.planPath}${made ? ' (made now)' : ''}. ${specs.length === 0 ? 'No spec beside it.' : `Specs beside it: ${specs.join(', ')}.`}${later ? ' Later plan beside it: PLAN-LATER.md.' : ''}`;
+const PLAN_LINE = (c, { specs = [], later = false } = {}) => `Plan of this session: ${c.planPath}. ${specs.length === 0 ? 'No spec beside it.' : `Specs beside it: ${specs.join(', ')}.`}${later ? ' Later plan beside it: PLAN-LATER.md.' : ''}`;
 const NOT_FILLED = 'Not filled in, PLAN.md: lines 1, 4, 10, 12, 14, 15, 16, 20, 24.'; // the blank plan of plan-template.md
 // `dump-transcript.cjs --transcript <the file of B10b>` with no --human, for the four lines of that test, as the reader printed them before the change.
 const READER_DEFAULT_BEFORE = [
@@ -395,11 +395,11 @@ test('B6a hook A, main, the blank plan of the plugin and 6 typed messages after 
   assert.equal(await outputOf(c), joinLines(PLAN_LINE(c), NOT_FILLED));
 });
 
-test('B6b hook A, main, no plan (the hook makes one) and 6 typed messages, all later than the plan it makes: the output equals today\'s', async () => {
+test('B6b hook A, main, no plan and 6 typed messages: no byte, and no plan is made', async () => {
   const c = mkCase();
   sixMessages(c);
-  assert.equal(await outputOf(c), joinLines(PLAN_LINE(c, { made: true }), NOT_FILLED));
-  assert.ok(existsSync(c.planPath), 'the plan was made by this run');
+  assert.equal(await outputOf(c), null);
+  assert.ok(!existsSync(c.planPath), 'no plan was made by this run');
 });
 
 test('B6c hook A, a lead\'s payload (agent_id and agent_type), a filled plan and 6 typed messages: the output equals today\'s (no byte)', async () => {

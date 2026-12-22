@@ -1,7 +1,14 @@
 {
   "name": "affordable-agent-swarm",
+  "description": "agent-swarm for Claude Code: a balance between token price, time, human load and accuracy, on jobs too long for one session.",
   "owner": { "name": "affordable-agent-swarm" },
   "plugins": [
-    { "name": "agent-swarm", "source": "./" }
+    {
+      "name": "agent-swarm",
+      "source": "./",
+      "description": "For a job too long for one session: it divides the job into sessions that each fit 250k tokens, settles the direction with you before work is built on it, and brings you the decisions that are yours.",
+      "author": {"name":"albert0703","url":"https://github.com/albert0703"},
+      "homepage": "https://github.com/albert0703/affordable-agent-swarm"
+    }
   ]
 }

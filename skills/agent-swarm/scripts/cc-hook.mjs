@@ -24,7 +24,8 @@
 //   out when settings.mjs cannot be loaded or read. For main, `reload` gives CC_RELOAD filled with the path of main's PLAN.md and
 //   the names of the spec files beside it (CC_RELOAD_NO_SPEC with the path alone when none stands there), found from the payload's
 //   session id and cwd by `reloadPlan` of plan-lib.mjs, which makes no file; a session with no plan, or with the plan the plugin
-//   made and nobody filled in, gets no byte. For a called agent, of this plugin or not, `reload` gives the prompt its caller sent,
+//   made and nobody filled in, gets no byte. After that text comes the end of SKILL.md (skillEnd), which Claude Code cuts from a
+//   long skill at a compaction. For a called agent, of this plugin or not, `reload` gives the prompt its caller sent,
 //   word for word from the agent's own log, or CC_PROMPT_LOST with the log's path when the log gives none that fits.
 // `summary`: a PreCompact payload gets CC_SUMMARY, or CC_SUMMARY_AGENT in a called agent, as plain text: Claude Code adds the stdout
 //   of this event to the instructions for the summary. Another event, no byte.
@@ -62,6 +63,10 @@ const RELOAD_JOIN = '\n';
 const PROMPT_JOIN = '\n\n';
 const MOMENTS_JOIN = '\n\n';
 const CONTEXT_LIMIT = 10_000; // the most characters a hook can add to the context
+// Claude Code puts back the first 5,000 tokens of a skill after a compaction (https://code.claude.com/docs/en/skills). In 6 of 82 logged
+// compactions that was 20,000 characters, the line with the skill's folder counted; the end is given from the section that holds this one.
+const SKILL_KEPT = 19_000;
+const SKILL_FILE = join(dirname(HERE), 'SKILL.md');
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isAgentCall = (p) => p.tool_name === 'Agent' || p.tool_name === 'Task';
@@ -213,13 +218,28 @@ async function marksLine(texts) {
   }
 }
 
+// The end of SKILL.md for main after a compaction, with CC_SKILL_END in front: the sections from the one that holds the character SKILL_KEPT
+// on, word for word. CC_SKILL_END_LONG when `room` characters do not hold it; '' when the file ends before that character or cannot be read.
+function skillEnd(texts, room) {
+  let text;
+  try { text = readFileSync(SKILL_FILE, 'utf8').replace(/\r\n/g, '\n'); } catch { return ''; }
+  if (text.length <= SKILL_KEPT) return '';
+  const from = text.lastIndexOf('\n## ', SKILL_KEPT) + 1;
+  const end = text.slice(from).trimEnd().replaceAll('${CLAUDE_SKILL_DIR}', dirname(SKILL_FILE).replace(/\\/g, '/'));
+  const back = `${texts.CC_SKILL_END}${PROMPT_JOIN}${end}`;
+  if (back.length <= room) return back;
+  return texts.fill(texts.CC_SKILL_END_LONG, { skill: SKILL_FILE, line: text.slice(0, from).split('\n').length });
+}
+
 // The `reload` text of main: CC_RELOAD with main's PLAN.md and the spec files beside it (CC_RELOAD_NO_SPEC when there is none); '' when the
-// session has no plan or only the blank one. The payload goes through `translate` so that the plan is found as hook A finds it.
+// session has no plan or only the blank one. The end of the skill follows it. The payload goes through `translate` so that the plan is found as hook A finds it.
 async function mainReloadText(texts, payload) {
   const found = (await importHere('plan-lib.mjs')).reloadPlan(translate(payload));
   if (found === null) return '';
-  if (found.specs.length === 0) return texts.fill(texts.CC_RELOAD_NO_SPEC, { plan: found.plan });
-  return texts.fill(texts.CC_RELOAD, { plan: found.plan, specs: found.specs.join(', ') });
+  const plan = found.specs.length === 0 ? texts.fill(texts.CC_RELOAD_NO_SPEC, { plan: found.plan })
+    : texts.fill(texts.CC_RELOAD, { plan: found.plan, specs: found.specs.join(', ') });
+  const end = skillEnd(texts, CONTEXT_LIMIT - plan.length - PROMPT_JOIN.length);
+  return end === '' ? plan : `${plan}${PROMPT_JOIN}${end}`;
 }
 
 // The text of a log's row that is a message to the agent; '' for another row and for a tool result.

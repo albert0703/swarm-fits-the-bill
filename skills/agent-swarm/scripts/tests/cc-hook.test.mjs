@@ -218,12 +218,17 @@ const throughAll = (payload) => Promise.all(HOOKS.map((name) => through(name, pa
 
 // ============================== S1-S6: the six hook scripts, a Claude Code payload against what they gave at 15b2fef ============
 
-test('S1 plan-file.mjs: the UserPromptSubmit payload of a trial, through cc-hook.mjs, gives the stdout of 15b2fef: the plan of the session made now, no spec beside it, the lines not filled in', async () => {
+test('S1 plan-file.mjs: the UserPromptSubmit payload of a trial, through cc-hook.mjs: no byte and no file for a session with no plan; after plan-make.mjs, the plan of the session, no spec beside it, the lines not filled in', async () => {
   const w = mkWork();
   const payload = { ...cc('r1-user-prompt'), cwd: w.cwd };
+  assert.deepEqual(summary(await viaFront(w, 'plan-file.mjs', payload)), { status: 0, stdout: '', stderr: '' }, 'no plan yet');
+  assert.deepEqual(readdirSync(join(w.cwd, 'plan')), [], 'no plan folder');
+  assert.ok(!existsSync(w.state), 'no state folder');
+  const made = await node(join(SCRIPTS, 'plan-make.mjs'), ['--id', `session-${payload.session_id}`], '', envFor(w), w.cwd);
+  assert.equal(made.status, 0, made.stderr);
   const planFile = join(w.cwd, 'plan', payload.session_id.slice(0, 8), 'PLAN.md');
-  const text = `Plan of this session: ${planFile} (made now). No spec beside it.\nNot filled in, PLAN.md: lines 1, 4, 10, 12, 14, 15, 16, 20, 24.`;
-  assertPrints(await viaFront(w, 'plan-file.mjs', payload), hookOutput('UserPromptSubmit', text), 'plan-file.mjs');
+  const text = `Plan of this session: ${planFile}. No spec beside it.\nNot filled in, PLAN.md: lines 1, 4, 10, 12, 14, 15, 16, 20, 24.`;
+  assertPrints(await node(FRONT, ['plan-file.mjs'], JSON.stringify(payload), envFor(w), w.cwd), hookOutput('UserPromptSubmit', text), 'plan-file.mjs');
 });
 
 test('S2 called-files.mjs: a UserPromptSubmit payload whose prompt is a dispatch of an implementer gives no byte through cc-hook.mjs, and a SubagentStart payload of a trial gives the start text of 15b2fef (agent_type agent-swarm:agent-swarm-lead, and agent-swarm-lead)', async () => {

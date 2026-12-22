@@ -61,7 +61,7 @@ const THINK_TEXT = `Agent timer: this run has gone <think> minutes and is closed
 const CLOSE_BELOW_SENTENCE = ` Agents of yours still run: <below>. An item one of them still works on is not an item left: put its piece under "the agents of yours that still run", and leave it out of "the items left" and of the shares. Start no agent for what they send you after this message.`;
 const CLOSE_TEXT = `Agent timer: this run has gone <close> minutes and closes now. Start no new item. Leave the file you are in so that it can be read. Then send your caller (SendMessage to <parent>) the message whose first line begins RETURN timeout: the items done, with their files; the items left; the shares the rest is cut into; the agents of yours that still run, with their pieces.${CLOSE_BELOW_SENTENCE} Then end your turn. What is left comes back as smaller pieces.`;
 const CLOSE_TEXT_MAIN = `Agent timer: this run has gone <close> minutes and closes now. Start no new item. Leave the file you are in so that it can be read. Then end your turn with the final text whose first line begins RETURN timeout: the items done, with their files; the items left; the shares the rest is cut into; the agents of yours that still run, with their pieces.${CLOSE_BELOW_SENTENCE} What is left comes back as smaller pieces.`;
-const STOP_SEND_TEXT = `Agent timer: your final text reaches main, not your caller <parent>. Your work is done: send <parent> your RETURN with SendMessage, then end your turn. You wait for <parent>'s answer to a message you sent: end your turn again.`;
+const STOP_SEND_TEXT = `Agent timer: your final text reaches main, not your caller <parent>. When your work is done, send <parent> your RETURN with SendMessage, then end your turn. When you wait for a command of yours in the background, or for <parent>'s answer to a message, end your turn again.`;
 const STOPPED_TEXT = `Agent timer: <child>, which you stopped, is an agent of <parent>. Tell <parent> with SendMessage.`;
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -228,6 +228,35 @@ test('[C3] startRecord, a start after the run\'s returned claim: run + 1, runSta
   startRecord(startP(KID), w.env, T0 + 900_000);
   assert.deepEqual(w.readRec(KID), { agentId: KID, agentType: TYPE('reviewer'), sessionId: SID, firstStart: iso(T0), run: 3, runStart: iso(T0 + 900_000), wakes: 0 });
   assert.deepEqual(w.files(), [`${KID}.1.returned`, `${KID}.2.returned`, `${KID}.json`].sort());
+});
+
+test('[C3b] startRecord, an agent cut off by the plan\'s usage limit and resumed after the reset: the wait does not count, so its marks come after the time it had left; after another last reply the clock runs on', async () => {
+  const { startRecord, timerAnswer } = await load();
+  const HOUR = 3_600_000;
+  const at = (entries) => { // the log of KID beside main's, as Claude Code writes it
+    const w = world();
+    fs.mkdirSync(join(w.data, 'main', 'subagents'), { recursive: true });
+    fs.writeFileSync(join(w.data, 'main', 'subagents', `agent-${KID}.jsonl`), entries.map((e) => `${JSON.stringify(e)}\n`).join(''));
+    return { w, start: (now) => startRecord({ ...startP(KID), transcript_path: join(w.data, 'main.jsonl') }, w.env, now) };
+  };
+  const reply = (ms) => ({ type: 'assistant', timestamp: iso(ms), message: { role: 'assistant', content: [{ type: 'text', text: 'I read on.' }] } });
+  // the fields of a limit entry in a real log (2.1.354)
+  const limit = (ms) => ({ type: 'assistant', timestamp: iso(ms), message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: "You've hit your session limit · resets 3:45pm" }] }, apiError: 'usage_limit_reached', isApiErrorMessage: true });
+  const resume = (ms) => ({ type: 'user', timestamp: iso(ms), message: { role: 'user', content: 'go on from your file' } });
+
+  const cut = at([reply(T0 + 50_000), limit(T0 + 60_000), resume(T0 + 4 * HOUR)]);
+  cut.start(T0);
+  cut.start(T0 + 4 * HOUR);
+  assert.equal(cut.w.readRec(KID).runStart, iso(T0 + 4 * HOUR - 60_000), 'one minute of the run is used, as before the limit');
+  assert.equal(timerAnswer(postP(KID), cut.w.env, T0 + 4 * HOUR + 1_000, MARKS), null, 'its first call after the reset gets no text');
+  eq(timerAnswer(postP(KID), cut.w.env, T0 + 4 * HOUR + 60_000, MARKS), ctx('PostToolUse', thinkText('main')));
+  cut.start(T0 + 9 * HOUR); // a start with no reply since: the run's start does not pass the present
+  assert.ok(Date.parse(cut.w.readRec(KID).runStart) <= T0 + 9 * HOUR);
+
+  const waited = at([limit(T0 + 10_000), reply(T0 + 60_000)]); // the error is not its last reply: an agent that waited for its own agents
+  waited.start(T0);
+  waited.start(T0 + 200_000);
+  assert.equal(waited.w.readRec(KID).runStart, iso(T0));
 });
 
 test('[C1b] startRecord, two agents and two sessions: a record per agent_id under the folder of the payload\'s own session_id', async () => {
@@ -568,7 +597,7 @@ test('[C16] the waiting case (round 3): a reviewer of a1 sends a1 a message that
   const answer = stopRecord(stopP('r1', "Waiting for a1's answer."), w.env);
   assert.deepEqual(answer, {
     decision: 'block',
-    reason: "Agent timer: your final text reaches main, not your caller a1. Your work is done: send a1 your RETURN with SendMessage, then end your turn. You wait for a1's answer to a message you sent: end your turn again.",
+    reason: "Agent timer: your final text reaches main, not your caller a1. When your work is done, send a1 your RETURN with SendMessage, then end your turn. When you wait for a command of yours in the background, or for a1's answer to a message, end your turn again.",
   });
   foreignClean(answer);
   const files = ['a1.json', 'r1.json', 'r1.parent'];

@@ -8,10 +8,10 @@
 // plan-make.mjs, keeps a plan `<cwd>\plan\<id8>\PLAN.md` and, beside it, a spec file `SPEC-<id>.md` per step; the session
 // writes the spec files itself. The hooks act for a session in the folder it works in (`cwd` of the payload), and no file
 // put in that folder is read to decide: they act for a session the human talks to, and for a subagent session when its
-// plan folder exists. The plan of a session the human talks to is made at its first message (hook A), as the package
-// does; a subagent makes its own with plan-make.mjs (a lead and a designer keep a plan).
+// plan folder exists. A message makes no plan. The plan of a session the human talks to is made by plan-make.mjs, which
+// the skill has main run, or by hook B; a lead's and a designer's is made at its start by called-files.mjs (makeOwnPlan).
 //   Hook A, at a message: cleans up the plan folders of other sessions that were not written in for 24 hours (in a folder
-//     that has `plan\`), makes the plan of a session the human talks to when it has no plan, and prints what the model
+//     that has `plan\`; a `plan\` that this empties goes too) and prints what the model
 //     should know about the plan and the spec files beside it (the lines not filled in per file, how many items the check
 //     of a write finds per file, steps held for review; line 1 names the later plan when a file PLAN-LATER.md stands
 //     beside the plan; for the main session of Claude Code, after those lines, a reminder when he has typed 5 messages
@@ -51,7 +51,7 @@
 // is node's time followed by ` (clock of node)`, with a line in errors.log.
 // The plan folder is `<home>\plan\<id8>`: `<home>` is the run's `cwd`, unless the session moved and its plan did not.
 import {
-  readFileSync, writeFileSync, appendFileSync, mkdirSync, existsSync, readdirSync, rmSync, statSync,
+  readFileSync, writeFileSync, appendFileSync, mkdirSync, existsSync, readdirSync, rmSync, statSync, rmdirSync, lstatSync,
 } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -316,7 +316,7 @@ const lastMadeOrCleaned = (records) => records.filter((r) => r.event === 'made' 
 
 // ---- reading a plan file -------------------------------------------------------------------------------------------
 
-const splitLines = (text) => {
+export const splitLines = (text) => {
   const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
   if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
   return lines;
@@ -341,7 +341,7 @@ function cellsOf(line) {
 const isSeparator = (line) => isRow(line) && cellsOf(line).every((c) => /^:?-+:?$/.test(c));
 
 /** The tables in lines[from, to): a header row, a row of `---` cells, the data rows up to a line not starting with `|`. */
-function tablesIn(lines, from, to) {
+export function tablesIn(lines, from, to) {
   const out = [];
   let i = from;
   while (i < to) {
@@ -400,9 +400,9 @@ export function stepRowsOf(lines) {
 }
 
 /** A Who cell is the session itself when it is one of these, or starts with one and then a character that is no letter. */
-const SELF_WHO = /^(?:me|i|myself|holder|this session)(?!\p{L})/u;
+export const SELF_WHO = /^(?:me|i|myself|holder|this session)(?!\p{L})/u;
 /** A step in work: `##` or `###` `Step <id> ... in work`; an id starts with a digit (`8a`, `3.1`). */
-const STEP_IN_WORK = /^#{2,3}\s*Step\s+([0-9][0-9A-Za-z.]*)\b.*\bin work\b/i;
+export const STEP_IN_WORK = /^#{2,3}\s*Step\s+([0-9][0-9A-Za-z.]*)\b.*\bin work\b/i;
 
 /** The ids a Piece cell names: it may name several, split on `,` and spaces (`4, 5, 6`). */
 export const pieceIds = (cell) => bare(cell).split(/[,\s]+/).filter(Boolean);
@@ -529,7 +529,7 @@ const readPlanLines = (ctx) => splitLines(readFileSync(ctx.planFile, 'utf8'));
 
 const normDir = (s) => String(s ?? '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
 
-/** Removes the plan folders of other sessions that were not written in and are 24 hours old; see section 7. */
+/** Removes the plan folders of other sessions that were not written in and are 24 hours old, and `<cwd>\plan` when that empties it; see section 7. */
 export function cleanUp(ctx, t) {
   // An error inside the clean up (a folder that cannot be removed, a state file that cannot be read) is noted, for
   // errors.log, and the run goes on: with the next folder, then with step 2 and the lines. Section 7, last paragraph.
@@ -544,14 +544,22 @@ export function cleanUp(ctx, t) {
     notes.push(`clean up: ${e?.message ?? e}${e?.code ? ` (${e.code})` : ''}`);
     return;
   }
+  const removed = [];
   for (const entry of entries) {
     const x = entry.name;
     if (!entry.isDirectory() || !/^[0-9a-f]{8}$/.test(x) || x === ctx.id8) continue;
     try {
-      cleanFolder(ctx, t, x, stateFiles, dir);
+      cleanFolder(ctx, t, x, stateFiles, dir, removed);
     } catch (e) {
       notes.push(`clean up of ${join(plans, x)}: ${e?.message ?? e}${e?.code ? ` (${e.code})` : ''}`);
     }
+  }
+  if (removed.length === 0) return;
+  // rmdir refuses a folder that holds something. A link is left: on Windows rmdir removes a junction whose target holds files.
+  try {
+    if (!lstatSync(plans).isSymbolicLink()) rmdirSync(plans);
+  } catch (e) {
+    if (e.code !== 'ENOTEMPTY' && e.code !== 'ENOENT') notes.push(`clean up of ${plans}: ${e?.message ?? e}${e?.code ? ` (${e.code})` : ''}`);
   }
 }
 
@@ -563,7 +571,7 @@ const isMadeGitignore = (path) => isFileAt(path) && readFileSync(path, 'utf8') =
  * `.gitignore` that makePlan writes, as it was written, is not a file written in: the folder holds PLAN.md alone, or PLAN.md
  * and that `.gitignore`.
  */
-function cleanFolder(ctx, t, x, stateFiles, dir) {
+function cleanFolder(ctx, t, x, stateFiles, dir, removed) {
   const named = stateFiles.filter((f) => f.startsWith(`session-${x}`) || f.startsWith(x));
   if (named.length !== 1) return;
   const file = join(dir, named[0]);
@@ -575,6 +583,7 @@ function cleanFolder(ctx, t, x, stateFiles, dir) {
   if (fileHash(join(folder, 'PLAN.md')) !== last.hash) return;
   if (!(t.getTime() - Date.parse(last.time) >= DAY_MS)) return;
   rmSync(folder, { recursive: true, force: true });
+  removed.push(x);
   appendRecordFile(file, { event: 'cleaned', time: t.toISOString() });
 }
 
@@ -648,34 +657,37 @@ function reminderLine(input, ctx, specs) {
   }
 }
 
+/** The start of a prompt that Claude Code or an agent sent: a tag such as `<task-notification>` or `<agent-message from=...>`. */
+const NOTICE = /^\s*(?:<[a-z]|\[SYSTEM NOTIFICATION|Another Claude session sent a message)/;
+/** True when `text` is what hook A gave this session at its last notice; else it is kept as that, in a `given` record. */
+function givenBefore(ctx, text) {
+  const hash = textHash(text);
+  if (readRecords(ctx.sessionId).filter((r) => r.event === 'given').at(-1)?.hash === hash) return true;
+  appendRecord(ctx.sessionId, { event: 'given', time: now().toISOString(), hash });
+  return false;
+}
+
 /**
- * The stdout of hook A for a UserPromptSubmit payload, or null (no byte). A session the human talks to with no plan file
- * gets it made (makePlan), unless the last of its made and cleaned records is a `made` with this folder (a record of another
- * event is passed over; a `made` in another folder whose file is gone is not such a record: `home` is then this folder):
- * then it prints the line `This session has no plan file`. With the plan file there it prints the lines about the plan,
- * line 1 with `(made now)` when this run made it. A subagent session gets no plan made. The line of a step held for review says
- * "an `Agent` call is refused". For the main session whose plan is filled in, the last line is the reminder (reminderLine) when it comes.
+ * The stdout of hook A for a UserPromptSubmit payload, or null (no byte). It makes no plan. With the plan file there it prints
+ * the lines about the plan. A session the human talks to with no plan file gets the line `This session has no plan file` when
+ * the last of its made and cleaned records is a `made` with this folder (a record of another event is passed over; a `made` in
+ * another folder whose file is gone is not such a record: `home` is then this folder), else no byte. The line of a step held for
+ * review says "an `Agent` call is refused". For the main session whose plan is filled in, the last line is the reminder
+ * (reminderLine) when it comes. A notice of Claude Code or of an agent comes through the same event: it gets the lines when they
+ * differ from those of the last notice, else no byte, since a job with 20 agents brings some 100 notices.
  */
 export function planFileAnswer(input) {
   const ctx = actContext(input);
   if (!ctx) return null;
   const t = now();
   cleanUp(ctx, t);
-  let made = { plan: false };
-  if (ctx.human && !existsSync(ctx.planFile)) {
-    // Not made again when the last of the made and cleaned records is a `made` with this folder (a record of another
-    // event is passed over; a `made` in another folder whose file is gone counts as not made: `home` is then this folder).
-    const last = lastMadeOrCleaned(readRecords(ctx.sessionId));
-    const madeHere = last?.event === 'made' && normDir(last.cwd) === normDir(ctx.home);
-    if (!madeHere) made = makePlan(ctx, t);
-  }
   const out = [];
   if (existsSync(ctx.planFile)) {
     const unfilled = unfilledSet();
     const planText = readFileSync(ctx.planFile, 'utf8');
     const specs = specFilesOf(ctx.planDir).map((s) => ({ ...s, text: readFileSync(join(ctx.planDir, s.name), 'utf8') }));
     const lines = splitLines(planText);
-    out.push(`Plan of this session: ${ctx.planFile}${made.plan ? ' (made now)' : ''}. ${specs.length > 0 ? `Specs beside it: ${specs.map((s) => s.name).join(', ')}.` : 'No spec beside it.'}${laterStands(ctx.planDir) ? ` Later plan beside it: ${LATER_NAME}.` : ''}`);
+    out.push(`Plan of this session: ${ctx.planFile}. ${specs.length > 0 ? `Specs beside it: ${specs.map((s) => s.name).join(', ')}.` : 'No spec beside it.'}${laterStands(ctx.planDir) ? ` Later plan beside it: ${LATER_NAME}.` : ''}`);
     const bad = [notFilledLine('PLAN.md', lines, unfilled), ...specs.map((s) => notFilledLine(s.name, splitLines(s.text), unfilled))].filter(Boolean);
     out.push(...bad);
     const found = checkLine(specs, planText);
@@ -683,11 +695,11 @@ export function planFileAnswer(input) {
     for (const h of heldSteps(ctx, lines).slice(0, 3)) {
       out.push(`Step ${h.n} has ${h.k} pieces for other sessions and no review: an \`Agent\` call is refused until ${h.review} has text. Unless you are a lead or a designer, or he said he is away, show him the step's direction, method and done first; after his OK, send one reviewer, which writes its findings there. He asked to pass the review: write his words and their seq into ${h.review}.`);
     }
+    const given = NOTICE.test(input.prompt ?? '') && givenBefore(ctx, out.join('\n'));
     // The reminder: the main session, a plan that is filled in (line 1, the title, is not the template's).
-    if (ctx.human && !unfilledNumbers(lines, unfilled).includes(1)) {
-      const reminder = reminderLine(input, ctx, specs);
-      if (reminder !== null) out.push(reminder);
-    }
+    const reminder = ctx.human && !unfilledNumbers(lines, unfilled).includes(1) ? reminderLine(input, ctx, specs) : null;
+    if (reminder !== null) out.push(reminder);
+    else if (given) return null;
   } else if (ctx.human) {
     const last = lastMadeOrCleaned(readRecords(ctx.sessionId));
     if (last?.event === 'made' && normDir(last.cwd) === normDir(ctx.home)) {
@@ -738,6 +750,7 @@ function r2(ctx, step) {
     '4. A row that stands for the work of several sessions.',
     '5. A line that stands because the template has a place for it and gives no act.',
     '6. A line of PLAN.md that says what to deliver or how it is checked, or a line of the spec that says who does what.',
+    '7. A line of the plan or the spec that rules out a way, sets a cap or fixes a form, when his messages do not set it.',
     'A finding names its case. Change the plan for the findings, then send this call again.',
     `He asked to pass the review: write his words and their seq into ${step.review}, then send this call again.`,
   ].join('\n');
@@ -749,9 +762,9 @@ function r2(ctx, step) {
  */
 const reviewerCall = (ti) => ti.subagent_type === CC_REVIEWER_TYPE;
 
-/** The step id that the prompt's first `Piece:` line names as `step <id>` (an id as STEP_IN_WORK reads it), or null. */
+/** The step id that the prompt's first `Piece:` line names as `step <id>` (an id as STEP_IN_WORK reads it), or null. The line may stand behind a list mark or in bold, as dispatch-guard.mjs takes it. */
 function pieceStep(prompt) {
-  const line = String(prompt ?? '').split(/\r?\n/).find((l) => /^\s*Piece\s*:/i.test(l));
+  const line = String(prompt ?? '').split(/\r?\n/).find((l) => /^\s*(?:(?:[-*+>]|\d+[.)])\s+)*(?:\*\*|__)?Piece(?:\*\*|__)?\s*:/i.test(l));
   const m = line === undefined ? null : /\bstep\s+([0-9][0-9A-Za-z]*(?:\.[0-9A-Za-z]+)*)\b/i.exec(line);
   return m ? m[1] : null;
 }

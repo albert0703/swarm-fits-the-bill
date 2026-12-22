@@ -14,8 +14,10 @@
 import { readFileSync } from 'node:fs';
 
 const SUBAGENT = /^subagent$/i;
-// `[ \t]*`, not `\s*`: the value must be on the Piece line itself, not the next line's first word.
-const PIECE_LINE = /^[ \t]*Piece:[ \t]*\S/m;
+// A line `<label>: <value>`. `[ \t]*`, not `\s*`: the value must be on the line itself, not the next line's first word. A list mark
+// before the label and bold around it count as the bare label: 6 sound calls in the author's logs were refused for a `- ` alone.
+const labelLine = (label) => new RegExp(`^[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\*\\*|__)?${label}(?:\\*\\*|__)?:(?!(?:\\*\\*|__)[ \\t\\r]*$)[ \\t]*\\S`, 'm');
+const PIECE_LINE = labelLine('Piece');
 // A Claude Code prompt has no `agent-swarm:` line: `subagent_type` names the type.
 const TEMPLATE = 'Piece: <n> of <N> — <the plan\'s path, step and piece (<path>, step <s>, piece <p>); the other pieces, what this '
   + 'one shares with them, the pieces that wait and why> | whole — <the plan\'s path, step and piece; what ties the work '
@@ -24,9 +26,9 @@ const TEMPLATE = 'Piece: <n> of <N> — <the plan\'s path, step and piece (<path
   + 'then what this piece gives him toward it>\n'
   + 'Task: ...\nContext: ...\nAcceptance: ...\nReturn: ...\nDo not: ...';
 const CC_TYPE = /^agent-swarm:agent-swarm-(lead|designer|investigator|implementer|test-writer|reviewer|helper)$/;
-// The types whose prompt has a line `Opened: <value>`, and that line. `[ \t]*` as in PIECE_LINE: the value is on the line itself.
+// The types whose prompt has a line `Opened: <value>`, and that line.
 const OPEN_TYPES = ['designer', 'lead', 'investigator'];
-const OPENED_LINE = /^[ \t]*Opened:[ \t]*\S/m;
+const OPENED_LINE = labelLine('Opened');
 
 let input = {};
 // Strip a byte-order mark: Windows PowerShell 5.1 prepends one when it pipes text to a program.

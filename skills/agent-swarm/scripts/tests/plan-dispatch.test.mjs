@@ -4,8 +4,8 @@
 // state folder PLAN_FILE_STATE_DIR. The clock is PLAN_FILE_NOW. `run` calls planDispatchAnswer, the function the hook script
 // runs, in this process with the variables set around the call, PLAN_FILE_CLOCK=node among them: the local time written into a
 // made plan and a `made` record is node's (`nodeLocal`), and no powershell.exe starts. Two tests start plan-dispatch.mjs as a
-// process (`runProc`): T18, for the payload on stdin, the deny on stdout, exit 0 and Windows's local time (PLAN_FILE_CLOCK is
-// not set; `winLocal` reads the time from powershell.exe), and T26, for stdin that is no JSON.
+// process (`runProc`): T18, for the payload on stdin, the deny on stdout, exit 0 and the local time with PLAN_FILE_CLOCK not set
+// (on Windows `winLocal` reads it from powershell.exe; off Windows it is node's), and T26, for stdin that is no JSON.
 // Changed for the rule of spec M1 (no plan hook reads `<cwd>\plan\hooks-on`): the folders the
 // tests work in carry no `plan\hooks-on`; the tests named `no switch` hold the rule: the file, and a line `except <id8>` in it, change nothing.
 // Run: node --test tests\plan-dispatch.test.mjs
@@ -91,8 +91,9 @@ function spawnAsync(file, args, { input, env } = {}) {
   });
 }
 const localCache = new Map();
-/** A promise of Windows's local time of the ISO time `iso` as `yyyy-mm-dd hh:mm`, read from powershell.exe (the text plan-dispatch.mjs writes when PLAN_FILE_CLOCK is not set). */
+/** A promise of the local time of the ISO time `iso` as `yyyy-mm-dd hh:mm` that plan-dispatch.mjs writes when PLAN_FILE_CLOCK is not set: Windows's, read from powershell.exe; off Windows node's (nodeLocal), for the plugin starts no powershell.exe there. */
 function winLocal(iso) {
+  if (process.platform !== 'win32') return Promise.resolve(nodeLocal(iso));
   if (!localCache.has(iso)) {
     localCache.set(iso, spawnAsync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
       `[DateTime]::Parse('${iso}', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)`
@@ -112,7 +113,7 @@ const pre = (sid, w, toolInput = {}, extra = {}) => ({
   session_id: sid, transcript_path: '', hook_event_name: 'PreToolUse', tool_name: 'subagent', tool_input: toolInput,
   tool_use_id: 'call-1', cwd: w.cwd, ...extra,
 });
-/** plan-dispatch.mjs started as a process with `payload` (or the text `raw`) on stdin: exit 0 asserted. Windows's local time: PLAN_FILE_CLOCK is removed, and powershell.exe gets 120 s (PLAN_FILE_CLOCK_MS), because it can pass a session's 3 s while other tests run. */
+/** plan-dispatch.mjs started as a process with `payload` (or the text `raw`) on stdin: exit 0 asserted. PLAN_FILE_CLOCK is removed, so the script takes its own clock: on Windows its time comes from powershell.exe, which gets 120 s (PLAN_FILE_CLOCK_MS), because it can pass a session's 3 s while other tests run; off Windows from node. */
 async function runProc(payload, w, { raw } = {}) {
   const e = { ...process.env, PLAN_FILE_STATE_DIR: w.state, PLAN_FILE_NOW: NOW, PLAN_FILE_CLOCK_MS: '120000' };
   delete e.PLAN_FILE_CLOCK;
@@ -178,6 +179,7 @@ const expectedR2 = (w, id8, sid, n, k, file, specName = null) => [
   '4. A row that stands for the work of several sessions.',
   '5. A line that stands because the template has a place for it and gives no act.',
   '6. A line of PLAN.md that says what to deliver or how it is checked, or a line of the spec that says who does what.',
+  '7. A line of the plan or the spec that rules out a way, sets a cap or fixes a form, when his messages do not set it.',
   'A finding names its case. Change the plan for the findings, then send this call again.',
   `He asked to pass the review: write his words and their seq into ${reviewPath(w, id8, n)}, then send this call again.`,
 ].join('\n');
@@ -191,7 +193,7 @@ const heldPlan = () => planText({ tail: stepBlock(1, ['implementer', 'reviewer']
 
 // ---- R1 ------------------------------------------------------------------------------------------------------------
 
-// T18 and T26 start plan-dispatch.mjs as a process (stdin, stdout, exit code, Windows's local time); they share no folder and set no
+// T18 and T26 start plan-dispatch.mjs as a process (stdin, stdout, exit code, the time with no PLAN_FILE_CLOCK); they share no folder and set no
 // variable of this process, so they run at the same time. (T26, the row of the errors, stands here for that.)
 describe('plan-dispatch.mjs as a process', { concurrency: true }, () => {
   test('T18: B, tool_name subagent, no plan: a deny with R1; PLAN.md is made, with the path of spec-template.md in its header, beside a .gitignore and no spec file; a made record with no specHash', async () => {
@@ -348,6 +350,12 @@ test('X4: a Piece line that names a step in work is held by that step\'s review 
   assert.equal(denyOf(run(pre(SID, w, call('whole — one trial')), w)), expectedR2(w, ID8, SID, 2, 2, planFile(w, ID8)), 'no step');
   const late = { description: 'x', subagent_type: IMPLEMENTER_TYPE, prompt: 'agent-swarm: implementer\nTask: x\nstep 3 is named here, not on a Piece line' };
   assert.equal(denyOf(run(pre(SID, w, late), w)), expectedR2(w, ID8, SID, 2, 2, planFile(w, ID8)), 'step outside the Piece line');
+  // The line behind a list mark or in bold names its step too, as dispatch-guard.mjs takes it.
+  for (const label of ['- Piece:', '**Piece:**', '1. **Piece**:']) {
+    const dressed = (step) => ({ description: 'x', subagent_type: IMPLEMENTER_TYPE, prompt: `${label} 1 of 6 — PLAN.md, step ${step}\nTask: x` });
+    assert.equal(run(pre(SID, w, dressed(3)), w).stdout, '', `${label} step 3, reviewed`);
+    assert.equal(denyOf(run(pre(SID, w, dressed(2)), w)), expectedR2(w, ID8, SID, 2, 2, planFile(w, ID8)), `${label} step 2`);
+  }
 });
 
 // ---- after the review (section 13 of the spec): T42, T43, T52 here; T44-T51 are in plan-file.test.mjs ----------------

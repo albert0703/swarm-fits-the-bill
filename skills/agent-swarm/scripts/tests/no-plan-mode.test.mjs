@@ -7,7 +7,7 @@
 //   NPM-G2  guard: the same with a prompt that has a `Piece:` line (the skill's form)
 //   NPM-G3  guard: the same for a recorded Claude Code `Agent` payload (fixtures\cc-hook-payloads.jsonl, line `r1-agent-pre`)
 //   NPM-G4  guard, keeps: a call of another subagent_type is answered in plan mode as in default mode
-//   NPM-F1  planFileAnswer: the first prompt of a session in plan mode is answered, and writes the files, as in default mode
+//   NPM-F1  planFileAnswer: the first prompt of a session with no plan gets no byte and no file, in plan mode as in default mode
 //   NPM-F2  planFileAnswer: a plan-mode prompt in a session that has a plan, or after one, is answered and writes as in default mode
 //   NPM-D1  planDispatchAnswer: an `Agent` call of Explore or Plan in plan mode is answered, and writes the files, as in default mode
 //   NPM-D2  planDispatchAnswer: the same for one of the seven agents, general-purpose and a call with no subagent_type
@@ -22,7 +22,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { planFileAnswer, planDispatchAnswer } from '../plan-lib.mjs';
+import { planFileAnswer, planDispatchAnswer, makeOwnPlan } from '../plan-lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = resolve(HERE, '..');
@@ -133,6 +133,8 @@ function filesOf(root, rel = '') {
   return out;
 }
 const hasPlan = (files) => Object.keys(files).some((name) => name.endsWith('/PLAN.md'));
+/** The plan of the main session, made as plan-make.mjs makes it; hook A makes none at a prompt. */
+const makePlanFile = (w) => { assert.equal(inEnv(w, () => makeOwnPlan({}, w.cwd, ['--id', SID])).code, 0); };
 
 // ---- Claude Code payloads -----------------------------------------------------------------------------------------------------
 // As Claude Code sends them, for a script started through `cc-hook.mjs`. `mode` undefined leaves the key out (JSON drops an undefined value).
@@ -302,15 +304,15 @@ test('NPM-G4 dispatch guard, keeps: in plan mode a call of another subagent_type
 
 // ============================== (b) planFileAnswer ========================================================================================
 
-test('NPM-F1 planFileAnswer: the first prompt of a session in plan mode is answered, and writes the files (the plan and its record), as the prompt in default mode, with no plan\\ folder and with one', () => {
+test('NPM-F1 planFileAnswer: the first prompt of a session with no plan gets no byte and writes no file, in plan mode as in default mode, with no plan\\ folder and with one', () => {
   const w = mkWork();
   const problems = [];
   for (const planFolder of [false, true]) {
     const label = `plan\\ folder ${planFolder}`;
     const plan = runModes(w, ['plan'], (mode) => planFileAnswer(ccPrompt(w, mode)), { planFolder });
     const def = runModes(w, ['default'], (mode) => planFileAnswer(ccPrompt(w, mode)), { planFolder });
-    soft(problems, () => assert.notEqual(def[0].answer, null, `control, ${label}: default mode answers`));
-    soft(problems, () => assert.ok(hasPlan(def[0].files), `control, ${label}: default mode writes the plan: ${Object.keys(def[0].files).join(', ')}`));
+    soft(problems, () => assert.equal(def[0].answer, null, `${label}: default mode gives no byte`));
+    soft(problems, () => assert.deepEqual(Object.keys(def[0].files), [], `${label}: default mode writes no file`));
     sameSteps(problems, label, plan, def);
   }
   assertNoProblems(problems);
@@ -322,9 +324,10 @@ test('NPM-F2 planFileAnswer: in a session that has a plan, a prompt in plan mode
   const sequences = [['default', 'plan'], ['plan', 'default'], ['plan', 'plan'], ['default', 'plan', 'default'], ['default', 'default', 'plan']];
   for (const modes of sequences) {
     const label = `prompts ${modes.join(', ')}`;
-    const plan = runModes(w, modes, (mode) => planFileAnswer(ccPrompt(w, mode)));
-    const def = runModes(w, modes.map(() => 'default'), (mode) => planFileAnswer(ccPrompt(w, mode)));
+    const plan = runModes(w, modes, (mode) => planFileAnswer(ccPrompt(w, mode)), { setup: makePlanFile });
+    const def = runModes(w, modes.map(() => 'default'), (mode) => planFileAnswer(ccPrompt(w, mode)), { setup: makePlanFile });
     soft(problems, () => assert.notEqual(def[0].answer, null, `control, ${label}: the first default prompt answers`));
+    soft(problems, () => assert.ok(hasPlan(def[0].files), `control, ${label}: the plan stands: ${Object.keys(def[0].files).join(', ')}`));
     sameSteps(problems, label, plan, def);
   }
   assertNoProblems(problems);
@@ -332,10 +335,10 @@ test('NPM-F2 planFileAnswer: in a session that has a plan, a prompt in plan mode
 
 // ============================== (c) planDispatchAnswer ====================================================================================
 
-/** The layouts of the work folder before an Agent call: no PLAN.md, and a PLAN.md made at a prompt (its Steps table has no filled row). */
+/** The layouts of the work folder before an Agent call: no PLAN.md, and a PLAN.md made by the command (its Steps table has no filled row). */
 const LAYOUTS = [
   ['no PLAN.md', undefined],
-  ['a PLAN.md with no filled Steps row', (w) => { inEnv(w, () => planFileAnswer(ccPrompt(w, 'default'))); }],
+  ['a PLAN.md with no filled Steps row', makePlanFile],
 ];
 /** A call of planDispatchAnswer in plan mode and in default mode in the two layouts: the answers and files must be alike. `makeCall(mode)` gives the payload. */
 function checkDispatch(problems, w, label, makeCall, { control = true } = {}) {
@@ -385,23 +388,26 @@ test('NPM-D3 planDispatchAnswer, keeps: a called agent\'s Agent call is answered
 test('NPM-H1 plan-file.mjs and plan-dispatch.mjs started through cc-hook.mjs print the same bytes and write the same files in plan mode as in default mode', async () => {
   const problems = [];
   // A case has a work folder of its own (its plan-mode run and its default-mode run go one after the other in it); the cases run at the same time.
-  const both = async (script, makeInput) => {
+  const both = async (script, makeInput, setup) => {
     const w = mkWork();
     const out = {};
     for (const mode of ['plan', 'default']) {
       w.reset();
+      if (setup) setup(w);
       out[mode] = { r: await front(script, makeInput(w, mode), w), files: filesOf(w.root) };
     }
     return out;
   };
-  // `prints`: whether default mode prints an answer; for Explore and Plan it prints none, as cc-hook.mjs ends plan-dispatch.mjs for them at once.
+  // `prints`: whether default mode prints an answer; for Explore and Plan it prints none, as cc-hook.mjs ends plan-dispatch.mjs for them at once,
+  // and hook A prints none for a session with no plan.
   const cases = [
-    ['plan-file.mjs, a prompt', 'plan-file.mjs', (w, mode) => rawPrompt(w, mode), true],
+    ['plan-file.mjs, a prompt with no plan', 'plan-file.mjs', (w, mode) => rawPrompt(w, mode), false],
+    ['plan-file.mjs, a prompt with a plan', 'plan-file.mjs', (w, mode) => rawPrompt(w, mode), true, makePlanFile],
     ['plan-dispatch.mjs, Explore', 'plan-dispatch.mjs', (w, mode) => rawCall(w, mode, 'Explore'), false],
     ['plan-dispatch.mjs, Plan', 'plan-dispatch.mjs', (w, mode) => rawCall(w, mode, 'Plan'), false],
     ['plan-dispatch.mjs, the implementer', 'plan-dispatch.mjs', (w, mode) => rawCall(w, mode, seven('implementer')), true],
   ];
-  const pairs = await Promise.all(cases.map(([, script, makeInput]) => both(script, makeInput)));
+  const pairs = await Promise.all(cases.map(([, script, makeInput, , setup]) => both(script, makeInput, setup)));
   for (const [i, [label, , , prints]] of cases.entries()) {
     const pair = pairs[i];
     soft(problems, () => assert.equal(pair.default.r.stdout !== '', prints, `control, ${label}: default mode ${prints ? 'prints' : 'prints nothing'}, got ${show(pair.default.r.stdout)}`));

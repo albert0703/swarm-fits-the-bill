@@ -1,7 +1,11 @@
 {
   "name": "agent-swarm",
-  "version": "0.0.2",
-  "description": "Use at the start of a task (a change, a question, a search, an audit, a review) unless you can name the few tool calls that finish it, when work you kept takes more calls than you named, and before a dispatch.",
+  "version": "0.1.0",
+  "description": "For a job too long for one session: it divides the job into sessions that each fit 250k tokens, settles the direction with you before work is built on it, and brings you the decisions that are yours.",
+  "author": { "name": "albert0703", "url": "https://github.com/albert0703" },
+  "homepage": "https://github.com/albert0703/affordable-agent-swarm",
+  "repository": "https://github.com/albert0703/affordable-agent-swarm",
+  "license": "MIT",
   "userConfig": {
     "designer_model": {
       "type": "string",

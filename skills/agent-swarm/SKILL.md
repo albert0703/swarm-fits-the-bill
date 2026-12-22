@@ -69,7 +69,7 @@ Ask about a piece, in this order; the first yes decides.
 
 4.7. **Its parts cannot be named before reading** (a piece that needs reading before a spec can be written, or a "what breaks" judgment): one lead per such piece. When you can name its parts, they are pieces of your plan, opened by section 2, not a lead's. A lead gets the task undivided when the plan, after section 2, holds one piece.
 
-4.8. **How many.** One agent per piece whose Who is an agent: the pieces give the number. The limit is the number of agents Claude Code runs at one time (`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`), counting the agents your agents start. Pieces past that count wait for a slot; they are not joined to fit it.
+4.8. **How many.** One agent per piece whose Who is an agent: the pieces give the number. The limit is the number of agents Claude Code runs at one time (`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`; not set, it is 64, or 32 with 4 GB of memory or less), counting the agents your agents start. Pieces past that count wait for a slot; they are not joined to fit it.
 
 4.9. **A lead**: at 4.3, a decision of the second kind goes up, and a direction from the human goes up as the three do (1.2); at 4.7, it does the reading itself.
 
@@ -170,7 +170,7 @@ Do not: <scope limits; one that rules out a way of doing the job, with its reaso
 
 12.3. **`RETURN part <n>`** from a lead: a RETURN for the pieces it names done. Its other pieces stay with it.
 
-12.4. When you accept the last RETURN of a lead or a designer, remove its plan folder: `plan\<first 8 characters of its agent id>` in the folder it started in.
+12.4. When you accept the last RETURN of a lead or a designer, remove its plan folder: `plan/<first 8 characters of its agent id>` in the folder it started in.
 
 ## 13. The lists in a RETURN
 

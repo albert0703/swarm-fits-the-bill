@@ -16,7 +16,8 @@
 //
 // The files, under <CLAUDE_PLUGIN_DATA>\timer\<session_id>\ . With no CLAUDE_PLUGIN_DATA in env, or a session_id that is
 // not a name of letters, digits, `.`, `_` and `-` (and not `.` or `..`), an export gives its no-text answer and writes nothing.
-//   <agent_id>.json              the run record: agentId, agentType, sessionId, firstStart, run, runStart, wakes (written for the seven agents of the skill alone)
+//   <agent_id>.json              the run record: agentId, agentType, sessionId, firstStart, run, runStart, wakes (written for the seven agents of the skill alone);
+//                                runStart moves by the time the agent stood still at an API error (stoodStill)
 //   <agent_id>.parent            the caller's agent id, or `main`
 //   <agent_id>.<run>.<name>      a claim, made with openSync(path, 'wx'); name: think, close, returned
 //                                returned = the run has ended: the agent sent or handed back its report (timerAnswer 2), a TaskStop (2b), or
@@ -102,6 +103,25 @@ function logMark(data, nowMs, agentId, mark, run) {
   } catch { /* a log that cannot be written does not stop the timer */ }
 }
 
+/**
+ * The ms for which an agent that starts again stood still at an API error, such as the plan's usage limit: from that error, the last reply
+ * in its log, to now. 0 when its last reply is another, or with no log. An agent cut off so has sent no RETURN, so its run is open; with
+ * the wait counted in, an agent resumed after a reset would be closed at its first call.
+ */
+function stoodStill(payload, now) {
+  try {
+    const log = join(payload.transcript_path.replace(/\.jsonl$/, ''), 'subagents', `agent-${payload.agent_id}.jsonl`);
+    for (const line of readFileSync(log, 'utf8').split('\n').reverse()) {
+      if (!line.includes('"assistant"')) continue;
+      const entry = JSON.parse(line);
+      if (entry.type !== 'assistant') continue;
+      const still = entry.isApiErrorMessage === true ? now - Date.parse(entry.timestamp) : 0;
+      return Number.isFinite(still) && still > 0 ? still : 0;
+    }
+  } catch { /* the clock runs on as before */ }
+  return 0;
+}
+
 /** startRecord: event SubagentStart. Writes the run record of an agent of the skill (agent_type one of the seven, compared as it is); prints nothing. */
 export function startRecord(payload, env, now) {
   try {
@@ -120,6 +140,8 @@ export function startRecord(payload, env, now) {
       record = { ...old, run: old.run + 1, runStart: iso, wakes: 0 };
     } else {
       record = { ...old, wakes: (Number.isInteger(old.wakes) ? old.wakes : 0) + 1 };
+      const still = stoodStill(payload, now);
+      if (still > 0) record.runStart = new Date(Math.min(now, Date.parse(old.runStart) + still)).toISOString();
     }
     const target = recordPath(where.dir, id);
     writeFileSync(`${target}.tmp`, JSON.stringify(record));

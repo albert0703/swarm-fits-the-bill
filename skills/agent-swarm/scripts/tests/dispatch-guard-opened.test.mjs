@@ -234,4 +234,15 @@ test('OP-11 keeps (CHANGED-LINES.md item 5): a prompt with a Piece: line and no 
   }
 });
 
+test('OP-7 a list mark before the label or bold around it is the line too: 6 sound calls in the author\'s logs were refused for a dash', async () => {
+  for (const type of Object.keys(OPEN_TYPES)) {
+    for (const line of ['- Opened: x', '* Opened: x', '  - Opened: src/x.py:10 \u2014 load_rows', '1. Opened: x', '2) Opened: x', '> Opened: x', '- **Opened:** x', '**Opened**: x', '- Opened: *.mjs \u2014 the scripts']) {
+      await letThrough(type, withLine(line), { label: line });
+    }
+    for (const line of ['- Opened:', '- **Opened:**', '**Opened:**  ', '- See Opened: x', '-Opened: x', '- Opened:\n  - src/x.py']) {
+      await refused(type, withLine(line), { label: JSON.stringify(line) });
+    }
+  }
+});
+
 describe('dispatch-guard-opened', { concurrency: 16 }, () => { for (const [name, fn] of tests) nodeTest(name, fn); });
