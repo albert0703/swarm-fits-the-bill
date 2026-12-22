@@ -1,7 +1,6 @@
 // calc-core.mjs: the calculation behind calculate.mjs, with no import, so that a browser and Node run the same code.
 // compute({ pay, size, price, switch, sets }) gives what `node calculate.mjs --json` prints;
-// computeDesigns({ on, size, pay, price, switch }) gives one plain job without and with the designs that are on;
-// LINKS says what a design loses when another one is out.
+// DESIGNS names the five designs of the README, each with the result line the README gives it.
 
 // ---------------------------------------------------------------------------
 // The data. Tokens are in millions unless a name says otherwise.
@@ -302,108 +301,11 @@ export function compute({ pay = 40, size = 1000, price = modelPrice(), switch: s
   return resultOf(size, pay, price, setupsWith(sets, full), sw);
 }
 
-// A job with 5M tokens of content of its own, run the first time: 5M x (1 + AGAIN + PLAN) x RUN, rounded. That is 20 pieces of 10M.
-export const JOB_CONTENT = 5;
-export const DESIGN_SIZE = 200;
-
-// A review is a session of its own, so it stands under the designs it needs (README: reviews are a part of what splitting adds; a subagent
-// that checks the reading of you belongs to the direction check). With one of them out there is no such review, and what it found stays in the
-// result. `share`: of the reviews' tokens; `found`: of the faults they found, and with them of the ones that no work was built on.
-const total = (key) => Object.values(DATA.CHECKED).reduce((n, c) => n + c[key], 0);
-export const CHECKS = [['work', ['division']], ['fit', ['division', 'planFiles']], ['plan', ['planFiles']], ['reading', ['direction']]]
-  .map(([id, needs]) => ({ id, needs, share: DATA.CHECKED[id].TOKENS / total('TOKENS'), found: DATA.CHECKED[id].A / total('A'), foundC: DATA.CHECKED[id].C / total('C') }));
-export const CHECK_FACTORS = { reviews: 'share', A: 'found', C: 'found' };
-const checksOn = (ids, key) => CHECKS.reduce((n, c) => n + (c.needs.every((id) => ids.includes(id)) ? c[key] : 0), 0);
-
-// The five designs. A design moves its factors from the "No skill" value to the "This skill" value, and no two designs move the same one:
-// the five together, with the reviews of CHECKS, are the column "This skill". `moves`: the factors; `changes`: the values they get; `why`: a line of logic per result.
-const design = (id, number, name, moves, why) => ({
-  id, number, name, moves, changes: Object.fromEntries(moves.map((f) => [f, SETUPS.skill[f]])),
-  why: Object.entries(why).map(([factor, text]) => ({ factor, text })),
-});
+// The five designs of the README, in its order. `figure` is the result line under a design there, without its bold marks.
 export const DESIGNS = [
-  design('division', 1, 'Division by the 250k limit', ['atOnce', 'full', 'compactions', 'context', 'errs', 'again', 'B', 'steering'], {
-    'Token price': 'up on the bill, down until the result is as right. Other sessions review the work, and a fault they find is done again on this bill. Without them it stays in your result, or later work is built on it, which costs three times as much to mend. A fresh session also reads some things again, and the work of two can fail to fit. A reply sends a shorter history, which saves tokens and little money: a token of history costs a twentieth of a new one.',
-    Time: 'down. Sessions run beside one another in place of one after the other.',
-    'Your time': 'a little up. There are more sessions, and some of your messages are on the agents.',
-    Accuracy: 'up. A session that did not do the work reviews it, and finds faults that its author does not see. And a session stays out of the contexts over 300k, where the README\'s table has it err more.',
-  }),
-  design('selfManaging', 2, 'Self-managing sessions', ['interactions', 'perSitting', 'sonnet'], {
-    'Token price': 'down in USD, with the same tokens. Mechanical work goes to a cheaper model by itself.',
-    Time: 'down. The next piece starts when it can, and does not wait until you have read the last one.',
-    'Your time': 'down. The main session starts the next piece and reads its result, where you would write a request and read a reply per session.',
-    Accuracy: 'the same. That a session is given what it needs when it needs it has no figure here.',
-  }),
-  design('compaction', 3, 'Custom compaction', ['drift'], {
-    'Token price': 'a little down. Plan, rules and prompt stay in their files, so a session does not work on from a short copy of them and do that work again. The more often a session compacts, the more this saves.',
-    Time: 'down with the tokens.',
-    'Your time': 'down with the tokens.',
-    Accuracy: 'the same in the result, with less work done again on the way.',
-  }),
-  design('direction', 4, 'Direction check', ['D', 'questions'], {
-    'Token price': 'down. A wrong reading of you is found before agents build on it, and a late one costs about ten times an early one. Settling the direction with you is what finds it; of the 16 here a review found 1. That all 16 are late without this design is a guess.',
-    Time: 'down with the tokens.',
-    'Your time': 'a little up. You answer more questions, and correct less work that was built on a wrong reading.',
-    Accuracy: 'a little up. The subagent that checks the reading also finds other faults of a plan. A wrong reading itself is found in the end, so it shows as work done again.',
-  }),
-  design('planFiles', 5, 'Work with plan files', ['plan'], {
-    'Token price': 'a little up on the bill, down until the result is as right. Writing and reading the files costs about what they save: a session reads less again and loses less at a compaction, and how much is a guess. The rest is the reviews of a plan and of what its pieces share: a fault they find is done again on this bill, and less work is built on one.',
-    Time: 'a little up, with the tokens.',
-    'Your time': 'a little up, with the tokens. That you align once, in the plan, and do not explain it again to the next session has no figure here.',
-    Accuracy: 'up. A fault of the plan is found before sessions build on it, and what two pieces share is written down, so a review can hold one against the other.',
-  }),
+  { id: 'division', number: 1, name: 'Division by the 250k limit', figure: 'Token price 27% lower; time lower; human load slightly higher; accuracy higher.' },
+  { id: 'selfManaging', number: 2, name: 'Self-managing sessions', figure: 'Token price 9% lower; time lower; human load lower.' },
+  { id: 'compaction', number: 3, name: 'Custom compaction', figure: 'Token price 11% lower; time lower; human load lower; accuracy higher.' },
+  { id: 'direction', number: 4, name: 'Direction check', figure: 'Token price 40% lower; human load higher; accuracy higher.' },
+  { id: 'planFiles', number: 5, name: 'Work with plan files', figure: 'Token price and time being calculated; human load lower; accuracy higher.' },
 ];
-
-// The designs lean on one another. A link says what `to` loses with `from` out; 'human' is the user's time. `why`: the factor that holds it.
-// `apply`: a value that a set with `to` on and `from` out gets, where it is not the plain one. The links with no `apply` need none:
-// with `from` out its own factors go back to the plain values, and they are multiplied with those of `to`.
-export const LINKS = [
-  { from: 'division', to: 'human', text: 'The session that did the work checks it, so more of what it gets wrong stays in your result.',
-    why: 'Most reviews are of the work of another session: with none, what they found here is in no bill, and the result is less right.' },
-  { from: 'division', to: 'human', text: 'A session runs on past 300k, and errs more often there.',
-    why: 'A guess: the logs hold no rate for it, and the README\'s table gives the rise.' },
-  { from: 'division', to: 'selfManaging', text: 'There is no mechanical part to give to a cheaper model.',
-    why: 'The share of the tokens on Sonnet goes back to none.',
-    apply: (s, plain) => { s.sonnet = plain.sonnet; } },
-  { from: 'selfManaging', to: 'division', text: 'Its sessions do not start by themselves, so the pieces wait for you.',
-    why: 'Two messages of yours per session, a request and a reading of the reply. A divided job has more sessions, one ends every few minutes, you stay beside them, and you serve them one at a time.',
-    apply: (s) => { s.interactions = 2; s.perSitting = perSitting; } },
-  { from: 'selfManaging', to: 'human', text: 'You start each session and read what it brings back.',
-    why: 'Two messages per session, where a person\'s own longer sessions take the work of two or more of them with the same two.' },
-  { from: 'planFiles', to: 'division', text: 'Its cut is not written down, so the next session finds out again what is done.',
-    why: 'A guess: sessions read twice as often what another session has read.',
-    apply: (s) => { s.again += (GUESS.NO_PLAN.REPEATS - 1) * DATA.REPEATS / own; } },
-  { from: 'planFiles', to: 'division', text: 'What two pieces share is written nowhere, so no review holds one against the other.',
-    why: 'The reviews of whether two pieces fit need both designs, and what they found stays in the result.' },
-  { from: 'planFiles', to: 'compaction', text: 'Its summary leaves the plan to a file, and there is no file.',
-    why: 'A guess: half of what a custom compaction keeps is the plan.',
-    apply: (s, plain) => { s.drift += GUESS.NO_PLAN.DRIFT * (plain.drift - s.drift); } },
-  { from: 'compaction', to: 'division', text: 'A divided session still fills its window, and then loses part of its task.',
-    why: 'The compactions of the divided sessions, times what a plain one makes a session do again.' },
-  { from: 'direction', to: 'division', text: 'Several sessions build on a wrong reading of you before you see it.',
-    why: 'The late wrong readings, times the work done again after one, counted in jobs that ran divided. Undivided it is taken to be the same: you read the result of a session of your own after about as much work.' },
-  { from: 'direction', to: 'human', text: 'You find the wrong readings yourself, and each one interrupts you.',
-    why: 'The late wrong readings, times a switch and an answer of yours.' },
-];
-
-// One plain job (the setup "No skill") of `size` million tokens of work, without a design and with those of `on` (ids of DESIGNS).
-// `designs`: per design `without`, the five less that design. A result is { tokens, tokensAsRight, usdAsRight, time, humanLoad, accuracy,
-// redoRate, tokensUsd, humanUsd, bill }: million tokens, those until the result is as right as the five's and their USD, minutes, minutes, a share
-// from 0 to 1 (right in the result), a share (done again), USD.
-export function computeDesigns({ on = [], size = DESIGN_SIZE, pay = 40, price = modelPrice(), switch: sw = GUESS.SWITCH, sets = {}, full = PLAIN_FULL } = {}) {
-  const base = setupsWith(sets, full);
-  const ALL = DESIGNS.map((d) => d.id);
-  const withThe = (ids) => {
-    const plain = { ...base.noskill };
-    for (const d of DESIGNS) if (ids.includes(d.id)) for (const f of d.moves) plain[f] = base.skill[f];
-    for (const [f, key] of Object.entries(CHECK_FACTORS)) plain[f] += (base.skill[f] - plain[f]) * checksOn(ids, key);
-    for (const l of LINKS) if (l.apply && ids.includes(l.to) && !ids.includes(l.from)) l.apply(plain, base.noskill);
-    const { tokens, tokensAsRight, usdAsRight, time, humanLoad, accuracy, redoRate: again, tokensUsd, humanUsd, bill } = evaluate(size, pay, price, { ...base, noskill: plain }, sw).noskill;
-    return { tokens, tokensAsRight, usdAsRight, time, humanLoad, accuracy, redoRate: again, tokensUsd, humanUsd, bill };
-  };
-  return {
-    size, pay, price, switch: sw, full, on: DESIGNS.filter((d) => on.includes(d.id)).map((d) => d.id),
-    plain: withThe([]), result: withThe(on), five: withThe(ALL),
-    designs: DESIGNS.map((d) => ({ id: d.id, name: d.name, without: withThe(ALL.filter((id) => id !== d.id)), why: d.why })),
-  };
-}
