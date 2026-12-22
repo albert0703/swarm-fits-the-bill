@@ -136,7 +136,7 @@ Task: <what to produce, break or explain, and what it is for: the missing fact o
 Context: <file paths, interfaces, conventions: paths, not prose; for a question, the answer form and what is known or ruled out; for a designer, a lead or an investigator, then a line per part of the Task's Reason, "Opened: <its place: a path with its lines, an address, or the command that shows it> — <the part as it stands there>", or "Opened: no source — <why>">
 Acceptance: <the standard itself (10.1); then "also check" items>
 Return: <the evidence (10.2), one line per item (10.4); what it did not read or check, one line per item with the source and range, or the command, that would read or check it; a long report goes to a file path named here>
-Do not: <scope limits; for a reviewer, "do not redesign, report the case"; for a lead, no ban on agents: a piece whose work must run with no agents goes to another type>
+Do not: <scope limits; one that rules out a way of doing the job, with its reason and the seq it comes from, or "mine"; for a reviewer, "do not redesign, report the case"; for a lead, no ban on agents: a piece whose work must run with no agents goes to another type>
 ```
 
 ## 11. While agents run

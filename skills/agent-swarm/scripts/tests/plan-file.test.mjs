@@ -4,14 +4,15 @@
 // Each test works in a folder under the temp folder made per test: `cwd`, and the state folder PLAN_FILE_STATE_DIR. The clock is
 // PLAN_FILE_NOW. What a hook decides is run in this process: `run` calls planFileAnswer or planDispatchAnswer of plan-lib.mjs, the
 // functions plan-file.mjs and plan-dispatch.mjs run, with the payload and the env a hook run has, and `runMake` calls makeOwnPlan,
-// which plan-make.mjs runs. The cases that need a process run one (`runProcess`, `runMakeProcess`, `viaPwsh`, `makeViaPwsh`,
-// with `spawnP`): stdin and stdout of a hook (T6, T27), the pwsh command form (T27, T28), the command's exit code and stderr
+// which plan-make.mjs runs. The cases that need a process run one (`runProcess`, `runMakeProcess`, `viaShell`, `makeViaShell`,
+// with `spawnP`): stdin and stdout of a hook (T6, T27), a run through a shell, powershell.exe, which is part of Windows (T27, T28), the command's exit code and stderr
 // (T30, T31), its --id argument (no switch d1), two runs at one moment (T29), a powershell.exe that fails or hangs (T49). The tests are in one suite that runs its
 // tests at the same time: a test that works in process runs to its end before the next one starts, and a test that runs a process
 // waits for it without holding the others.
 // The local time the hooks show is checked against Windows (powershell.exe), not against node, in T1, T28, T29 and T30. The other cases run with
 // PLAN_FILE_CLOCK=node (plan-lib.mjs): the time is node's own, no powershell.exe is started, and the expected text is nodeLocal. T41 (the count of
-// starts) and T49 (powershell.exe that fails or hangs) set no PLAN_FILE_CLOCK.
+// starts) and T49 (powershell.exe that fails or hangs) set no PLAN_FILE_CLOCK. T1, T28, T29 and T30 give powershell.exe WINDOWS_MS (PLAN_FILE_CLOCK_MS)
+// in place of the 3 seconds of a session, which it can pass while the suite's other processes run; T49 holds the 3 seconds.
 // Changed for the spec file per step (the install spec of the plan hooks): the scripts make
 // PLAN.md alone, a spec file SPEC-<id>.md is written by the session, and line 1 of hook A names the spec files that stand.
 // Changed for the rule of spec M1 (no plan hook reads `<cwd>\plan\hooks-on`): the folders the
@@ -166,12 +167,14 @@ function nodeLocal(iso) {
 /** The template with its three fields filled, as a new PLAN.md must be: {spec-template} gets the absolute path of spec-template.md. */
 const filledTemplate = (sid, time) => TEMPLATE.replace('{session}', sid).replace('{time}', time).replace('{spec-template}', SPEC_TEMPLATE_PATH);
 
-/** The env of a process run: the state folder, the clock `now` (null: none), and PLAN_FILE_CLOCK=node unless `windows` (the case reads Windows's time through powershell.exe). */
+/** The milliseconds powershell.exe gets in a case that checks Windows's time (PLAN_FILE_CLOCK_MS). */
+const WINDOWS_MS = '120000';
+/** The env of a process run: the state folder, the clock `now` (null: none), and PLAN_FILE_CLOCK=node unless `windows` (the case reads Windows's time through powershell.exe, which gets WINDOWS_MS). `env` goes over these. */
 function envFor(w, { now = NOW, env = {}, windows = false } = {}) {
-  const e = { ...process.env, PLAN_FILE_STATE_DIR: w.state, ...env };
+  const e = { ...process.env, PLAN_FILE_STATE_DIR: w.state };
   if (now === null) delete e.PLAN_FILE_NOW; else e.PLAN_FILE_NOW = now;
-  if (windows) delete e.PLAN_FILE_CLOCK; else e.PLAN_FILE_CLOCK = 'node';
-  return e;
+  if (windows) { delete e.PLAN_FILE_CLOCK; e.PLAN_FILE_CLOCK_MS = WINDOWS_MS; } else e.PLAN_FILE_CLOCK = 'node';
+  return { ...e, ...env };
 }
 const ups = (sid, w, extra = {}) => ({
   session_id: sid, transcript_path: '', hook_event_name: 'UserPromptSubmit', prompt: 'hello', cwd: w.cwd, ...extra,
@@ -181,13 +184,13 @@ const pre = (sid, w, toolInput = {}, extra = {}) => ({
   tool_use_id: 'call-1', cwd: w.cwd, ...extra,
 });
 
-/** `fn` with the env of a hook run for `w` and the clock `now` (null: no PLAN_FILE_NOW), PLAN_FILE_CLOCK=node unless `windows`; plan-lib.mjs reads these from the env at each call. The env is put back after. */
+/** `fn` with the env of a hook run for `w` and the clock `now` (null: no PLAN_FILE_NOW), PLAN_FILE_CLOCK=node unless `windows` (powershell.exe gets WINDOWS_MS); plan-lib.mjs reads these from the env at each call. The env is put back after. */
 function inEnv(w, now, fn, { windows = false } = {}) {
-  const names = ['PLAN_FILE_STATE_DIR', 'PLAN_FILE_NOW', 'PLAN_FILE_CLOCK'];
+  const names = ['PLAN_FILE_STATE_DIR', 'PLAN_FILE_NOW', 'PLAN_FILE_CLOCK', 'PLAN_FILE_CLOCK_MS'];
   const saved = names.map((name) => process.env[name]);
   process.env.PLAN_FILE_STATE_DIR = w.state;
   if (now === null) delete process.env.PLAN_FILE_NOW; else process.env.PLAN_FILE_NOW = now;
-  if (windows) delete process.env.PLAN_FILE_CLOCK; else process.env.PLAN_FILE_CLOCK = 'node';
+  if (windows) { delete process.env.PLAN_FILE_CLOCK; process.env.PLAN_FILE_CLOCK_MS = WINDOWS_MS; } else process.env.PLAN_FILE_CLOCK = 'node';
   try { return fn(); } finally {
     names.forEach((name, i) => { if (saved[i] === undefined) delete process.env[name]; else process.env[name] = saved[i]; });
   }
@@ -223,11 +226,12 @@ async function runProcess(hook, payload, w, { now = NOW, raw, bom = false, env }
   assert.equal(r.status, 0, `hook exited ${r.status}: ${r.stderr}`);
   return r;
 }
-/** The same run through the pwsh command form (async): pwsh -NoLogo -NoProfile -NonInteractive -Command "node \"<hook>\"". */
-async function viaPwsh(hook, payload, w, { now = NOW } = {}) {
-  const r = await spawnP('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `node "${hook}"`],
-    { input: JSON.stringify(payload), env: envFor(w, { now }) });
-  assert.equal(r.status, 0, `pwsh form exited ${r.status}: ${r.stderr}`);
+/** `command` run by a shell (async): powershell.exe, which is part of Windows, so the tests need no program installed beside node. */
+const shellP = (command, opts) => spawnP('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command], opts);
+/** The same run through a shell (async): the shell runs node "<hook>", as in a hook's command line. */
+async function viaShell(hook, payload, w, { now = NOW } = {}) {
+  const r = await shellP(`node "${hook}"`, { input: JSON.stringify(payload), env: envFor(w, { now }) });
+  assert.equal(r.status, 0, `the run through the shell exited ${r.status}: ${r.stderr}`);
   return r;
 }
 /** The lines of hook A's additionalContext, or null when it printed no byte. */
@@ -272,11 +276,10 @@ function makeFor(w, sid, now = NOW) {
   assert.equal(r.status, 0, r.stderr);
   return r;
 }
-/** The command through the pwsh command form, with `--id <sid>` and the clock of the machine (no PLAN_FILE_NOW) (async). */
-async function makeViaPwsh(w, sid) {
-  const env = makeEnv(w, null, true);
-  const r = await spawnP('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `node "${MAKE}" --id ${sid}`], { cwd: w.cwd, env });
-  assert.equal(r.status, 0, `pwsh form exited ${r.status}: ${r.stderr}`);
+/** The command through a shell, with `--id <sid>` and the clock of the machine (no PLAN_FILE_NOW) (async). */
+async function makeViaShell(w, sid) {
+  const r = await shellP(`node "${MAKE}" --id ${sid}`, { cwd: w.cwd, env: makeEnv(w, null, true) });
+  assert.equal(r.status, 0, `the run through the shell exited ${r.status}: ${r.stderr}`);
   return r;
 }
 
@@ -754,30 +757,30 @@ test('T17: A for a session whose last record is cleaned: the plan file is made a
   assert.deepEqual(records(w, SID).map((x) => x.event), ['made', 'cleaned', 'made']);
 });
 
-// ---- the pwsh command form, the time, two runs at once ---------------------------------------------------------
+// ---- a run through a shell, the time, two runs at once ----------------------------------------------------------
 
-test('T27: A, one run, and B, one run, through the pwsh command form: the same stdout as the direct run; exit 0', async () => {
+test('T27: A, one run, and B, one run, through a shell (powershell.exe): the same stdout as the direct run; exit 0', async () => {
   // Hook A: the plan made by the command, the same folder and clock for both runs.
   const w = mkWork();
   makeFor(w, SID);
-  const [pwshA, directA] = await Promise.all([viaPwsh(HOOK_A, ups(SID, w), w), runProcess(HOOK_A, ups(SID, w), w)]);
-  assert.equal(pwshA.status, 0);
+  const [shellA, directA] = await Promise.all([viaShell(HOOK_A, ups(SID, w), w), runProcess(HOOK_A, ups(SID, w), w)]);
+  assert.equal(shellA.status, 0);
   assert.notEqual(directA.stdout, '');
-  assert.equal(pwshA.stdout, directA.stdout);
-  assert.deepEqual(linesOf(pwshA)[0], line1Of(w, ID8));
-  // Hook B: a step held for review; the text of R2 has quotes, backslashes and line breaks to carry through pwsh.
+  assert.equal(shellA.stdout, directA.stdout);
+  assert.deepEqual(linesOf(shellA)[0], line1Of(w, ID8));
+  // Hook B: a step held for review; the text of R2 has quotes, backslashes and line breaks to carry through the shell.
   const wb = mkWork();
   writePlan(wb, ID8, planText({ tail: stepBlock(1, ['implementer', 'reviewer']) }));
   const payload = pre(SID, wb, { description: 'x', prompt: 'agent-swarm: implementer\nTask: x' });
-  const [pwshB, directB] = await Promise.all([viaPwsh(HOOK_B, payload, wb), runProcess(HOOK_B, payload, wb)]);
+  const [shellB, directB] = await Promise.all([viaShell(HOOK_B, payload, wb), runProcess(HOOK_B, payload, wb)]);
   assert.equal(denyOf(directB), expectedR2(wb, ID8, SID, 1, 2, planFile(wb, ID8)));
-  assert.equal(pwshB.stdout, directB.stdout);
+  assert.equal(shellB.stdout, directB.stdout);
 });
 
-test('T28: the time (section 9): the command through the command form with no PLAN_FILE_NOW: the Holder time is within one minute of Get-Date', async () => {
+test('T28: the time (section 9): the command through a shell with no PLAN_FILE_NOW: the Holder time is within one minute of Get-Date', async () => {
   // Cause: node's local time is one hour off Windows's on a PC whose zone node reads another way (see plan-lib.mjs, header).
   const getDate = async () => {
-    const r = await spawnP('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', 'Get-Date -Format "yyyy-MM-dd HH:mm"']);
+    const r = await shellP('Get-Date -Format "yyyy-MM-dd HH:mm"');
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trim();
   };
@@ -788,7 +791,7 @@ test('T28: the time (section 9): the command through the command form with no PL
   };
   const w = mkWork();
   const before = await getDate();
-  const r = await makeViaPwsh(w, SID);
+  const r = await makeViaShell(w, SID);
   const after = await getDate();
   const holder = /^Holder: .+, since (\d{4}-\d\d-\d\d \d\d:\d\d)\./m.exec(readFileSync(planFile(w, ID8), 'utf8'));
   assert.ok(holder, 'the Holder line has a time');
@@ -1207,6 +1210,8 @@ test('T49: hook B making a plan while powershell.exe fails, and while it runs 20
     ].join('\n'));
     return file;
   };
+  // PLAN_FILE_CLOCK_MS empty: the run keeps the 3 seconds a session has.
+  const swapEnv = (mode) => ({ PLAN_TEST_PS: mode, PLAN_FILE_CLOCK_MS: '' });
   const d = new Date(NOW);
   const p2 = (n) => String(n).padStart(2, '0');
   const nodeText = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
@@ -1215,7 +1220,7 @@ test('T49: hook B making a plan while powershell.exe fails, and while it runs 20
     const w = mkWork();
     const swap = preload(w);
     const r = await spawnP(process.execPath, ['--require', swap, HOOK_B], { input: JSON.stringify(pre(SID, w, { description: 'x', prompt: 'agent-swarm: implementer\nTask: x' })),
-      env: envFor(w, { env: { PLAN_TEST_PS: mode }, windows: true }) });
+      env: envFor(w, { env: swapEnv(mode), windows: true }) });
     const ms = Number(readFileSync(`${swap}.ms`, 'utf8'));
     assert.equal(r.status, 0, `${mode}: ${r.stderr}`);
     assert.ok(ms < 5000, `${mode}: the run took ${ms} ms`);
@@ -1232,7 +1237,7 @@ test('T49: hook B making a plan while powershell.exe fails, and while it runs 20
     const w2 = mkWork();
     const swap2 = preload(w2);
     const c = await spawnP(process.execPath, ['--require', swap2, MAKE, '--id', SID], { cwd: w2.cwd,
-      env: { ...makeEnv(w2, NOW, true), PLAN_TEST_PS: mode } });
+      env: { ...makeEnv(w2, NOW, true), ...swapEnv(mode) } });
     const ms2 = Number(readFileSync(`${swap2}.ms`, 'utf8'));
     assert.equal(c.status, 0, `${mode}, command: ${c.stderr}`);
     assert.ok(ms2 < 5000, `${mode}, command: the run took ${ms2} ms`);

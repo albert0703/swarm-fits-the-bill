@@ -248,11 +248,12 @@ function spawnProc(exe, args, { cwd, env, input } = {}) {
 const spawnNode = (args, opts) => spawnProc(process.execPath, args, opts);
 /**
  * A hook script run as a process (the payload on stdin): `{ status, stdout, stderr }`; asserts exit 0.
- * The run takes node's local time (PLAN_FILE_CLOCK=node), or Windows's with `windowsClock`.
+ * The run takes node's local time (PLAN_FILE_CLOCK=node), or Windows's with `windowsClock`: powershell.exe then gets 120 s
+ * (PLAN_FILE_CLOCK_MS), because it can pass a session's 3 s while other tests run.
  */
 async function spawnEntry(file, payload, w, { windowsClock = false } = {}) {
   const env = { ...process.env, PLAN_FILE_STATE_DIR: w.state, PLAN_FILE_NOW: NOW, PLAN_FILE_CLOCK: 'node' };
-  if (windowsClock) delete env.PLAN_FILE_CLOCK;
+  if (windowsClock) { delete env.PLAN_FILE_CLOCK; env.PLAN_FILE_CLOCK_MS = '120000'; }
   const r = await spawnNode([file], { env, input: JSON.stringify(payload) });
   assert.equal(r.status, 0, `hook exited ${r.status}: ${r.stderr}`);
   return r;

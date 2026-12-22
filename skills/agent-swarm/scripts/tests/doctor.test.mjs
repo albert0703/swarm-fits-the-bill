@@ -46,6 +46,7 @@ import { copyFile, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { inPlugin } from './plugin-files.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = realpathSync.native(join(HERE, '..', '..', '..', '..')); // the worktree's root: tests/ -> scripts/ -> agent-swarm/ -> skills/ -> root
@@ -77,15 +78,14 @@ const at = (w, rel) => join(w.root, ...rel.split('/'));
 /** The text with every `\` written `/` and in lower case, for a comparison of paths of this PC (the form of a Windows path is not the point). */
 const norm = (s) => s.replace(/\\/g, '/').toLowerCase();
 
-/** The folders and files (paths from REPO, with `/`) a copy of the repository holds: all but `.git`, `node_modules` and the folder of the tests. */
-const COPY_LEAVES_OUT = ['.git', 'node_modules', `${SCRIPTS}/tests`];
+/** The folders and files (paths from REPO, with `/`) a copy of the repository holds: the plugin's folders (plugin-files.mjs) without the folder of the tests. */
 const COPY_DIRS = [];
 const COPY_FILES = [];
 (function listRepo(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     const rel = relative(REPO, full).split(sep).join('/');
-    if (COPY_LEAVES_OUT.includes(rel)) continue;
+    if (!inPlugin(REPO, full) || rel === `${SCRIPTS}/tests`) continue;
     if (entry.isDirectory()) { COPY_DIRS.push(rel); listRepo(full); } else COPY_FILES.push(rel);
   }
 })(REPO);

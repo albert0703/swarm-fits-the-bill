@@ -1,5 +1,5 @@
 // Tests for ../plan-dispatch.mjs (hook B, PreToolUse on `subagent`), rows T18-T26, T42, T43 and T52 of
-// the spec of the plan hooks (the rows of hook A, the command and the pwsh command form are in plan-file.test.mjs).
+// the spec of the plan hooks (the rows of hook A, the command and the runs through a shell are in plan-file.test.mjs).
 // A payload is the one cc-hook.mjs's translate gives a Claude Code call (a reviewer is named by its `subagent_type`), in a folder under the temp folder made per test: `cwd`, and the
 // state folder PLAN_FILE_STATE_DIR. The clock is PLAN_FILE_NOW. `run` calls planDispatchAnswer, the function the hook script
 // runs, in this process with the variables set around the call, PLAN_FILE_CLOCK=node among them: the local time written into a
@@ -112,9 +112,9 @@ const pre = (sid, w, toolInput = {}, extra = {}) => ({
   session_id: sid, transcript_path: '', hook_event_name: 'PreToolUse', tool_name: 'subagent', tool_input: toolInput,
   tool_use_id: 'call-1', cwd: w.cwd, ...extra,
 });
-/** plan-dispatch.mjs started as a process with `payload` (or the text `raw`) on stdin: exit 0 asserted. Windows's local time: PLAN_FILE_CLOCK is removed. */
+/** plan-dispatch.mjs started as a process with `payload` (or the text `raw`) on stdin: exit 0 asserted. Windows's local time: PLAN_FILE_CLOCK is removed, and powershell.exe gets 120 s (PLAN_FILE_CLOCK_MS), because it can pass a session's 3 s while other tests run. */
 async function runProc(payload, w, { raw } = {}) {
-  const e = { ...process.env, PLAN_FILE_STATE_DIR: w.state, PLAN_FILE_NOW: NOW };
+  const e = { ...process.env, PLAN_FILE_STATE_DIR: w.state, PLAN_FILE_NOW: NOW, PLAN_FILE_CLOCK_MS: '120000' };
   delete e.PLAN_FILE_CLOCK;
   const r = await spawnAsync(process.execPath, [HOOK_B], { input: raw !== undefined ? raw : JSON.stringify(payload), env: e });
   assert.equal(r.status, 0, `hook exited ${r.status}: ${r.stderr}`);

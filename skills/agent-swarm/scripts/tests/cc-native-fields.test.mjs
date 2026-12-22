@@ -24,6 +24,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inPlugin } from './plugin-files.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = resolve(HERE, '..');
@@ -117,7 +118,7 @@ test('B1 make-agents.mjs, run on a copy of the plugin with no agents/ folder, wr
   mkdirSync(home);
   cpSync(ROOT, repo, {
     recursive: true,
-    filter: (src) => !['.git', 'node_modules', 'agents'].includes(relative(ROOT, src).split(sep)[0]),
+    filter: (src) => inPlugin(ROOT, src) && relative(ROOT, src).split(sep)[0] !== 'agents',
   });
   const skill = join(repo, 'skills', 'agent-swarm');
   const env = { ...process.env, HOME: home, USERPROFILE: home };

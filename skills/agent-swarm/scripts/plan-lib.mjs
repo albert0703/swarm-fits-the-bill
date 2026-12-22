@@ -40,7 +40,8 @@
 // State: one JSON-lines file per session under <user home>\.agent-swarm\state\, outside the skill's folder
 // (PLAN_FILE_STATE_DIR moves it for the tests); the clock
 // is PLAN_FILE_NOW (an ISO time) when set, for the tests. PLAN_FILE_CLOCK=node makes the local time node's own, with no
-// powershell.exe start, for the tests that do not check Windows's time.
+// powershell.exe start, for the tests that do not check Windows's time. PLAN_FILE_CLOCK_MS is the time powershell.exe gets in place
+// of the 3 seconds below, for the tests that do: the suite starts many processes at once, and powershell.exe can take longer there.
 // Local time: shown as `yyyy-mm-dd hh:mm` and equal to `Get-Date -Format "yyyy-MM-dd HH:mm"`. Node's own local time
 // is not used on Windows: its bundled tz data (ICU) can hold a rule for the PC's zone that Windows does not
 // hold yet (a zone that dropped daylight time), so node can show the local time one hour
@@ -166,7 +167,7 @@ export function localTimes(dates) {
   const exe = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const r = spawnSync(existsSync(exe) ? exe : 'powershell.exe',
     ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
-    { encoding: 'utf8', timeout: POWERSHELL_MS, windowsHide: true });
+    { encoding: 'utf8', timeout: Number(process.env.PLAN_FILE_CLOCK_MS) || POWERSHELL_MS, windowsHide: true });
   const out = (r.stdout ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   if (r.status === 0 && out.length === dates.length && out.every((s) => /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(s))) return out;
   notes.push(`the local time could not be read from Windows (${r.error?.message ?? `status ${r.status}`}); node's time is written, marked (clock of node)`);

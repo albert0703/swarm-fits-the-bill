@@ -12,7 +12,7 @@
 //
 // Where they run: each test works in a world made in a temp folder: the files the script reads, in their places of the repository
 // (`skills/agent-swarm/scripts/make-agents.mjs`, `scripts/settings.mjs` and `references/`; the skill's folder is `skills/agent-swarm/`
-// of the world). One test, the one that holds that no other file is written, works in a copy of the whole repository. The script is
+// of the world). One test, the one that holds that no other file is written, works in a copy of the plugin's folders. The script is
 // run there, and the worktree is only read. HOME and USERPROFILE of the script's run point at an empty folder, so nothing of
 // this PC's home reaches the files. A test that needs other texts or other `DEFAULTS` writes them into its world, so the worktree's
 // `references/` and `scripts/` stay as they are. A model or an effort in a case comes from `DEFAULTS`; a description is held to what
@@ -40,6 +40,7 @@ import { Worker } from 'node:worker_threads';
 import { text as streamText } from 'node:stream/consumers';
 import { DEFAULTS } from '../settings.mjs';
 import { foreignHits } from './foreign-names.mjs';
+import { inPlugin } from './plugin-files.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = realpathSync.native(join(HERE, '..', '..', '..', '..')); // the worktree's root: tests/ -> scripts/ -> agent-swarm/ -> skills/ -> root
@@ -86,10 +87,10 @@ const makeWorld = (...parts) => buildWorld(parts, async (repo) => {
     ...SCRIPTS_READ.map((name) => copyFile(join(REPO, skill, 'scripts', name), join(repo, skill, 'scripts', name))),
   ]);
 });
-/** A copy of the whole repository (without its `.git`, `node_modules` and `agents` at the root). */
+/** A copy of the plugin's folders (plugin-files.mjs) without `agents`. */
 const makeFullWorld = (...parts) => buildWorld(parts, (repo) => cp(REPO, repo, {
   recursive: true,
-  filter: (src) => !['.git', 'node_modules', 'agents'].includes(relative(REPO, src).split(sep)[0]),
+  filter: (src) => inPlugin(REPO, src) && relative(REPO, src).split(sep)[0] !== 'agents',
 }));
 
 const envOf = (w) => ({ ...process.env, HOME: w.home, USERPROFILE: w.home });
