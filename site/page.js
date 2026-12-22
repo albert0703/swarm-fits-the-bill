@@ -424,20 +424,29 @@ function drawEtc(R, a, w) {
 function drawHow(R, a, w) {
   const figures = R.state === 'ok' || R.state === 'unpriced';
   // The line under Play counts the agents started. Where that is not the count of calls, the sentence says how many of
-  // the calls left a log among those given: the agents started, less those whose log is missing.
+  // the calls started an agent. Where a log names the agents it started and some of their logs are not among those
+  // given, it also says of how many the page was given the log. A log that names none gets no such clause: which of
+  // its calls started an agent is not known.
   const started = H.marks.agents.length;
-  const logged = a.agentCallCount === started ? '' : `; ${count(started - a.missing)} of the ${count(a.agentCallCount)} calls left a log the page was given`;
-  const calls = !a.agentCallCount ? 'it called no agent' : `${count(a.ownAgentCalls)} of its ${many(a.agentCallCount, 'agent call')} ${a.ownAgentCalls === 1 ? 'is' : 'are'} this skill's${logged}`;
+  const began = a.agentCallCount === started ? '' : `; ${count(started)} of the ${count(a.agentCallCount)} calls started an agent`;
+  const given = started - a.missing;
+  const lacking = H.marks.named && a.missing
+    ? `; the page was given the log of ${given ? count(given) : 'none'} of the agents started, and ${given ? 'the tokens of the rest' : 'their tokens'} are not counted` : '';
+  const calls = !a.agentCallCount ? 'it called no agent' : `${count(a.ownAgentCalls)} of its ${many(a.agentCallCount, 'agent call')} ${a.ownAgentCalls === 1 ? 'is' : 'are'} this skill's${began}${lacking}`;
   if (!figures) $('r-how-text').replaceChildren('The job in it: ', ...jobSays(R, w), `; ${calls}.`);
   else {
     // The smallest job the calculation ran with the person there, or away.
     const from = Math.min(...Object.values(S.R_JOBS).filter((job) => job.there === R.there).map((job) => job.work));
-    // The jobs it ran with the person there and away differ, and a side read off a line has runs of its own, so the
+    // The jobs it ran with the person there and away differ, and it has runs of one session at other sizes, so the
     // sentence says which jobs it means.
     const ranWhere = `the jobs the calculation ran with ${w.you} ${R.there ? 'there' : 'away'}`;
     const mark = R.mark === 'above' ? ` This job is larger than ${ranWhere}: its figures take the largest job's per 1M of work.`
       : R.mark === 'below' ? ` This job is smaller than ${ranWhere} (from ${from}M): its figures extend the ${from}M job's and are no figure of a run.` : '';
-    const between = R.rows.filter((row) => row.lineBetween).map((row) => ` The side ${row.setup === 'skill' ? 'with' : 'without'} the designs is read off a straight line between its runs at ${row.lineBetween[0]}M and ${row.lineBetween[1]}M of work.`);
+    // A row with lineBetween takes one session's own run, its tokens and clock among it, from the runs of one session,
+    // between the two sizes it names, one under the job's and one over it (calc-core.mjs sumsOf). Its other sums go as
+    // the mark says, so after a mark the sentence speaks of one part of the figures. It names the calculation's side: on
+    // the side the log ran on, the card's tokens and clock are the log's own.
+    const between = R.rows.filter((row) => row.lineBetween).map((row) => ` ${R.mark ? 'One part of these figures has runs under and over this job\'s size: in' : 'In'} the calculation's side ${row.setup === 'skill' ? 'with' : 'without'} the designs, one session's own run, its tokens and its clock, comes from the calculation's runs of one session at ${row.lineBetween[0]}M and ${row.lineBetween[1]}M of work.`);
     $('r-how-text').replaceChildren(`How this is counted.${mark}${between.join('')} `
       + `As it ran: ${priced(a) ? 'the dollars of tokens and the clock are' : 'the clock is'} the log's own (${calls}). The job in it: `, ...jobSays(R, w),
     `. The other side is ${R.side === 'skill' ? 'the log\'s own figure' : `the log, held at ${k(LIMIT)},`} times what the page's calculation gives for the two sides on a job of that size, with the five designs on. ${w.Your} time and the share right are the calculation's.`);
@@ -496,7 +505,7 @@ function meter(a, logs) {
     at.set(t, minute);
   });
   const of = (t) => at.get(t) ?? Infinity;
-  return { replies: [a.main, ...a.agents].flat().map((r) => ({ at: of(r.t), usd: r.cost })), agents: (named.length ? named : calls).map((c) => of(c.t)), typed: a.typed.map(of) };
+  return { replies: [a.main, ...a.agents].flat().map((r) => ({ at: of(r.t), usd: r.cost })), agents: (named.length ? named : calls).map((c) => of(c.t)), named: named.length, typed: a.typed.map(of) };
 }
 
 // The session's counts at a minute of its clock.
