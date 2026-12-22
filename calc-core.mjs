@@ -715,7 +715,7 @@ export function bill({ work = 5, there = true, pay = 40, setup = 'skill', design
   for (const [k, v] of Object.entries(designs ?? {})) if (!DESIGN_IDS.includes(k) || (v !== undefined && typeof v !== 'boolean')) throw new RangeError(`designs: no switch ${k} = ${v}`);
   const o = optionsOf(picksOf(picks)), key = col.base ?? keyOf(designs);
   if (!/^[01]{5}$/.test(key)) throw new RangeError('base: a state of the five switches, 5 digits of 0 and 1');
-  const row = { setup: typeof setup === 'string' ? setup : setup.id || 'column', designs: key, work, there, pay, state: 'ok', mark: null, lineBetween: null, why: null, ...EMPTY };
+  const row = { setup: typeof setup === 'string' ? setup : 'column', designs: key,work, there, pay, state: 'ok', mark: null, lineBetween: null, why: null, ...EMPTY };
   if (col.values === null) return { ...row, state: 'open', why: 'the column\'s values wait' };
   const bad = unsourced(col);
   if (bad.length) return { ...row, state: 'refused', why: `a cell with no source, or no name of the ledger: ${bad.join(', ')}` };
