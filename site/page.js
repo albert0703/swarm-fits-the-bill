@@ -165,7 +165,7 @@ $('order').addEventListener('input', drawBill);
 $('order').addEventListener('submit', (e) => e.preventDefault());
 
 async function copyText(text, button) {
-  const was = button.textContent;
+  const was = (button.dataset.label ??= button.textContent); // the label of the first click, not "Copied"
   try { await navigator.clipboard.writeText(text); button.textContent = 'Copied'; } catch {
     const t = el('textarea', { class: 'sr' }); t.value = text; document.body.append(t); t.select();
     button.textContent = document.execCommand('copy') ? 'Copied' : 'Your browser refused the copy'; t.remove();
@@ -176,7 +176,7 @@ $('copy-link').addEventListener('click', (e) => {
   const o = readOrder(), q = new URLSearchParams({ pay: o.pay, size: Number(o.size.toPrecision(4)) });
   copyText(`${location.href.split('#')[0]}#bill&${q}`, e.target);
 });
-$('copy-commands').addEventListener('click', (e) => copyText($('commands').textContent, e.target));
+for (const line of $('commands').children) line.querySelector('button').addEventListener('click', (e) => copyText(line.querySelector('code').textContent, e.target));
 drawBill();
 if (hash) document.getElementById(location.hash.slice(1).split('&')[0])?.scrollIntoView();
 
@@ -353,7 +353,8 @@ function drawChart() {
     g.strokeStyle = colour('ink-2'); g.setLineDash([5, 4]); g.lineWidth = 1; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); g.setLineDash([]);
   }
   g.font = `13px ${colour('text')}`; g.textBaseline = 'top'; g.fillStyle = colour('ink-2'); g.textAlign = 'left';
-  g.fillText(k(max / 1.06), 2, 0);
+  g.lineWidth = 6; g.lineJoin = 'round'; g.strokeStyle = colour('paper'); // so that no compaction mark runs through it
+  g.strokeText(k(max / 1.06), 2, 0); g.fillText(k(max / 1.06), 2, 0);
   if (!a.agents.length) return;
   const s = sheet($('agents')), shown = a.agents.map((l, j) => ({ l, j })).filter((x) => x.l.length).sort((p, q) => (p.l[0].t ?? 0) - (q.l[0].t ?? 0));
   const n = shown.reduce((m, x) => m + x.l.length, 0), gap = Math.min(8, s.w * 0.25 / shown.length), room = s.w - gap * (shown.length - 1);
