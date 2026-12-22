@@ -459,7 +459,7 @@ function drawHow(R, a, w) {
 // The folded part: the two sides row by row, and the log's own counts.
 function drawLog(R, a, w) {
   if (R.state === 'ok' || R.state === 'unpriced') {
-    const rows = [['Tokens, at list price', 'tokensUsd', money], ['Tokens sent', 'sent', millions], ['The job\'s time', 'time', lasting], [`${w.Your} time`, 'humanLoad', lasting],
+    const rows = [['Tokens, at list price', 'tokensUsd', moneyAs(R.saved.tokensUsd)], ['Tokens sent', 'sent', millions], ['The job\'s time', 'time', lasting], [`${w.Your} time`, 'humanLoad', lasting],
       ['Right at a check-in', 'rightAtCheckin', right], ['The bill', 'bill', moneyAs(R.saved.bill)]];
     const body = el('tbody', {}, rows.map(([name, field, format]) => el('tr', {}, el('th', {}, name),
       ['ran', 'other'].map((side) => el('td', { 'data-side': side, 'data-field': field, 'data-value': R[side][field] }, format(R[side][field]))))));
