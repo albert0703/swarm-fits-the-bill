@@ -6,7 +6,7 @@ The [README](README.md#the-cost-of-one-task)'s equation, with numbers in it. One
 node calculate.mjs
 ```
 
-It asks your pay and prints three things: what an hour of you is worth in tokens, what a job costs under four setups, and which questions to you are worth their cost. `node calculate.mjs --designs all` prints what each of the README's [five designs](#the-five-designs) does. At 40 USD an hour:
+It asks your pay and prints three things: what an hour of you is worth in tokens, what a job costs under four setups, and which questions to you are worth their cost. At 40 USD an hour:
 
 <!-- calculate: --pay 40 -->
 ```
@@ -36,7 +36,6 @@ The equation in USD: your pay 40 USD an hour, a token 0.690 USD per million.
    A choice that pieces share (C)         5.16 USD (7.5M tokens)   ask when you are there
    The direction of the job or step (D)   23.11 USD (34M tokens)   ask, also by an interruption
 
-What each design does: node calculate.mjs --designs all
 How a number was picked: CALCULATION.md, or node calculate.mjs --numbers
 ```
 <!-- /calculate -->
@@ -54,7 +53,7 @@ How to read it:
 
 A reply sends the whole history of its session again. Take a session that starts with 38k tokens, as the ones counted here do, and grows by the same step with each reply. By the time it holds 512k it has sent 4.1 times the tokens of one that stops at 256k: twice the replies, and each sends about twice the history. One that stops at 128k has sent 0.23 times. The README's table rounds them to 4 and 0.25.
 
-The longer session has also done about twice the work. For the same work in shorter sessions the saving is about half, less what a new session reads again. And it is a saving in tokens: history read from the cache costs a twentieth of new text, so in USD the difference is smaller. The table of the designs shows both. Still, the context is the larger part of the money: over the three jobs, history sent again is 26% of it and what is written into the context about 36%, against about 38% for the output. The USD are the list price. On a Max plan you do not pay it, and what runs out is the plan's limit.
+The longer session has also done about twice the work. For the same work in shorter sessions the saving is about half, less what a new session reads again. And it is a saving in tokens: history read from the cache costs a twentieth of new text, so in USD the difference is smaller. Still, the context is the larger part of the money: over the three jobs, history sent again is 26% of it and what is written into the context about 36%, against about 38% for the output. The USD are the list price. On a Max plan you do not pay it, and what runs out is the plan's limit.
 
 ## Does a larger context make more faults
 
@@ -71,163 +70,19 @@ From the second row to the last the rate changes by a factor of 1.37, with 0.79 
 
 So the calculation holds the rate level up to 300k. Over 300k the logs hold too few sessions for a rate, and there it takes the rise of the README's table, as a guess. [Guesses](#how-a-number-was-picked) shows the result with half and with twice that rise.
 
-## The five designs
-
-"No skill" is what a person on a Max plan does today: the same work in sessions of their own, one after another, that compact where Claude Code compacts by itself. The job holds 5M tokens of content of its own, counted once: about 200M tokens run, which is what 17 agents and their share of the main session send. With the reviews and the work done again the five together send 656M, by 57 agents. "No skill" takes 25 hours for the job, and 21 when its sessions compact at 266k.
-
-The designs lean on one another, so one of them alone does not show why it is there. The table takes the five together, and then takes out one at a time: a row says what the job loses with that design out. A lower number in one column can stand beside a loss in another: with design 1 out the bill is lower, the job takes six times as long, and more of the result is wrong.
-
-<!-- calculate: --designs all -->
-```
-One job of 200M tokens of work, 5M of content of its own, your pay 40 USD an hour
-                           Tokens      USD      As right      USD      Time       Your time       Right Again
-   No skill                  586M      360          1.3B      806      25 h             5 h         58%   62%
-   The five together         656M +12% 452 +26%     656M -50% 452 -44%  3 h  -90%    62 min  -81%   79%   60%
-   Less 1. Division          481M -27% 296 -35%     762M +16% 468  +3% 16 h +533%    43 min  -31%   61%   51%
-   Less 2. Self-managing     656M  +0% 473  +5%     656M  +0% 473  +5%  7 h +166%       7 h +575%   79%   60%
-   Less 3. Compaction        669M  +2% 461  +2%     669M  +2% 461  +2%  3 h   +2%    63 min   +2%   79%   61%
-   Less 4. Direction check   881M +34% 607 +34%     924M +41% 637 +41%  3 h  +34%    56 min   -9%   78%   70%
-   Less 5. Plan files        639M  -3% 441  -3%     686M  +5% 473  +5%  3 h   -3%    60 min   -3%   76%   59%
-   The five together stand against the job with no skill. A row "Less" is the five with that design taken
-   out, against the five together: a plus is what the job loses with it out, and a minus is what the design
-   costs.
-   Tokens, USD: the bill to the end of the job, at the list price. As right: the same two until the result is
-   as right as the one of the five. It takes somebody to find the faults that are left in it, and has them
-   done again.
-   Right: the share of the work that is right in the result. Again: the share of the tokens that is work done
-   again.
-
-What a design loses when another one is out
-   1 out, you: The session that did the work checks it, so more of what it gets wrong stays in your result.
-      Most reviews are of the work of another session: with none, what they found here is in no bill, and the
-      result is less right.
-   1 out, you: A session runs on past 300k, and errs more often there. A guess: the logs hold no rate for it,
-      and the README's table gives the rise.
-   1 out, 2: There is no mechanical part to give to a cheaper model. The share of the tokens on Sonnet goes
-      back to none.
-   2 out, 1: Its sessions do not start by themselves, so the pieces wait for you. Two messages of yours per
-      session, a request and a reading of the reply. A divided job has more sessions, one ends every few
-      minutes, you stay beside them, and you serve them one at a time.
-   2 out, you: You start each session and read what it brings back. Two messages per session, where a
-      person's own longer sessions take the work of two or more of them with the same two.
-   5 out, 1: Its cut is not written down, so the next session finds out again what is done. A guess: sessions
-      read twice as often what another session has read.
-   5 out, 1: What two pieces share is written nowhere, so no review holds one against the other. The reviews
-      of whether two pieces fit need both designs, and what they found stays in the result.
-   5 out, 3: Its summary leaves the plan to a file, and there is no file. A guess: half of what a custom
-      compaction keeps is the plan.
-   3 out, 1: A divided session still fills its window, and then loses part of its task. The compactions of
-      the divided sessions, times what a plain one makes a session do again.
-   4 out, 1: Several sessions build on a wrong reading of you before you see it. The late wrong readings,
-      times the work done again after one, counted in jobs that ran divided. Undivided it is taken to be the
-      same: you read the result of a session of your own after about as much work.
-   4 out, you: You find the wrong readings yourself, and each one interrupts you. The late wrong readings,
-      times a switch and an answer of yours.
-
-The five together, by the size at which the sessions of "No skill" compact, and by the size of the job
-                                      No skill                      The five together
-                                        tokens as right   USD right            tokens as right  USD right
-   266k, a window of 300k                 477M     1.0B   356   59%              +38%     -36% +27%   79%
-   367k, Claude Code as it comes          586M     1.3B   360   58%              +12%     -50% +26%   79%
-   967k, a window of 1M                   1.4B   no end   568   49%              -54%        - -20%   79%
-   367k, a job of 1.0B tokens of work     2.9B     6.6B 1,800   58%              +12%     -50% +26%   79%
-   No end: the faults left in it are so many that mending them makes about as many again.
-
-What a design moves, from "No skill" to "This skill", and why its figures go that way
-   The reviews stand under the designs they need. All of them together move reviews per piece: 0 -> 0.49;
-   misses found at their piece (A): 9.86 -> 78; misses built on (C): 29.58 -> 15.
-   1. Division by the 250k limit
-      The five with it, against the five without it: tokens 36% higher, until the result is as right 14%
-      lower; USD 53% higher, until as right 3% lower; time 84% lower; your time 45% higher; right 61% -> 79%.
-      The limit by itself, against the five with sessions that compact at 367k: tokens 23% lower, USD 9%
-      lower. The reviews of this design put more back on the bill.
-      sessions at one time: 1 -> 7.53
-      size at which a session compacts: 367k -> 261k
-      compactions per 1M of content: 2.52 -> 2.17
-      tokens a reply sends: 215k -> 171k
-      how often a session errs: x1.02 -> x1
-      content read again: 6.7% -> 18.1%
-      work that does not fit (B): 0 -> 9
-      messages on the agents: 0 -> 0.02
-      reviews of the work of a piece: 57 of the 70, 86% of their tokens, 79% of the misses they found
-      reviews of whether two pieces fit (with 5): 5 of the 70, 6% of their tokens, 5% of the misses they found
-      - Token price: up on the bill, down until the result is as right. Other sessions review the work, and a
-        fault they find is done again on this bill. Without them it stays in your result, or later work is
-        built on it, which costs three times as much to mend. A fresh session also reads some things again,
-        and the work of two can fail to fit. A reply sends a shorter history, which saves tokens and little
-        money: a token of history costs a twentieth of a new one.
-      - Time: down. Sessions run beside one another in place of one after the other.
-      - Your time: a little up. There are more sessions, and some of your messages are on the agents.
-      - Accuracy: up. A session that did not do the work reviews it, and finds faults that its author does
-        not see. And a session stays out of the contexts over 300k, where the README's table has it err more.
-   2. Self-managing sessions
-      The five with it, against the five without it: tokens the same, until the result is as right the same;
-      USD 4% lower, until as right 4% lower; time 62% lower; your time 85% lower; right 79% -> 79%.
-      messages that keep it going: 0.87 -> 0.03
-      messages per sitting: 2 -> 10.67
-      tokens on Sonnet: 0% -> 10.5%
-      - Token price: down in USD, with the same tokens. Mechanical work goes to a cheaper model by itself.
-      - Time: down. The next piece starts when it can, and does not wait until you have read the last one.
-      - Your time: down. The main session starts the next piece and reads its result, where you would write a
-        request and read a reply per session.
-      - Accuracy: the same. That a session is given what it needs when it needs it has no figure here.
-   3. Custom compaction
-      The five with it, against the five without it: tokens 2% lower, until the result is as right 2% lower;
-      USD 2% lower, until as right 2% lower; time 2% lower; your time 2% lower; right 79% -> 79%.
-      done again per compaction: 0.12M -> 0.01M
-      - Token price: a little down. Plan, rules and prompt stay in their files, so a session does not work on
-        from a short copy of them and do that work again. The more often a session compacts, the more this
-        saves.
-      - Time: down with the tokens.
-      - Your time: down with the tokens.
-      - Accuracy: the same in the result, with less work done again on the way.
-   4. Direction check
-      The five with it, against the five without it: tokens 26% lower, until the result is as right 29%
-      lower; USD 26% lower, until as right 29% lower; time 26% lower; your time 10% higher; right 78% -> 79%.
-      wrong readings found late (D): 16 -> 6
-      messages on the direction: 0 -> 0.25
-      reviews of whether you were read right: 5 of the 70, 5% of their tokens, 7% of the misses they found
-      - Token price: down. A wrong reading of you is found before agents build on it, and a late one costs
-        about ten times an early one. Settling the direction with you is what finds it; of the 16 here a
-        review found 1. That all 16 are late without this design is a guess.
-      - Time: down with the tokens.
-      - Your time: a little up. You answer more questions, and correct less work that was built on a wrong
-        reading.
-      - Accuracy: a little up. The subagent that checks the reading also finds other faults of a plan. A
-        wrong reading itself is found in the end, so it shows as work done again.
-   5. Work with plan files
-      The five with it, against the five without it: tokens 3% higher, until the result is as right 4% lower;
-      USD 3% higher, until as right 4% lower; time 3% higher; your time 3% higher; right 76% -> 79%.
-      plan files: 0% -> 2.4%
-      reviews of whether two pieces fit (with 1): 5 of the 70, 6% of their tokens, 5% of the misses they found
-      reviews of a plan, before its pieces go out: 3 of the 70, 4% of their tokens, 8% of the misses they found
-      - Token price: a little up on the bill, down until the result is as right. Writing and reading the
-        files costs about what they save: a session reads less again and loses less at a compaction, and how
-        much is a guess. The rest is the reviews of a plan and of what its pieces share: a fault they find is
-        done again on this bill, and less work is built on one.
-      - Time: a little up, with the tokens.
-      - Your time: a little up, with the tokens. That you align once, in the plan, and do not explain it
-        again to the next session has no figure here.
-      - Accuracy: up. A fault of the plan is found before sessions build on it, and what two pieces share is
-        written down, so a review can hold one against the other.
-```
-<!-- /calculate -->
-
 Claude Code compacts by itself at about 367k tokens on current models ([model configuration](https://code.claude.com/docs/en/model-config), read 2026-12-22, version 2.1.334; Anthropic can change it).
-
-`node calculate.mjs --designs direction,compaction` computes a set of your own.
 
 ## How a number was picked
 
 <!-- calculate: --numbers -->
-A number stands here with its reason: what it is made of, or why it has its size. The counted values come from the logs of 3 jobs done with this skill on this repository (212 agent sessions, 2,456M tokens; "the jobs" below). `node count-logs.mjs <main session's log>` counts the same in a log of yours; the work done again was sorted by reading the logs. Read a value as an example of the size, not as a proof: a job of yours has its own.
+A number stands here with its reason: what it is made of, or why it has its size. The counted values come from the logs of 3 jobs done with this skill on this repository (212 agent sessions, 2,456M tokens; "the jobs" below). The work done again was sorted by reading the logs. Read a value as an example of the size, not as a proof: a job of yours has its own.
 
 **What the work is made of**
 
 | Number | Value | Why it has this size |
 |---|---|---|
 | Tokens of an agent session | 10.1M | A session sends its history again on a reply. An agent makes about 60 replies, and a reply sends about 169k tokens: what the agent has read and written so far. Its own writing is 1% of them. |
-| Tokens run per token of content | 32.9 | Content is what a session takes in, counted once: the jobs' 74.69M. A token of content is sent again with the replies that follow it, so it is run about 33 times. 5M of content of the work's own, with what dividing and planning add, come to about 200M tokens run the first time. |
+| Tokens run per token of content | 32.9 | Content is what a session takes in, counted once: the jobs' 74.69M. A token of content is sent again with the replies that follow it, so it is run about 33 times. |
 | Minutes of an agent session | 20.4 | About 60 replies at 20 seconds a reply: the model's answer and the run of a tool. |
 | Share of the tokens spent by agents | 87.2% | The rest is the main session: it writes the plan and the dispatches, reads what comes back, and sends its own history again on a reply. An agent session with its share of the main session is 11.6M. |
 | Tokens of a review | 0.65 of a piece | A reviewer starts with no history and reads the work from its start, as its author did: 8.51M tokens, against 13.1M of a piece with its share of the main session. |
@@ -248,11 +103,10 @@ A number stands here with its reason: what it is made of, or why it has its size
 | A switch of context of the human | 7.5 minutes | A switch has two parts: getting into the job, which is reading what the session wrote while you were away and recalling where the job stands, and getting back into the work you left. The author puts his own at 5 to 10 minutes in one place and at about 20 in his notes. The script takes the middle of the lower one, so that the table leans less on this value; at 40 to 100 USD an hour the three answers below are the same with 20. `--switch` sets yours. An answer you give while you are there costs no switch, and one that interrupts you costs a whole one. |
 | An hour of the human's waiting | a quarter of the pay | While a build runs the human does other work, at a loss. |
 | What a compaction writes | 4k tokens | The summary, from a reply that reads the whole history once more. The logs do not list that reply, so it is added here, for each setup alike: 265k tokens a compaction for this skill, 371k with no skill. |
-| What a plain compaction loses | in 45% of them, 0.275M tokens of work | A plain summary holds a short copy of the plan, the rules and the prompt, and a session acts on the copy. The jobs ran with this skill's compaction, so the logs hold no count of the plain one. With this guess the design saves 2% of the tokens, with half of it 1% and with twice 4%. |
-| Wrong readings found late with no direction check | 16, in place of 6 | Nothing is put to you before the work, so each of the 16 is built on. The logs hold no large job without this skill. With it design 4 saves 26% of the tokens, and with half of it (11 late) 11%. At 40 USD an hour the bill of "No skill" is under this skill's when it is 11 or fewer. A late one is given the size counted here, where several sessions ran: a session of your own runs 27M tokens before you read its result, and a late one costs 23M. |
+| What a plain compaction loses | in 45% of them, 0.275M tokens of work | A plain summary holds a short copy of the plan, the rules and the prompt, and a session acts on the copy. The jobs ran with this skill's compaction, so the logs hold no count of the plain one. |
+| Wrong readings found late with no direction check | 16, in place of 6 | Nothing is put to you before the work, so each of the 16 is built on. The logs hold no large job without this skill. At 40 USD an hour the bill of "No skill" is under this skill's when that count is 11 or fewer. A late one is given the size counted here, where several sessions ran: a session of your own runs 27M tokens before you read its result, and a late one costs 23M. |
 | How much more often a session errs over 300k | x1.02 for sessions that run to 367k, x1.23 to 967k | Up to 300k the logs give the level and do not settle a rise: between 138k and 251k of context the tokens done again per token of work change by a factor of 1.37, with 0.79 to 2.42 as its 95% interval, so no rise fits and a doubling does too. The level is held flat there. Over 300k the logs give no rate. There the rise is the one of the README's table, a test score and no count of real work: its share of wrong answers against the one at 300k, on what a session writes over 300k alone. The result of "No skill" is then right to 58% at 367k and 49% at 967k; with half the rise 58% and 54%, with twice 57% and 39%. So it says little about Claude Code as it comes, and it decides that the longest sessions do not come out best. |
-| Which reviews keep a fault out of later work | by the misses they found at their piece | With no review 29.58 faults are built on in place of 15, and on a miss found at its piece nothing is built. Shared by the faults the reviews found when work stood on them already (13 by reviews of the work, 1 by one of the fit), design 1 costs 29% of the tokens in place of 36%, design 4 saves 22% in place of 26%, and design 5 costs 6% in place of 3%. |
-| What is lost with no plan file | sessions read x2 as often what another one has read; 50% of what the compaction design keeps | The next session finds out again what is done, and the summary has no file to leave the plan to. No job here ran without plan files. With this guess design 5 costs 3% of the tokens, and with neither loss 7%. It saves tokens on the bill when sessions read x2.8 as often or more. Until the result is as right it saves 4%. |
+| What is lost with no plan file | sessions read x2 as often what another one has read; 50% of what this skill's compaction keeps | The next session finds out again what is done, and the summary has no file to leave the plan to. No job here ran without plan files. |
 | Your messages to a session of your own | 2, in one sitting | A request, and a read of what came back. With 1 the bill of "No skill" at 40 USD an hour is 2,646 USD, with 3 it is 3,074, against 2,860 with 2 and 2,468 for this skill. |
 
 **The four setups**
@@ -289,7 +143,7 @@ Why the guesses differ:
 - **Content read again:** What a fresh session reads that another had read, per token of the work's own content: first contexts, files, dispatches. Here 11.2% of the content are first contexts of agents and 3.4% are reads of a part another session had read. A person's own sessions are fewer and longer; the two other skills divide as this one does.
 - **Plan files, share of the content:** Written and read, per token of the work's own content. No plan file; a plan written once and kept in the history; the heavy skill is given this skill's value.
 - **Tokens a reply sends:** The mean context of the sessions. The replay of the author's own sessions gives "No skill"; compacted at 266k, as they were, it gives 171k, and the logs hold 183k.
-- **Size at which a session compacts:** What Claude Code does by itself, against the sessions of the jobs, which ran with a window of 300k and compacted near 266k. The setup of this skill sets 280k, which compacts near 250k.
+- **Size at which a session compacts:** What Claude Code does by itself, against the sessions of the jobs, which ran with a window of 300k and compacted near 266k.
 - **Compactions per 1M of content:** Here 162 times in 74.69M, the main sessions with them. In the replay 44 times in 17.46M: a session of a person goes on until it is full, and a piece cut to the limit compacts once or not at all.
 - **Tokens done again per compaction:** Here 1.04M over 162 compactions. The three others compact the plain way, by the guess above.
 - **Sessions running at one time:** Agents run together when their pieces wait for no other piece. It is the mean over the time when at least one ran. A person's own sessions and a command per stage run one after another; the heavy skill is given this skill's value.
@@ -333,4 +187,4 @@ The readers counted what a log shows: a detail settled inside a script, and name
 - The price of a token is the list price. On a subscription plan what runs out is the plan's limit.
 - A cache that ran out during a pause: the history is then stored again at the price of new text. The prices per model hold the pauses of the three jobs, and the plain job is given the same.
 - The hours the agents run are printed and are not priced.
-- Four parts of the designs have no figure. Design 5 lets you align once, in the plan, and the next session or one after a compaction goes on from the file without asking you again; the logs hold no job without it, so the table has your time in keeping the plan and not the time it saves you. Design 3 keeps a shortened copy of your rules out of the summary; the logs hold no count of the faults such a copy makes, so its accuracy stands as the same. Design 2 also gives a session the context and warnings it needs when it needs them, and no log says what it would have done without. The Haiku check of design 4 is newer than the logs, so its figures hold no stop of it.
+- Four parts of the README's designs have no figure here. Design 5 lets you align once, in the plan, and the next session or one after a compaction goes on from the file without asking you again; the logs hold no job without it, so the table of the four setups has your time in keeping the plan and not the time it saves you. Design 3 keeps a shortened copy of your rules out of the summary; the logs hold no count of the faults such a copy makes, so "Right in the result" holds none of them. Design 2 also gives a session the context and warnings it needs when it needs them, and no log says what it would have done without. The Haiku check of design 4 is newer than the logs, so no figure holds a stop of it.
