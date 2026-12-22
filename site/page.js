@@ -82,6 +82,7 @@ function signed(field, x) {
 }
 
 // The four sums stand in one size: the sheet's, or a smaller one where the longest of them is wider than its column.
+// That size goes into --sum, which the headings and the other large words of the block are held to (page.css).
 function fitSums() {
   const sums = [...document.querySelectorAll('#slip .sum td')];
   for (const cell of sums) cell.style.fontSize = '';
@@ -91,6 +92,8 @@ function fitSums() {
     return (cell.clientWidth - parseFloat(getComputedStyle(cell).paddingLeft)) / range.getBoundingClientRect().width;
   }));
   if (part < 1) for (const cell of figures) cell.style.fontSize = `${Math.floor(parseFloat(getComputedStyle(cell).fontSize) * part)}px`;
+  if (figures.length) $('bill').style.setProperty('--sum', getComputedStyle(figures[0]).fontSize);
+  else $('bill').style.removeProperty('--sum');
 }
 
 // A line in the fold under the table for each fact of the rows shown.

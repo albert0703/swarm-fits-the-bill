@@ -5,16 +5,17 @@
 .give input:focus-visible + label { outline: 3px solid var(--new); outline-offset: 3px; }
 
 /* The first block: the page's first window, so with less room above it than the section below has. The pay, the job and
-   the five switches under one another at the left, the bill at the right, its sum in the largest figures. */
+   the five switches under one another at the left, the bill at the right. The bill's sums are the block's largest
+   type: --sum is the size they are set at (page.js fitSums), and a larger size of the block is held to it. */
 #bill { padding-top: clamp(10px, 1.4vw, 20px); }
-#bill h1 { font-size: clamp(36px, 4.2vw, 56px); margin-bottom: 18px; }
+#bill h1 { font-size: min(clamp(34px, 3.1vw, 44px), var(--sum, 44px)); margin-bottom: 18px; }
 .till { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 28px 48px; align-items: start; }
 .order { display: grid; gap: 16px; }
 .field { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 12px; }
 .field label { font-weight: 600; }
-.field output { font: 700 29px/1 var(--sign); font-stretch: 75%; text-align: right; }
+.field output { font: 700 min(29px, var(--sum, 29px))/1 var(--sign); font-stretch: 75%; text-align: right; }
 .field input[type="range"] { grid-column: 1 / -1; }
-#work { width: 5.5em; font: 700 21px/1 var(--sign); font-stretch: 75%; text-align: right; padding: 3px 6px; border: 1px solid var(--rule-2); border-radius: 4px; background: var(--paper); color: inherit; }
+#work { width: 5.5em; font: 700 min(21px, var(--sum, 21px))/1 var(--sign); font-stretch: 75%; text-align: right; padding: 3px 6px; border: 1px solid var(--rule-2); border-radius: 4px; background: var(--paper); color: inherit; }
 .there { display: flex; align-items: center; gap: 9px; font-weight: 600; cursor: pointer; }
 .there input { width: 20px; height: 20px; accent-color: var(--new); margin: 0; }
 
@@ -36,13 +37,13 @@
 #links .broken { stroke: var(--new); stroke-dasharray: 3 6; } #links circle.broken { fill: var(--new); stroke: none; }
 #links .gone { opacity: .25; }
 .loss { margin: 0; padding-top: 14px; border-top: 1px solid var(--rule); font-size: 15px; color: var(--ink-2); }
-.loss.on { font: 700 27px/1.08 var(--sign); font-stretch: 75%; color: var(--ink); text-wrap: balance; }
+.loss.on { font: 700 min(27px, var(--sum, 27px))/1.08 var(--sign); font-stretch: 75%; color: var(--ink); text-wrap: balance; }
 
 /* The bill sticks near the window's top until the row it shares with the switches ends. Where its column is narrow its
    rows are laid out by the container rule below. */
 .slip { container-type: inline-size; position: sticky; top: 24px; }
 #slip.receipt { padding: 20px 18px 32px; }
-.receipt .title { font-size: 34px; margin: 0 0 8px; text-align: center; }
+.receipt .title { font-size: min(30px, var(--sum, 30px)); margin: 0 0 8px; text-align: center; }
 .receipt table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .receipt thead td { width: 29%; }
 .receipt th, .receipt td { padding: 6px 0 6px 8px; text-align: right; font-weight: 400; vertical-align: baseline; }
@@ -154,16 +155,12 @@ body[data-loading] #replay { opacity: .45; }
   .count .what { margin-top: 4px; }
 }
 @media (max-width: 640px) {
-  .field output { font-size: 24px; }
-  #bill h1 { font-size: 34px; }
-  .loss.on { font-size: 22px; }
+  .field output { font-size: min(24px, var(--sum, 24px)); }
+  .loss.on { font-size: min(22px, var(--sum, 22px)); }
   .replay { padding: 16px 14px 18px; margin-inline: -8px; }
   .check { min-height: 40px; }
   .ask td:last-child { width: 36%; font-size: 19px; } .ask td:nth-child(2) { padding-inline: 8px; }
 }
-/* The narrowest phones: the pay and the job are set no larger than the size a long bill's sums are shrunk to there. */
-@media (max-width: 360px) { .field output, #work { font-size: 20px; } }
-
 /* In forced colours a mark that says something by its colour alone keeps it; a switch uses the system's. */
 @media (forced-colors: active) {
   #links, .loses span { forced-color-adjust: none; }
