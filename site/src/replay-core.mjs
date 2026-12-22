@@ -179,8 +179,13 @@ export function analyse(session, agents = []) {
   const times = [session, ...agents].flatMap((s) => [s.start, s.end, ...[s.calls, s.agentCalls, s.humanMessages ?? []].flatMap((list) => list.map((x) => x.t))])
     .filter((t) => t !== null).sort((x, y) => x - y);
   const typed = (session.humanMessages ?? []).map((m) => m.t).filter((t) => t !== null);
+  // For contentOf(): what the starts and the compactions put into totals.fresh. startFresh: the first context of each session that has a reply,
+  // the main session first and then the agents as they are handed in. afterFresh: over the same sessions in that order, what each first reply
+  // after a compaction did not send again, where it is not its session's first.
+  const startFresh = [main, ...lists].filter((l) => l.length).map((l) => l[0].fresh);
+  const afterFresh = [main, ...lists].flatMap((l) => l.filter((r, i) => i > 0 && r.starts).map((r) => r.fresh));
   return {
-    main, agents: lists, totals, raw, start,
+    main, agents: lists, totals, raw, start, startFresh, afterFresh,
     minutes: session.start !== null ? (Math.max(session.end, ...agents.map((a) => a.end ?? 0)) - session.start) / 60000 : 0,
     compactions: session.compactions, agentCalls: session.agentCalls,
     compactionCount: [session, ...agents].reduce((n, s) => n + s.compactions.length, 0),

@@ -31,7 +31,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { readSession } from '../log-core.mjs';
 import { analyse, bare, modelName, ranWithSkill, sittingsSpan, workingMinutes } from './src/replay-core.mjs';
-import { bill, RANGE, workOf } from '../calc-core.mjs';
+import { AFTER_COMPACTION_TOKENS, bill, contentOf, RANGE, START_TOKENS, workOf } from '../calc-core.mjs';
 
 const SEED = 20261222;
 const MIN_REPLIES = 20;
@@ -40,16 +40,15 @@ const MAX_BYTES = 300 * 1024;
 const LARGEST = 5;                   // million tokens of work: the largest job of the set
 const NAME = 'A real session, picked by a seeded draw';
 const OUT = new URL('./src/sample.mjs', import.meta.url);
-// The ledger's two sizes, tokens: the context a session starts with, and the one it starts from again after a compaction.
-const START_TOKENS = 37292, AFTER_COMPACTION_TOKENS = 27904;
 
 // The job of a replay a = analyse(...) that ran with this plugin. there: the person's sittings cover half of the session's
-// clock or more, pauses of 15 minutes or more out of the clock. work, million tokens: workOf() on what the sessions took in,
-// less a start context per session (the main one and each agent's) and a context per compaction; null where nothing is left.
+// clock or more, pauses of 15 minutes or more out of the clock. work, million tokens: workOf() on the content contentOf()
+// finds in the log, what the sessions took in less their start contexts and the contexts after their compactions; null
+// where nothing is left.
 function jobOf(a) {
   const clock = workingMinutes(a, 15), there = clock > 0 && sittingsSpan(a) / clock >= 0.5;
-  const content = (a.totals.fresh - (1 + a.agents.length) * START_TOKENS - a.compactionCount * AFTER_COMPACTION_TOKENS) / 1e6;
-  return { there, work: content > 0 ? workOf(content, 'skill', there) : null };
+  const content = contentOf({ fresh: a.totals.fresh, sessions: 1 + a.agents.length, compactions: a.compactionCount, starts: a.startFresh, afters: a.afterFresh });
+  return { there, work: content === null ? null : workOf(content, 'skill', there) };
 }
 
 // Why a job keeps its session out of the set; null when it does not.
@@ -241,7 +240,7 @@ The set: the logs of your main sessions (not the logs of agents) that pass three
 
 1. A message you typed, ${MIN_REPLIES} replies or more, a compaction that came by itself, and a price for the model of each reply.
 2. It ran with the plugin's agents: half or more of its agent calls are of a type of this plugin, and one at least (\`ranWithSkill()\`).
-3. A job of ${RANGE[0]}M to ${LARGEST}M tokens of work, with a row of state ok from \`bill()\` for this skill and for no skill. Over ${LARGEST}M the page's no skill column is one session doing the whole job by itself. The work is \`workOf()\` on what the sessions took in, less ${n(START_TOKENS)} tokens per session (the main one and each agent's) and ${n(AFTER_COMPACTION_TOKENS)} per compaction; you were there when your sittings cover half of the session's clock or more, pauses of 15 minutes or more out of the clock.
+3. A job of ${RANGE[0]}M to ${LARGEST}M tokens of work, with a row of state ok from \`bill()\` for this skill and for no skill. Over ${LARGEST}M the page's no skill column is one session doing the whole job by itself. The work is \`workOf()\` on what the sessions took in, less what the first reply of each session (the main one and each agent's) took in, at most ${n(START_TOKENS)} tokens of it, and what a session's first reply after a compaction did not send again, at most ${n(AFTER_COMPACTION_TOKENS)}; you were there when your sittings cover half of the session's clock or more, pauses of 15 minutes or more out of the clock.
 
 The draw: the set in the order of the sessions' starts, and the first number of a generator (mulberry32) seeded with ${seed}. A later run without \`--at\` sees the logs as they are then: a new or newly idle session changes the set, and then the pick can change. A later run with \`--at\` set to the time of this draw leaves out a session that started after it and a log changed after it.
 

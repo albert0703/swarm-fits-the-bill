@@ -260,7 +260,7 @@ function replayOf(a, pay, set) {
   const clock = S.workingMinutes(a, PAUSE);
   const there = set ?? S.sittingsSpan(a) / clock >= 0.5;
   // Million tokens the log's sessions took in, less what their starts and compactions put there; null: none is left.
-  const content = S.contentOf({ fresh: a.totals.fresh, sessions: 1 + a.agents.length, compactions: a.compactionCount });
+  const content = S.contentOf({ fresh: a.totals.fresh, sessions: 1 + a.agents.length, compactions: a.compactionCount, starts: a.startFresh, afters: a.afterFresh });
   const work = content === null ? null : S.workOf(content, side, there);  // null: no job, and so no row
   // A row the calculation throws on is one with no figure yet.
   const row = (setup) => {

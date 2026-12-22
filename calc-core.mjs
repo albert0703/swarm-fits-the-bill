@@ -672,16 +672,29 @@ export function termOf(args = {}) {
 
 // A log's content from the counts the replay hands in. fresh: the tokens the sessions took in, counted once; sessions: the main one and its agents;
 // compactions: theirs. Less each session's start context and the context a session starts from again after a compaction: million tokens, or null
-// for a log no larger than those.
+// for a log no larger than those. starts and afters, both optional, are what the log holds of the two: the first context of each session that has
+// a reply, and what the first reply after a compaction, when it is not its session's first, did not send again. With a list, what comes off is
+// the sum of its values, each cut to the size, in place of the size once per session or compaction.
 export const START_TOKENS = 37292;             // ledger-1.md:40
 export const AFTER_COMPACTION_TOKENS = 27904;  // ledger-1.md:44
+// The tokens taken off for `count` contexts of `size` each; with a list, for the values of the list.
+function takenOff(name, values, count, size) {
+  if (values === undefined) return count * size;
+  if (!Array.isArray(values) || values.length > count) throw new RangeError(`${name}: a list of ${count} values at most`);
+  let sum = 0;
+  for (const x of values) {                    // a hole of the list reads as undefined here
+    if (!(Number.isFinite(x) && x >= 0)) throw new RangeError(`${name}: tokens, numbers of 0 or more`);
+    sum += Math.min(size, x);
+  }
+  return sum;
+}
 export function contentOf(args = {}) {
-  known(args, ['fresh', 'sessions', 'compactions']);
-  const { fresh, sessions, compactions } = args;
+  known(args, ['fresh', 'sessions', 'compactions', 'starts', 'afters']);
+  const { fresh, sessions, compactions, starts, afters } = args;
   if (!(Number.isFinite(fresh) && fresh >= 0)) throw new RangeError('fresh: tokens, a number of 0 or more');
   if (!(Number.isInteger(sessions) && sessions >= 1)) throw new RangeError('sessions: a whole number of 1 or more');
   if (!(Number.isInteger(compactions) && compactions >= 0)) throw new RangeError('compactions: a whole number of 0 or more');
-  const content = fresh - sessions * START_TOKENS - compactions * AFTER_COMPACTION_TOKENS;
+  const content = fresh - takenOff('starts', starts, sessions, START_TOKENS) - takenOff('afters', afters, compactions, AFTER_COMPACTION_TOKENS);
   return content > 0 ? content / 1e6 : null;
 }
 
