@@ -1655,7 +1655,7 @@ async function onHow(log, check) {
   await eventually(async () => check(await shownText(browser, '#r-how'), browser));
 }
 
-test('page-names, a side read off a line: #r-log-note in the fold holds one [data-note="line"] sentence with the two sizes and no "run", and #r-how says nothing of the line, its sentence on the mark staying; a job on a run has no such element', { skip: SKIP }, async (t) => {
+test('page-names, a side read off a line: #r-log-note in the fold holds one [data-note="line"] sentence with the two sizes and no "run", and #r-how says nothing of the line, its sentences on the mark being those of a job under the rows; a job on a run has no such element', { skip: SKIP }, async (t) => {
   const session = (await sampleModule()).sampleSession();
   const plain = plainLog(t), onRun = await logOnARun(t);
   // [the case, the log to drop (none: the sample), what replayExpected() reads it as, the two sizes of its line]
@@ -1670,7 +1670,8 @@ test('page-names, a side read off a line: #r-log-note in the fold holds one [dat
       if (!/the job in it/i.test(how)) return [`control: ${name}: #r-how does not say how it is counted: "${how}"`];
       const notes = await inPage(browser, () => [...document.querySelectorAll('[data-note="line"]')].map((el) => ({ folded: Boolean(el.closest('details#r-log #r-log-note')), text: el.textContent.replace(/\s+/g, ' ').trim() })));
       const wrong = [/runs of one session/i, /\bits runs\b/i, /\bis read off\b/i, /straight line/i].filter((words) => words.test(how)).map((words) => `${name}: #r-how holds "${words.source.replaceAll('\\b', '')}": "${how}"`);
-      if (name === 'the sample' && !/its figures extend the 5M job['’]s and are no figure of a run/i.test(how)) wrong.push(`${name}: the sentence on the mark is gone: "${how}"`);
+      const under = await markSentences('below', 'the author', false);                 // the sample's job is under the rows
+      if (name === 'the sample' && !holdsText(how, under)) wrong.push(`${name}: #r-how does not hold "${under}": "${how}"`);
       if (notes.length !== (sizes ? 1 : 0)) return [...wrong, `${name}: ${notes.length} [data-note="line"], not ${sizes ? 1 : 0}`];
       if (!sizes) return wrong;
       const [{ folded, text }] = notes;
@@ -1766,6 +1767,60 @@ test('page-names #r-saved, the line of time: where the log has pauses of 15 minu
       if (!/\bfirst line\b[^.;]*\blast\b/i.test(line)) wrong.push(`${name}: the line of time does not name the span from its first line to its last: "${line}"`);
       if (![...line.matchAll(DURATION)].some((match) => shows(match, a.minutes))) wrong.push(`${name}: the line of time does not give the whole span, ${a.minutes} min: "${line}"`);
       return wrong;
+    });
+  }
+});
+
+/** The two sentences of page-names.md:53 on a job under ("below") or over ("above") the rows of `who`, there or away. */
+async function markSentences(mark, who, there) {
+  const works = Object.values((await calc()).R_JOBS).filter((job) => job.there === there).map((job) => job.work);
+  const [size, ran, scaled] = mark === 'below' ? [Math.min(...works), 'from', 'down'] : [Math.max(...works), 'up to', 'up'];
+  return `This job is ${mark === 'below' ? 'smaller' : 'larger'} than the jobs the calculation ran with ${who} ${there ? 'there' : 'away'} (${ran} ${size}M). `
+    + `Each large figure above rests in part on the ${size}M job's figures, scaled ${scaled} to this job's size, and in part on figures worked out at this job's size.`;
+}
+const holdsText = (shown, wanted) => shown.replaceAll('’', "'").includes(wanted);
+
+/** A dropped log whose job stands at `mark` with him there and away: #r-how holds the sentences of each, by #r-there. */
+async function holdsMark(t, contexts, mark) {
+  const log = madeLog(t, { contexts });
+  for (const there of [true, false]) {
+    const { rows, work } = await replayExpected(log.form, [], { there });
+    assert.deepEqual([rows.noskill.mark, rows.skill.mark], [mark, mark], `control: the rows' mark at ${work}M of work, there: ${there}`);
+  }
+  const browser = await openPage();
+  await giveLog(browser, log.path, log.replies);
+  for (const there of [true, false]) {
+    await setCheck(browser, '#r-how input#r-there', there);
+    const wanted = await markSentences(mark, 'you', there);
+    await eventually(async () => {
+      const how = await shownText(browser, '#r-how');
+      return holdsText(how, wanted) ? [] : [`with you ${there ? 'there' : 'away'}: #r-how does not hold "${wanted}": "${how}"`];
+    });
+  }
+}
+
+test('page-names, how it is counted: a job over the calculation\'s rows is said to be larger than the jobs it ran, up to the largest of that kind (5M with you there, 16M away), whose figures each large figure rests on in part, scaled up', { skip: SKIP },
+  (t) => holdsMark(t, cycles(260, UNDER), 'above'));
+
+test('page-names, how it is counted: a dropped log\'s job under the calculation\'s rows is said to be smaller than the jobs it ran, from the smallest of that kind (1M with you there, 5M away), whose figures each large figure rests on in part, scaled down', { skip: SKIP },
+  (t) => holdsMark(t, cycles(3, UNDER), 'below'));
+
+test('page-names, how it is counted: #r-how holds no "extend the", no "figure of a run" and no "take the largest job\'s", on a job under the rows, over them, between them, on one of the runs and too small for a figure', { skip: SKIP }, async (t) => {
+  // [the case, the log to drop (none: the sample), whether he was there (null: as the page finds it)]
+  const under = madeLog(t, { contexts: cycles(3, UNDER) }), over = madeLog(t, { contexts: cycles(260, UNDER) }), mid = madeLog(t, { contexts: cycles(96, UNDER) });
+  const cases = [
+    ['the sample', null, null], ['a log under the rows, there', under, true], ['the same, away', under, false],
+    ['a log over the rows, there', over, true], ['the same, away', over, false], ['a log between the rows, away', mid, false],
+    ['the same log, over the rows there', mid, true], ['a log between the rows, there', plainLog(t), true],
+    ['a log of 48 stretches', madeLog(t, { contexts: cycles(48, UNDER) }), true], ['a log with a pause of 90 minutes', plainLog(t, { pause: 90 }), null],
+    ['a log on one of the runs', await logOnARun(t), true], ['a log too small for a figure', madeLog(t, { contexts: [3_000, 5_000] }), null],
+  ];
+  for (const [name, log, there] of cases) {
+    await onHow(log, async (how, browser) => {
+      if (there !== null) await setCheck(browser, '#r-how input#r-there', there);
+      const now = await shownText(browser, '#r-how');
+      if (!/the job in it/i.test(now)) return [`control: ${name}: #r-how does not say how it is counted: "${now}"`];
+      return [/extend the/i, /figure of a run/i, /take the largest job['’]s/i].filter((words) => words.test(now)).map((words) => `${name}: #r-how holds "${words.source}": "${now}"`);
     });
   }
 });
