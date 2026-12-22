@@ -480,14 +480,14 @@ t('--off 1 and --off 5 switch a design of this skill off: its column holds the r
   }
 });
 
-t('--off takes the numbers or the ids, several joined by commas: --off division is --off 1, --off 1,5 is --off division,planFiles', async () => {
-  for (const [numbers, ids] of [['1', 'division'], ['1,5', 'division,planFiles']]) {
-    const a = await runOk(['--pay', '40', '--off', numbers]);
-    const b = await runOk(['--pay', '40', '--off', ids]);
-    assert.equal(a.stdout, b.stdout, `--off ${numbers} and --off ${ids}`);
+t('--off takes the numbers or the ids, several joined by commas or by the flag repeated: --off division is --off 1, --off 1,5 is --off division,planFiles and --off 1 --off 5', async () => {
+  for (const [one, other] of [[['1'], ['division']], [['1,5'], ['division,planFiles']], [['1,5'], ['1', '--off', '5']], [['1,5'], ['division', '--off', '5']]]) {
+    const a = await runOk(['--pay', '40', '--off', ...one]);
+    const b = await runOk(['--pay', '40', '--off', ...other]);
+    assert.equal(b.stdout, a.stdout, `--off ${other.join(' ')} is --off ${one.join(' ')}`);
   }
-  const r = await runOk(['--pay', '40', '--off', '1,5']);
-  checkTable(r.stdout, rowsOf({ designs: { division: false, planFiles: false } }), '--off 1,5');
+  const r = await runOk(['--pay', '40', '--off', '1', '--off', '5']);
+  checkTable(r.stdout, rowsOf({ designs: { division: false, planFiles: false } }), '--off 1 --off 5');
 });
 
 t('the line of a switched-off design is bill with that design off less the row with the five on: tokens USD, the job\'s time, your time, the bill, for each of the five', async () => {
@@ -524,6 +524,7 @@ t('under a switched-off design\'s line termOf\'s terms stand, marked as the desi
     const { at, under } = lineOf(r.stdout, id, what);
     const block = under.slice(at + 1);
     const text = block.join(' ').replace(/\s+/g, ' ');
+    assert.doesNotMatch(under.join('\n'), /\b(null|NaN|undefined)\b/, `${what}: a term the function has none of prints no "null", "NaN" or "undefined"`);
     assert.match(text, /own terms/i, `${what}: the words "own terms" under the line: ${JSON.stringify(under)}`);
     assert.match(text, /check-?in/i, `${what}: the mark says the terms are before your check-ins act: ${text}`);
     const term = core.termOf({ work: 5, there: true, ...job, design: id });
@@ -647,8 +648,11 @@ function checkByCells(rest, rows, what) {
   });
 }
 
-t('--by pay --json: one row per pay from 30 to 100, the hour of the user in tokens, and the bills of bills at 5M with him there', async () => {
+const BY_KEYS = ['by', 'price', 'rows', 'switch'];
+
+t('--by pay --json: one object with by, price, switch and rows, a row per pay from 30 to 100, the hour of the user in tokens, and the bills of bills at 5M with him there', async () => {
   const j = await json(['--by', 'pay', '--json']);
+  assert.deepEqual(Object.keys(j).sort(), BY_KEYS, 'the keys');
   assert.equal(j.by, 'pay');
   near(j.price, PRICE, 'price');
   assert.deepEqual(j.rows.map((r) => r.pay), PAYS);
@@ -683,6 +687,7 @@ t('--by pay as text: the four setups named, a line per pay with their bills from
 t('--by work --json: one row per size of ONE_SESSION_SIZES with the bills of bills, at pay 40 or the pay given, with him there or away', async () => {
   for (const [args, job] of [[[], {}], [['--pay', '60', '--away'], { pay: 60, there: false }]]) {
     const j = await json(['--by', 'work', '--json', ...args]);
+    assert.deepEqual(Object.keys(j).sort(), BY_KEYS, 'the keys');
     assert.equal(j.by, 'work');
     near(j.price, PRICE, 'price');
     assert.deepEqual(j.rows.map((r) => r.work), core.ONE_SESSION_SIZES);
