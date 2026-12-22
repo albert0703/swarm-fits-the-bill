@@ -1,0 +1,1212 @@
+// Tests for the one function of ./calc-core.mjs (bill, bills, termOf, workOf, rule, refuse): is it the ledger?
+//
+// The surface the tests call is the form of the function: its exported names, a row's fields, a column's shape, PICKS.
+// A job's figures are the ledger's (its fourth pass), not this file's count: printed lines copied word for word into the
+// blocks below (each block names its file and lines; shared-out.txt is sha256 9268fb2128fd298a), single figures typed
+// beside a test with the line they are from, and the 128 states in calc-spec.states.json (a copy of shared-states.json,
+// sha256 3e8fdf25ea56b96e). The pay trade's figures, which stay, are what calc-core.mjs at d93e8b1 gives.
+// Tolerances: a field of a state to 1e-6; a printed figure to its printed digit; no skill's hours and his minutes under
+// 1M to 0.1 hour (the function takes what he gave from cells, the ledger from a count); a bill at a job that is not one
+// of R's four to 0.011 USD for the same cause.
+// Run: node --test calc-spec.test.mjs  (at the root)
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as S from './calc-core.mjs';
+
+const STATES = JSON.parse(readFileSync(new URL('./calc-spec.states.json', import.meta.url), 'utf8')).states;
+
+const IDS = ['division', 'selfManaging', 'compaction', 'direction', 'planFiles'];
+const JOBS = { S1: { work: 1, there: true }, S2t: { work: 5, there: true }, S2a: { work: 5, there: false }, S3: { work: 16, there: false } };
+const JOB_NAMES = Object.keys(JOBS);
+const designsOfKey = (key) => Object.fromEntries(IDS.map((id, i) => [id, key[i] === '1']));
+const offKey = (...ks) => [1, 2, 3, 4, 5].map((k) => (ks.includes(k) ? '0' : '1')).join('');
+const off = (...ks) => designsOfKey(offKey(...ks));
+const KEYS = Array.from({ length: 32 }, (_, i) => i.toString(2).padStart(5, '0'));
+// the seven columns of the ledger's table, in its order
+const TABLE_COLUMNS = [['no skill', { setup: 'noskill' }], ['this skill', {}], ...[1, 2, 3, 4, 5].map((k) => [`design ${k} off`, { designs: off(k) }])];
+const FIGURES = ['tokensUsd', 'tokens', 'time', 'humanLoad', 'humanUsd', 'bill', 'rightAtCheckin', 'checkins', 'again', 'redo', 'parts'];
+
+const num = (s) => Number(String(s).replace(/[,%+$]/g, '').trim());
+const lines = (block) => block.trim().split('\n').map((l) => l.trim());
+const cells = (line) => line.split('|').map((c) => c.trim()).filter((c) => c !== '');
+const half = (digits) => 0.5 * 10 ** -digits + 1e-9;
+
+function need(name) {
+  assert.equal(typeof S[name], 'function', `calc-core.mjs exports no function ${name}`);
+  return S[name];
+}
+const bill = (o) => need('bill')(o);
+function cmp(bad, label, got, want, tol) {
+  if (!(typeof got === 'number' && Math.abs(got - want) <= tol)) bad.push(`${label}: got ${got}, the ledger ${want}`);
+}
+function same(bad, label, got, want) {
+  if (got !== want) bad.push(`${label}: got ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+}
+function none(bad) {
+  assert.equal(bad.length, 0, `${bad.length} off:\n${bad.slice(0, 8).join('\n')}`);
+}
+function badNumbers(value, path, out = []) {
+  if (typeof value === 'number' && !Number.isFinite(value)) out.push(`${path} is ${value}`);
+  else if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) badNumbers(v, `${path}.${k}`, out);
+  return out;
+}
+const wrongArgument = (e) => e instanceof RangeError || e instanceof TypeError;
+
+// ---- the ledger's printed lines ----------------------------------------------------------------------------------------
+
+// shared-out.txt:350-354, :370-374, :390-394, :410-414 (pay 40, a check-in once in 30 min)
+const TABLE = {
+  S1: String.raw`
+| Tokens, USD | 51.27 | 34.55 | 40.21 | 38.06 | 39.86 | 42.32 | 44.61 |
+| The job, hours | 5.2 | 2.8 | 4.6 | 3.8 | 3.0 | 1.7 | 3.4 |
+| His time, minutes | 106 | 90 | 126 | 94 | 106 | 61 | 101 |
+| The bill, USD | 121.79 | 94.64 | 124.14 | 101.01 | 110.21 | 83.22 | 111.83 |
+| Right at a check-in | 84.80% | 99.96% | 99.98% | 99.96% | 99.96% | 99.97% | 52.43% |`,
+  S2t: String.raw`
+| Tokens, USD | 372.14 | 209.81 | 278.62 | 226.45 | 231.11 | 285.37 | 269.53 |
+| The job, hours | 31.2 | 8.0 | 23.1 | 11.0 | 8.8 | 8.0 | 10.6 |
+| His time, minutes | 704 | 245 | 553 | 257 | 305 | 257 | 335 |
+| The bill, USD | 841.66 | 372.88 | 647.01 | 397.72 | 434.46 | 456.88 | 493.06 |
+| Right at a check-in | 87.00% | 99.96% | 99.98% | 99.96% | 99.96% | 99.98% | 51.28% |`,
+  S2a: String.raw`
+| Tokens, USD | 372.14 | 246.50 | 315.31 | 263.14 | 261.22 | 288.37 | 437.04 |
+| The job, hours | 30.7 | 6.1 | 21.2 | 11.6 | 6.6 | 7.4 | 12.3 |
+| His time, minutes | 351 | 63 | 69 | 153 | 67 | 86 | 186 |
+| The bill, USD | 606.35 | 288.26 | 361.46 | 365.29 | 305.93 | 345.46 | 561.14 |
+| Right at a check-in | 49.45% | 99.93% | 99.93% | 99.95% | 99.93% | 99.93% | 25.12% |`,
+  S3: String.raw`
+| Tokens, USD | 1,582.12 | 1,207.26 | 1,223.56 | 1,288.15 | 1,277.70 | 1,363.73 | 2,729.24 |
+| The job, hours | 141.5 | 36.9 | 84.9 | 49.9 | 39.4 | 47.3 | 102.5 |
+| His time, minutes | 1,960 | 156 | 162 | 379 | 168 | 208 | 1,464 |
+| The bill, USD | 2,888.56 | 1,311.54 | 1,331.59 | 1,541.06 | 1,389.51 | 1,502.49 | 3,705.30 |
+| Right at a check-in | 36.85% | 99.91% | 99.92% | 99.93% | 99.91% | 99.91% | 8.27% |`,
+};
+// shared-out-int15.txt:350-354, :370-374, :390-394, :410-414 (pay 40, a check-in once in 15 min)
+const TABLE_INT15 = {
+  S1: String.raw`
+| Tokens, USD | 51.27 | 34.54 | 40.21 | 38.05 | 39.86 | 42.32 | 38.45 |
+| The job, hours | 5.2 | 2.8 | 4.6 | 3.8 | 3.0 | 1.7 | 3.0 |
+| His time, minutes | 86 | 91 | 115 | 95 | 105 | 52 | 98 |
+| The bill, USD | 108.62 | 95.19 | 116.96 | 101.63 | 109.90 | 77.18 | 104.11 |
+| Right at a check-in | 92.09% | 99.98% | 99.99% | 99.98% | 99.98% | 99.98% | 72.41% |`,
+  S2t: String.raw`
+| Tokens, USD | 372.14 | 209.81 | 278.62 | 226.45 | 231.11 | 285.37 | 231.28 |
+| The job, hours | 31.2 | 8.0 | 23.1 | 11.0 | 8.8 | 8.0 | 9.3 |
+| His time, minutes | 569 | 242 | 454 | 255 | 297 | 211 | 316 |
+| The bill, USD | 751.27 | 371.10 | 581.17 | 396.15 | 429.20 | 425.84 | 441.77 |
+| Right at a check-in | 93.27% | 99.98% | 99.99% | 99.97% | 99.98% | 99.99% | 71.61% |`,
+  S2a: String.raw`
+| Tokens, USD | 372.14 | 246.50 | 315.31 | 263.14 | 261.22 | 288.37 | 437.04 |
+| The job, hours | 30.7 | 6.1 | 21.2 | 11.6 | 6.6 | 7.4 | 12.3 |
+| His time, minutes | 351 | 63 | 69 | 153 | 67 | 86 | 186 |
+| The bill, USD | 606.35 | 288.26 | 361.46 | 365.29 | 305.93 | 345.46 | 561.14 |
+| Right at a check-in | 49.45% | 99.93% | 99.93% | 99.95% | 99.93% | 99.93% | 25.12% |`,
+  S3: String.raw`
+| Tokens, USD | 1,582.12 | 1,207.26 | 1,223.56 | 1,288.15 | 1,277.70 | 1,363.73 | 2,729.24 |
+| The job, hours | 141.5 | 36.9 | 84.9 | 49.9 | 39.4 | 47.3 | 102.5 |
+| His time, minutes | 1,960 | 156 | 162 | 379 | 168 | 208 | 1,464 |
+| The bill, USD | 2,888.56 | 1,311.54 | 1,331.59 | 1,541.06 | 1,389.51 | 1,502.49 | 3,705.30 |
+| Right at a check-in | 36.85% | 99.91% | 99.92% | 99.93% | 99.91% | 99.91% | 8.27% |`,
+};
+// The bill's row of shared-out-pay10.txt and shared-out-pay100.txt, lines 353, 373, 393, 413
+const BILLS_AT_PAY = {
+  10: String.raw`
+| The bill, USD | 68.90 | 49.57 | 61.19 | 53.80 | 57.45 | 52.55 | 61.41 |
+| The bill, USD | 489.52 | 250.58 | 370.72 | 269.27 | 281.95 | 328.24 | 325.42 |
+| The bill, USD | 430.69 | 256.94 | 326.85 | 288.68 | 272.40 | 302.65 | 468.06 |
+| The bill, USD | 1,908.73 | 1,233.33 | 1,250.57 | 1,351.37 | 1,305.65 | 1,398.42 | 2,973.25 |`,
+  100: String.raw`
+| The bill, USD | 227.58 | 184.78 | 250.05 | 195.45 | 215.73 | 144.57 | 212.66 |
+| The bill, USD | 1,545.94 | 617.49 | 1,199.60 | 654.61 | 739.49 | 714.15 | 828.34 |
+| The bill, USD | 957.68 | 350.91 | 430.69 | 518.50 | 373.00 | 431.09 | 747.30 |
+| The bill, USD | 4,848.21 | 1,467.95 | 1,493.63 | 1,920.42 | 1,557.22 | 1,710.62 | 5,169.39 |`,
+};
+// shared-out.txt:357-365, :377-385, :397-405, :417-425: the state with one design off less the level, before the rule
+const CHANGES = {
+  S1: String.raw`
+design 1 off | tokens +5.666 (R +5.670: to the cent) | clock +109.60 (R +110.00: R's figure) | his -2.3 (R -2.3: R's figure)
+design 1 off, design 5 off too | tokens +5.666 (R +5.670: to the cent) | clock +109.60 (R +110.00: R's figure) | his -2.3 (R -2.3: R's figure)
+design 2 off | tokens +3.510 (R +3.510: to the cent) | clock +59.65 (R +59.70: R's figure) | his +4.6 (R +4.6: R's figure)
+design 2 off, design 5 off too | tokens +3.537 (R +3.510: gap +0.027) | clock +60.06 (R +59.70: gap +0.36) | his +5.2 (R +4.6: gap +0.6)
+design 3 off | tokens +5.325 (R +5.325: to the cent) | clock +12.34 (R +12.33: gap +0.01) | his +11.1 (R +11.1: R's figure)
+design 3 off, design 5 off too | tokens +5.325 (R +5.325: to the cent) | clock +12.34 (R +12.33: gap +0.01) | his +11.1 (R +11.1: R's figure)
+design 4 off | tokens +7.776 (R +7.780: to the cent) | clock -69.04 (R -69.00: R's figure) | his -46.5 (R -46.0: R's figure)
+design 4 off, design 5 off too | tokens +7.776 (R +7.780: to the cent) | clock -69.04 (R -69.00: R's figure) | his -58.5 (R -46.0: gap -12.5)
+design 5 off | tokens -1.6762 (its own cost, ledger-5's net at price B less the part ledger-2 holds, with the sign turned) | clock -22.15 | his +7.4 | after the rule: tokens +10.06, the job +36 min, his +11 min, bill +17.19`,
+  S2t: String.raw`
+design 1 off | tokens +68.812 (R +68.810: to the cent) | clock +907.02 (R +907.00: R's figure) | his -6.9 (R -6.9: R's figure)
+design 1 off, design 5 off too | tokens +68.813 (R +68.810: to the cent) | clock +907.02 (R +907.00: R's figure) | his -6.9 (R -6.9: R's figure)
+design 2 off | tokens +16.643 (R +16.640: to the cent) | clock +178.42 (R +178.40: R's figure) | his +13.4 (R +13.4: R's figure)
+design 2 off, design 5 off too | tokens +16.731 (R +16.640: gap +0.091) | clock +179.65 (R +178.40: gap +1.25) | his +15.0 (R +13.4: gap +1.6)
+design 3 off | tokens +21.303 (R +21.304: to the cent) | clock +49.30 (R +49.25: gap +0.05) | his +43.3 (R +43.3: R's figure)
+design 3 off, design 5 off too | tokens +21.303 (R +21.304: to the cent) | clock +49.30 (R +49.25: gap +0.05) | his +43.3 (R +43.3: R's figure)
+design 4 off | tokens +75.555 (R +75.560: to the cent) | clock +2.55 (R +3.00: R's figure) | his -86.9 (R -87.0: R's figure)
+design 4 off, design 5 off too | tokens +75.555 (R +75.560: to the cent) | clock +2.55 (R +3.00: R's figure) | his -122.9 (R -87.0: gap -35.9)
+design 5 off | tokens -4.8069 (its own cost, ledger-5's net at price B less the part ledger-2 holds, with the sign turned) | clock -66.51 | his +22.2 | after the rule: tokens +59.72, the job +158 min, his +91 min, bill +120.17`,
+  S2a: String.raw`
+design 1 off | tokens +68.812 (R +68.810: to the cent) | clock +907.02 (R +907.00: R's figure) | his -6.9 (R -6.9: R's figure)
+design 1 off, design 5 off too | tokens +68.812 (R +68.810: to the cent) | clock +907.02 (R +907.00: R's figure) | his -6.9 (R -6.9: R's figure)
+design 2 off | tokens +16.643 (R +16.640: to the cent) | clock +331.17 (R +359.90: gap -28.73) | his +103.4 (R +103.4: R's figure)
+design 2 off, design 5 off too | tokens +16.731 (R +16.640: gap +0.091) | clock +332.40 (R +359.90: gap -27.50) | his +105.0 (R +103.4: gap +1.6)
+design 3 off | tokens +14.720 (R +14.720: to the cent) | clock +27.91 (R +27.85: gap +0.06) | his +0.0 (R +0.0: R's figure)
+design 3 off, design 5 off too | tokens +14.720 (R +14.720: to the cent) | clock +27.91 (R +27.85: gap +0.06) | his +0.0 (R +0.0: R's figure)
+design 4 off | tokens +41.877 (R +41.880: to the cent) | clock +78.92 (R +79.00: R's figure) | his +23.1 (R +23.0: R's figure)
+design 4 off, design 5 off too | tokens +41.877 (R +41.880: to the cent) | clock +78.92 (R +79.00: R's figure) | his +23.1 (R +23.0: R's figure)
+design 5 off | tokens -1.2317 (its own cost, ledger-5's net at price B less the part ledger-2 holds, with the sign turned) | clock -7.67 | his -1.7 | after the rule: tokens +190.54, the job +372 min, his +124 min, bill +272.88`,
+  S3: String.raw`
+design 1 off | tokens +16.299 (R +16.300: to the cent) | clock +2,879.60 (R +2,880.00: R's figure) | his -15.1 (R -15.1: R's figure)
+design 1 off, design 5 off too | tokens +16.299 (R +16.300: to the cent) | clock +2,879.60 (R +2,880.00: R's figure) | his -15.1 (R -15.1: R's figure)
+design 2 off | tokens +80.881 (R +80.880: to the cent) | clock +778.19 (R +835.20: gap -57.01) | his +242.5 (R +242.5: R's figure)
+design 2 off, design 5 off too | tokens +81.031 (R +80.880: gap +0.151) | clock +780.23 (R +835.20: gap -54.97) | his +245.3 (R +242.5: gap +2.8)
+design 3 off | tokens +70.438 (R +70.439: to the cent) | clock +152.55 (R +152.31: gap +0.24) | his +0.0 (R +0.0: R's figure)
+design 3 off, design 5 off too | tokens +70.438 (R +70.439: to the cent) | clock +152.55 (R +152.31: gap +0.24) | his +0.0 (R +0.0: R's figure)
+design 4 off | tokens +156.469 (R +156.470: to the cent) | clock +623.29 (R +623.00: R's figure) | his +53.7 (R +54.0: R's figure)
+design 4 off, design 5 off too | tokens +156.469 (R +156.470: to the cent) | clock +623.29 (R +623.00: R's figure) | his +53.7 (R +54.0: R's figure)
+design 5 off | tokens -2.6586 (its own cost, ledger-5's net at price B less the part ledger-2 holds, with the sign turned) | clock -27.79 | his -2.8 | after the rule: tokens +1,521.97, the job +3,938 min, his +1,308 min, bill +2,393.76`,
+};
+// shared-out.txt:248-270: jobs of other sizes
+const SIZED = String.raw`
+0.2M   there | below   | this skill      6.91 $,    0.6 h,    25 his min, bill     23.27 | no skill      7.10 $,    0.8 h,    19 his min, bill     19.51 | lower: tokens 2.7%, time 28.5%, bill -19.2% | before the rule 6.91 against 7.10 | design 5 alone off 7.28 $
+0.25M  there | below   | this skill      8.64 $,    0.7 h,    28 his min, bill     27.35 | no skill      9.90 $,    1.1 h,    22 his min, bill     24.49 | lower: tokens 12.7%, time 35.9%, bill -11.7% | before the rule 8.63 against 9.38 | design 5 alone off 9.33 $
+0.43M  there | below   | this skill     14.85 $,    1.2 h,    41 his min, bill     42.04 | no skill     18.16 $,    1.9 h,    40 his min, bill     44.68 | lower: tokens 18.2%, time 37.8%, bill 5.9% | before the rule 14.85 against 18.16 | design 5 alone off 17.53 $
+0.44M  there | below   | this skill     15.20 $,    1.2 h,    41 his min, bill     42.86 | no skill     18.59 $,    2.0 h,    41 his min, bill     45.80 | lower: tokens 18.2%, time 38.0%, bill 6.4% | before the rule 15.20 against 18.59 | design 5 alone off 18.03 $
+0.54M  there | below   | this skill     18.66 $,    1.5 h,    49 his min, bill     51.11 | no skill     23.75 $,    2.5 h,    51 his min, bill     57.95 | lower: tokens 21.5%, time 39.5%, bill 11.8% | before the rule 18.65 against 23.75 | design 5 alone off 23.20 $
+0.74M  there | below   | this skill     25.56 $,    2.1 h,    67 his min, bill     70.03 | no skill     35.14 $,    3.7 h,    74 his min, bill     84.65 | lower: tokens 27.3%, time 43.0%, bill 17.3% | before the rule 25.56 against 35.14 | design 5 alone off 33.01 $
+0.82M  there | below   | this skill     28.33 $,    2.3 h,    74 his min, bill     77.61 | no skill     40.02 $,    4.1 h,    84 his min, bill     96.02 | lower: tokens 29.2%, time 44.3%, bill 19.2% | before the rule 28.32 against 40.02 | design 5 alone off 36.58 $
+1M     there | between | this skill     34.55 $,    2.8 h,    90 his min, bill     94.64 | no skill     51.27 $,    5.2 h,   106 his min, bill    121.79 | lower: tokens 32.6%, time 46.3%, bill 22.3% | before the rule 34.54 against 51.27 | design 5 alone off 44.61 $
+1.33M  there | between | this skill     49.01 $,    3.2 h,   103 his min, bill    117.60 | no skill     75.73 $,    7.0 h,   143 his min, bill    171.22 | lower: tokens 35.3%, time 53.9%, bill 31.3% | before the rule 49.00 against 75.73 | design 5 alone off 63.84 $
+2M     there | between | this skill     78.37 $,    4.1 h,   129 his min, bill    164.22 | no skill    127.47 $,   11.1 h,   224 his min, bill    277.03 | lower: tokens 38.5%, time 62.9%, bill 40.7% | before the rule 78.36 against 127.47 | design 5 alone off 102.88 $
+3M     there | between | this skill    122.18 $,    5.4 h,   167 his min, bill    233.76 | no skill    207.72 $,   17.5 h,   363 his min, bill    449.98 | lower: tokens 41.2%, time 69.0%, bill 48.1% | before the rule 122.18 against 207.72 | design 5 alone off 158.77 $
+5M     there | between | this skill    209.81 $,    8.0 h,   245 his min, bill    372.88 | no skill    372.14 $,   31.2 h,   704 his min, bill    841.66 | lower: tokens 43.6%, time 74.3%, bill 55.7% | before the rule 209.81 against 372.14 | design 5 alone off 269.53 $
+5M     away  | between | this skill    246.50 $,    6.1 h,    63 his min, bill    288.26 | no skill    372.14 $,   30.7 h,   351 his min, bill    606.35 | lower: tokens 33.8%, time 80.1%, bill 52.5% | before the rule 246.50 against 372.14 | design 5 alone off 437.04 $
+16M    there | above   | this skill    671.40 $,   25.6 h,   783 his min, bill  1,193.23 | no skill  1,284.26 $,  130.6 h, 3,852 his min, bill  3,852.37 | lower: tokens 47.7%, time 80.4%, bill 69.0% | before the rule 671.40 against 1,284.26 | design 5 alone off 862.51 $
+16M    away  | between | this skill  1,207.26 $,   36.9 h,   156 his min, bill  1,311.54 | no skill  1,582.12 $,  141.5 h, 1,960 his min, bill  2,888.56 | lower: tokens 23.7%, time 73.9%, bill 54.6% | before the rule 1,207.26 against 1,452.95 | design 5 alone off 2,729.24 $
+26M    there | above   | this skill  1,091.02 $,   41.6 h, 1,272 his min, bill  1,938.99 | no skill  2,123.21 $,  251.4 h, 8,513 his min, bill  7,798.37 | lower: tokens 48.6%, time 83.4%, bill 75.1% | before the rule 1,091.02 against 2,123.21 | design 5 alone off 1,401.58 $
+26M    away  | above   | this skill  1,961.81 $,   60.0 h,   255 his min, bill  2,131.58 | no skill  2,588.17 $,  255.6 h, 4,662 his min, bill  5,696.50 | lower: tokens 24.2%, time 76.5%, bill 62.6% | before the rule 1,961.81 against 2,397.33 | design 5 alone off 4,435.01 $
+26.4M  there | above   | this skill  1,107.80 $,   42.3 h, 1,292 his min, bill  1,968.82 | no skill  2,156.77 $,  256.7 h, 8,726 his min, bill  7,974.28 | lower: tokens 48.6%, time 83.5%, bill 75.3% | before the rule 1,107.80 against 2,156.77 | design 5 alone off 1,423.14 $
+26.4M  away  | above   | this skill  1,991.99 $,   60.9 h,   259 his min, bill  2,164.39 | no skill  2,626.73 $,  260.3 h, 4,788 his min, bill  5,819.04 | lower: tokens 24.2%, time 76.6%, bill 62.8% | before the rule 1,991.99 against 2,435.11 | design 5 alone off 4,503.24 $
+33.3M  there | above   | this skill  1,397.34 $,   53.3 h, 1,629 his min, bill  2,483.40 | no skill  2,739.30 $,  357.7 h, 12,991 his min, bill 11,400.15 | lower: tokens 49.0%, time 85.1%, bill 78.2% | before the rule 1,397.34 against 2,739.30 | design 5 alone off 1,795.10 $
+33.3M  away  | above   | this skill  2,512.62 $,   76.8 h,   327 his min, bill  2,730.37 | no skill  3,321.85 $,  350.7 h, 7,347 his min, bill  8,219.98 | lower: tokens 24.4%, time 78.1%, bill 66.8% | before the rule 2,512.62 against 3,090.39 | design 5 alone off 5,680.23 $
+50M    there | above   | this skill  2,098.11 $,   80.1 h, 2,446 his min, bill  3,728.83 | no skill  4,147.40 $,  656.7 h, 26,596 his min, bill 21,878.32 | lower: tokens 49.4%, time 87.8%, bill 83.0% | before the rule 2,098.11 against 4,147.40 | design 5 alone off 2,695.35 $
+50M    away  | above   | this skill  3,772.70 $,  115.4 h,   492 his min, bill  4,100.71 | no skill  4,995.48 $,  605.2 h, 15,729 his min, bill 15,481.45 | lower: tokens 24.5%, time 80.9%, bill 73.5% | before the rule 3,772.70 against 4,674.55 | design 5 alone off 8,528.87 $`;
+// shared-out.txt:515-542: the rule of his check-ins as the ledger runs it, for a test
+const RULE = String.raw`
+S1  no skill     | in: 51.2652, 307.498, 121.000, 0.206946, 5, 0.000000, 12.703, -, 41.037, 21.1, 0 | out: 4.930, 6.217, 1.0142, 84.804%, 20.695%, 51.27, 314.5, 64.75, 6.97, 0.00, 0.00, 105.8, 121.79
+S1  this skill   | in: 34.5390, 168.867, 112.617, 0.000000, 6.41, 0.999033, 8.171, -, 78.109, 10.0, 1 | out: 1.875, 1.875, 3.4187, 99.959%, 0.023%, 34.55, 168.9, 19.53, 0.00, 7.50, 0.00, 90.1, 94.64
+S1  design 1 off | in: 40.2052, 278.466, 112.617, 0.167992, 5, 0.999033, 12.703, -, 75.829, 10.0, 1 | out: 4.600, 5.528, 1.0870, 99.984%, 16.799%, 40.21, 278.5, 57.58, 0.01, 7.50, 0.00, 125.9, 124.14
+S1  design 2 off | in: 38.0488, 228.521, 173.117, 0.000000, 6.41, 0.999033, 8.171, -, 82.696, 10.0, 1 | out: 1.847, 1.847, 3.4709, 99.958%, 0.023%, 38.06, 228.6, 19.24, 0.00, 7.50, 0.00, 94.4, 101.01
+S1  design 3 off | in: 39.8640, 181.207, 112.617, 0.107154, 6.41, 0.999033, 8.171, -, 89.209, 21.1, 1 | out: 2.041, 2.286, 3.1401, 99.961%, 10.715%, 39.86, 181.2, 23.81, 0.01, 7.50, 0.00, 105.5, 110.21
+S1  design 4 off | in: 42.3151, 99.829, 14.304, 0.000000, 6.41, 0.999033, 8.171, -, 31.654, 10.0, 0 | out: 2.851, 2.851, 2.2485, 99.970%, 0.016%, 42.32, 99.8, 29.70, 0.00, 0.00, 0.00, 61.4, 83.22
+S1  design 5 off | in: 32.8628, 146.713, 98.313, 0.000000, 6.41, 0.000000, 8.171, -, 85.522, 10.0, 1 | out: 1.613, 2.190, 3.9732, 52.429%, 26.328%, 44.61, 205.3, 22.81, 6.20, 7.50, 0.00, 100.8, 111.83
+S2t no skill     | in: 372.1370, 1683.818, 363.000, 0.310848, 26, 0.000000, 63.516, -, 142.312, 82.5, 0 | out: 30.341, 44.027, 0.8569, 87.000%, 31.085%, 372.14, 1869.7, 458.57, 185.90, 0.00, 103.40, 704.3, 841.66
+S2t this skill   | in: 209.8114, 479.930, 262.226, 0.039915, 25.5, 0.999033, 40.857, -, 191.524, 39.2, 3 | out: 6.967, 7.257, 3.6600, 99.957%, 3.992%, 209.81, 480.0, 75.58, 0.07, 22.50, 0.00, 244.6, 372.88
+S2t design 1 off | in: 278.6239, 1386.950, 262.226, 0.359421, 26, 0.999033, 63.516, -, 184.594, 39.2, 3 | out: 24.016, 37.491, 1.0826, 99.984%, 35.942%, 278.62, 1387.1, 390.49, 0.19, 22.50, 0.00, 552.6, 647.01
+S2t design 2 off | in: 226.4545, 658.353, 443.726, 0.036982, 25.5, 0.999033, 40.857, -, 204.880, 39.2, 3 | out: 6.890, 7.154, 3.7012, 99.956%, 3.698%, 226.45, 658.4, 74.52, 0.07, 22.50, 0.00, 256.9, 397.72
+S2t design 3 off | in: 231.1144, 529.230, 262.226, 0.169521, 25.5, 0.999033, 40.857, -, 234.824, 82.5, 3 | out: 7.391, 8.900, 3.4500, 99.959%, 16.952%, 231.11, 529.3, 92.70, 0.08, 22.50, 0.00, 305.0, 434.46
+S2t design 4 off | in: 285.3667, 482.476, 42.913, 0.029347, 25.5, 0.999033, 40.857, -, 104.659, 39.2, 0 | out: 14.222, 14.652, 1.7930, 99.976%, 2.935%, 285.37, 482.6, 152.61, 0.08, 0.00, 0.00, 257.3, 456.88
+S2t design 5 off | in: 205.0045, 413.424, 219.313, 0.040851, 25.5, 0.000000, 40.857, -, 213.763, 39.2, 3 | out: 6.206, 8.507, 4.1089, 51.285%, 27.048%, 269.53, 638.2, 88.61, 94.61, 22.50, 55.41, 335.3, 493.06
+S2a no skill     | in: 372.1370, 1683.818, 0.000, 0.310848, 26, 0.000000, 63.516, 6, 149.812, 0.0, 6 | out: 6.000, 8.706, 4.3333, 49.448%, 31.085%, 372.14, 1839.6, 90.68, 155.83, 45.00, 155.83, 351.3, 606.35
+S2a this skill   | in: 246.4974, 366.113, 0.000, 0.033975, 25.5, 0.999033, 40.857, 3, 30.243, 0.0, 0 | out: 3.000, 3.106, 8.5000, 99.928%, 3.397%, 246.50, 366.2, 32.35, 0.06, 0.00, 0.06, 62.6, 288.26
+S2a design 1 off | in: 315.3099, 1273.133, 0.000, 0.317603, 26, 0.999033, 63.516, 3, 23.313, 0.0, 0 | out: 3.000, 4.396, 8.6667, 99.927%, 31.760%, 315.31, 1273.3, 45.79, 0.13, 0.00, 0.13, 69.2, 361.46
+S2a design 2 off | in: 263.1405, 697.286, 0.000, 0.031826, 25.5, 0.999033, 40.857, 6, 133.599, 0.0, 6 | out: 6.000, 6.197, 4.2500, 99.952%, 3.183%, 263.14, 697.4, 64.55, 0.07, 45.00, 0.07, 153.2, 365.29
+S2a design 3 off | in: 261.2174, 394.023, 0.000, 0.149985, 25.5, 0.999033, 40.857, 3, 30.243, 0.0, 0 | out: 3.000, 3.529, 8.5000, 99.928%, 14.998%, 261.22, 394.1, 36.76, 0.07, 0.00, 0.07, 67.1, 305.93
+S2a design 4 off | in: 288.3745, 445.034, 0.000, 0.029041, 25.5, 0.999033, 40.857, 3, 53.386, 0.0, 0 | out: 3.000, 3.090, 8.5000, 99.928%, 2.904%, 288.37, 445.1, 32.18, 0.06, 0.00, 0.06, 85.6, 345.46
+S2a design 5 off | in: 245.2657, 358.439, 0.000, 0.034145, 25.5, 0.000000, 40.857, 3, 28.555, 0.0, 0 | out: 3.000, 5.535, 8.5000, 25.122%, 45.796%, 437.04, 738.7, 57.65, 99.96, 0.00, 99.96, 186.2, 561.14
+S3  no skill     | in: 1452.9508, 6431.588, 0.000, 0.311201, 86, 0.000000, 203.252, 14, 349.563, 0.0, 14 | out: 14.000, 22.132, 6.1429, 36.849%, 36.744%, 1582.12, 8487.9, 230.52, 1484.56, 105.00, 1484.56, 1959.6, 2888.56
+S3  this skill   | in: 1207.2650, 2213.305, 0.000, 0.165716, 107.34, 0.999033, 130.742, 7, 68.475, 0.0, 0 | out: 7.000, 8.390, 15.3343, 99.911%, 16.572%, 1207.26, 2213.8, 87.39, 0.54, 0.00, 0.54, 156.4, 1311.54
+S3  design 1 off | in: 1223.5636, 5092.905, 0.000, 0.322794, 86, 0.999033, 203.252, 7, 53.415, 0.0, 0 | out: 7.000, 10.337, 12.2857, 99.916%, 32.279%, 1223.56, 5093.9, 107.66, 0.96, 0.00, 0.96, 162.0, 1331.59
+S3  design 2 off | in: 1288.1457, 2991.494, 0.000, 0.155311, 107.34, 0.999033, 130.742, 14, 310.944, 0.0, 14 | out: 14.000, 16.574, 7.6671, 99.931%, 15.531%, 1288.15, 2992.3, 172.63, 0.79, 105.00, 0.79, 379.4, 1541.06
+S3  design 3 off | in: 1277.7030, 2365.855, 0.000, 0.260746, 107.34, 0.999033, 130.742, 7, 68.475, 0.0, 0 | out: 7.000, 9.469, 15.3343, 99.911%, 26.075%, 1277.70, 2366.5, 98.63, 0.61, 0.00, 0.61, 167.7, 1389.51
+S3  design 4 off | in: 1363.7338, 2836.594, 0.000, 0.146703, 107.34, 0.999033, 130.742, 7, 122.154, 0.0, 0 | out: 7.000, 8.203, 15.3343, 99.911%, 14.670%, 1363.73, 2837.1, 85.44, 0.53, 0.00, 0.53, 208.1, 1502.49
+S3  design 5 off | in: 1204.6064, 2185.515, 0.000, 0.166082, 107.34, 0.000000, 130.742, 7, 65.662, 0.0, 0 | out: 7.000, 19.018, 15.3343, 8.274%, 63.193%, 2729.24, 6152.0, 198.09, 1200.34, 0.00, 1200.34, 1464.1, 3705.30`;
+// shared-out.txt:437-449: design 5's line by reading
+const READINGS = String.raw`
+| The picks together | 22.6% / 17.7% / 10.6% / 15.4%; 52.4% | 22.2% / 24.8% / 27.0% / 24.4%; 51.3% | 43.6% / 50.4% / 66.3% / 48.6%; 25.1% | 55.8% / 64.0% / 89.3% / 64.6%; 8.3% |
+| 2a other: 6 and 14 returns with this skill too | 22.6% / 17.7% / 10.6% / 15.4%; 52.4% | 22.2% / 24.8% / 27.0% / 24.4%; 51.3% | 24.9% / 36.2% / 54.7% / 33.8%; 50.1% | 31.3% / 49.4% / 83.8% / 50.4%; 28.8% |
+| 2b other: a wait cut to 30 minutes | 10.1% / 5.8% / 6.8% / 7.9%; 72.5% | 13.2% / 22.5% / 21.2% / 17.2%; 65.2% | 43.6% / 50.4% / 66.3% / 48.6%; 25.1% | 55.8% / 64.0% / 89.3% / 64.6%; 8.3% |
+| 2c other: own 0 | 22.6% / 17.7% / 10.6% / 15.4%; 52.4% | 24.4% / 26.6% / 27.6% / 25.8%; 52.7% | 45.5% / 51.9% / 66.9% / 50.1%; 25.1% | 63.1% / 69.0% / 90.3% / 69.3%; 8.3% |
+| 2c other: J1 with design 3, in USD | 15.5% / 10.6% / 8.9% / 11.4%; 48.1% | 20.1% / 23.2% / 26.6% / 23.1%; 50.0% | 41.9% / 49.1% / 65.8% / 47.3%; 25.1% | 61.0% / 67.5% / 90.0% / 67.9%; 8.3% |
+| 2c other: J1 as its share of W | 10.4% / 5.4% / 7.8% / 8.7%; 44.9% | 15.2% / 19.2% / 25.6% / 20.1%; 46.9% | 35.6% / 44.5% / 63.9% / 42.5%; 25.1% | 53.5% / 62.6% / 89.0% / 63.2%; 8.3% |
+| n without main's compactions (the third pass) | 17.4% / 11.9% / 9.3% / 12.5%; 60.4% | 16.9% / 17.8% / 21.1% / 18.8%; 59.2% | 36.5% / 43.4% / 60.8% / 41.7%; 33.8% | 45.4% / 55.0% / 86.2% / 55.8%; 15.6% |
+| the compactions along one chain | 6.7% / -0.7% / 7.0% / 6.9%; 78.4% | 1.9% / -5.2% / 6.5% / 3.9%; 84.3% | 12.3% / 16.5% / 32.9% / 16.0%; 70.3% | 12.8% / 22.5% / 69.4% / 24.0%; 50.6% |
+| his check-ins on the clock, waits included (the third pass) | 5.3% / -0.6% / 4.0% / 4.4%; 80.8% | 8.4% / 13.1% / 16.6% / 12.8%; 73.1% | 43.6% / 50.4% / 66.3% / 48.6%; 25.1% | 55.8% / 64.0% / 89.3% / 64.6%; 8.3% |
+| f, the other end: design 5 as its own cost alone | -5.1% / -15.1% / 4.9% / 1.5%; 100.0% | -2.3% / -16.1% / 5.4% / 1.2%; 100.0% | -0.5% / -2.1% / -2.8% / -0.8%; 99.9% | -0.2% / -1.3% / -1.8% / -0.3%; 99.9% |
+| his acts not netted | 22.6% / 17.7% / 14.7% / 17.6%; 52.4% | 22.2% / 24.8% / 32.7% / 27.4%; 51.3% | 43.6% / 50.4% / 66.3% / 48.6%; 25.1% | 55.8% / 64.0% / 89.3% / 64.6%; 8.3% |
+| the second pass's form of model 5's minutes | 22.6% / 17.7% / 12.0% / 16.6%; 52.4% | 22.2% / 24.8% / 30.3% / 25.6%; 51.3% | 43.6% / 50.4% / 66.3% / 48.6%; 25.1% | 55.8% / 64.0% / 89.3% / 64.6%; 8.3% |
+| the third pass's forms together | 3.1% / -3.2% / 3.6% / 3.4%; 84.7% | 5.4% / 7.6% / 11.7% / 8.8%; 78.3% | 36.5% / 43.6% / 61.2% / 41.8%; 33.8% | 45.4% / 55.0% / 86.2% / 55.8%; 15.6% |`;
+// shared-out.txt:457-460: the third pass's forms together, the bill of this skill | design 1 off | design 4 off |
+// design 5 off | no skill
+const THIRD = String.raw`
+1M, he is there  | 120.70 | 140.94 | 80.54 | 125.00 | 149.80
+5M, he is there  | 433.58 | 680.20 | 448.83 | 475.25 | 926.91
+5M, he is away   | 288.26 | 360.71 | 345.45 | 495.51 | 606.35
+16M, he is away  | 1,311.51 | 1,330.47 | 1,502.46 | 2,966.90 | 2,888.56`;
+// shared-out.txt:493-496: design 5 off as taken | with R2's part of ledger-2 left in (the third pass) | two more
+const R2_STAYS = String.raw`
+1M, he is there  | 44.61 $, 3.4 h, 101 min, bill 111.83 | 44.50 $, 3.4 h, 102 min, bill 112.19 | 44.55 $, 3.4 h, 101 min, bill 111.67 | 44.16 $, 3.4 h, 98 min, bill 109.26 || design 5 lowers the bill: 15.4% | 15.6% | 15.3% | 13.4%
+5M, he is there  | 269.53 $, 10.6 h, 335 min, bill 493.06 | 269.03 $, 10.6 h, 337 min, bill 493.91 | 269.54 $, 10.6 h, 335 min, bill 492.75 | 269.78 $, 10.5 h, 332 min, bill 490.89 || design 5 lowers the bill: 24.4% | 24.5% | 24.3% | 24.0%
+5M, he is away   | 437.04 $, 12.3 h, 186 min, bill 561.14 | 437.04 $, 12.3 h, 188 min, bill 562.27 | 436.12 $, 12.3 h, 186 min, bill 560.22 | 429.86 $, 11.9 h, 186 min, bill 553.96 || design 5 lowers the bill: 48.6% | 48.7% | 48.5% | 48.0%
+16M, he is away  | 2,729.24 $, 102.5 h, 1,464 min, bill 3,705.30 | 2,729.24 $, 102.6 h, 1,467 min, bill 3,707.18 | 2,722.47 $, 102.2 h, 1,464 min, bill 3,698.54 | 2,676.65 $, 99.9 h, 1,464 min, bill 3,652.71 || design 5 lowers the bill: 64.6% | 64.6% | 64.5% | 64.1%`;
+// shared-out.txt:428: the column with no skill's sums, n 0 and f 1
+const LAZY = String.raw`
+the lazy column, no skill's sums with n 0 and f 1 (5M with him there): through the rule alone 372.14 $, right 100.00% | refused: f 100.000% is over this skill's 99.903%, the one value a job's log gives, or under 0; n 0 is under 17.7: 5.0M tokens of work over 1 session(s) that each compact at 268050 tokens`;
+// columns-out.txt:8-11, :15-18, :22-25, :29-32 (sha256 c4d788c2d14eab38)
+const COLUMNS_OUT = {
+  S1: String.raw`
+No skill (the five off)                                    |     51.27 |    5.2 |    106 |    121.79 |  84.80% | in: 51.27 $, 307.5 min (waits 121.0), own 20.7%, n 5, f 0.0%, gave 12.7 min, his outside 41.0 | check-ins 6.2, look 65, fix 0.0
+Light skill: no skill's sums, f 50%                        |     51.27 |    5.2 |    106 |    121.79 |  92.40% | in: 51.27 $, 307.5 min (waits 121.0), own 20.7%, n 5, f 50.0%, gave 12.7 min, his outside 41.0 | check-ins 6.2, look 65, fix 0.0
+Heavy skill: superpowers, as many at one time as here      |     72.05 |    2.5 |     82 |    126.69 |  99.97% | in: 72.03 $, 150.1 min (waits 60.5), own 0.0%, n 6.41, f 99.9%, gave 8.2 min, his outside 58.3 | check-ins 3.0, look 24, fix 0.0
+This skill (the five on)                                   |     34.55 |    2.8 |     90 |     94.64 |  99.96% | in: 34.54 $, 168.9 min (waits 112.6), own 0.0%, n 6.41, f 99.9%, gave 8.2 min, his outside 78.1 | check-ins 1.9, look 12, fix 0.0`,
+  S2t: String.raw`
+No skill (the five off)                                    |    372.14 |   31.2 |    704 |    841.66 |  87.00% | in: 372.14 $, 1,683.8 min (waits 363.0), own 31.1%, n 26, f 0.0%, gave 63.5 min, his outside 142.3 | check-ins 44.0, look 459, fix 103.4
+Light skill: no skill's sums, f 50%                        |    372.14 |   29.6 |    611 |    779.69 |  93.50% | in: 372.14 $, 1,683.8 min (waits 363.0), own 31.1%, n 26, f 50.0%, gave 63.5 min, his outside 142.3 | check-ins 44.0, look 459, fix 10.5
+Heavy skill: superpowers, as many at one time as here      |    339.82 |    5.5 |    183 |    461.76 |  99.96% | in: 339.82 $, 327.5 min (waits 60.5), own 2.5%, n 25.5, f 99.9%, gave 40.9 min, his outside 97.7 | check-ins 8.9, look 85, fix 0.0
+This skill (the five on)                                   |    209.81 |    8.0 |    245 |    372.88 |  99.96% | in: 209.81 $, 479.9 min (waits 262.2), own 4.0%, n 25.5, f 99.9%, gave 40.9 min, his outside 191.5 | check-ins 7.3, look 53, fix 0.0`,
+  S2a: String.raw`
+No skill (the five off)                                    |    372.14 |   30.7 |    351 |    606.35 |  49.45% | in: 372.14 $, 1,683.8 min (waits 363.0), own 31.1%, n 26, f 0.0%, gave 63.5 min, his outside 149.8, returns 6 | check-ins 8.7, look 46, fix 155.8
+Light skill: no skill's sums, f 50%                        |    372.14 |   29.4 |    273 |    554.41 |  74.72% | in: 372.14 $, 1,683.8 min (waits 363.0), own 31.1%, n 26, f 50.0%, gave 63.5 min, his outside 149.8, returns 6 | check-ins 8.7, look 46, fix 77.9
+Heavy skill: superpowers, as many at one time as here      |    351.93 |    5.9 |     83 |    407.30 |  99.93% | in: 351.93 $, 351.1 min (waits 46.0), own 2.4%, n 25.5, f 99.9%, gave 40.9 min, his outside 58.5, returns 3 | check-ins 3.1, look 25, fix 0.1
+This skill (the five on)                                   |    246.50 |    6.1 |     63 |    288.26 |  99.93% | in: 246.50 $, 366.1 min (waits 28.8), own 3.4%, n 25.5, f 99.9%, gave 40.9 min, his outside 30.2, returns 3 | check-ins 3.1, look 32, fix 0.1`,
+  S3: String.raw`
+No skill (the five off)                                    |  1,582.12 |  141.5 |  1,960 |  2,888.56 |  36.85% | in: 1,452.95 $, 6,431.6 min (waits 847.0), own 31.1%, n 86, f 0.0%, gave 203.3 min, his outside 349.6, returns 14 | check-ins 22.1, look 126, fix 1,484.6
+Light skill: no skill's sums, f 50%                        |  1,452.95 |  118.6 |  1,141 |  2,213.32 |  68.42% | in: 1,452.95 $, 6,431.6 min (waits 847.0), own 31.1%, n 86, f 50.0%, gave 203.3 min, his outside 349.6, returns 14 | check-ins 20.3, look 107, fix 684.3
+Heavy skill: superpowers, as many at one time as here      |  1,421.79 |   32.4 |    169 |  1,534.76 |  99.91% | in: 1,421.79 $, 1,944.6 min (waits 91.3), own 14.1%, n 107.34, f 99.9%, gave 130.7 min, his outside 91.6, returns 7 | check-ins 8.1, look 77, fix 0.5
+This skill (the five on)                                   |  1,207.26 |   36.9 |    156 |  1,311.54 |  99.91% | in: 1,207.26 $, 2,213.3 min (waits 57.1), own 16.6%, n 107.34, f 99.9%, gave 130.7 min, his outside 68.5, returns 7 | check-ins 8.4, look 87, fix 0.5`,
+};
+
+// A block of the table: five rows (tokens USD, hours, his minutes, the bill, right at a check-in) by seven columns.
+function tableBad(block, job, extra, label) {
+  const rows = lines(block).map((l) => cells(l).slice(1).map(num));
+  assert.equal(rows.length, 5);
+  const bad = [];
+  TABLE_COLUMNS.forEach(([name, o], i) => {
+    const r = bill({ ...JOBS[job], ...o, ...extra });
+    const at = `${label} ${job} ${name}`;
+    cmp(bad, `${at} tokensUsd`, r.tokensUsd, rows[0][i], half(2));
+    cmp(bad, `${at} hours`, r.time / 60, rows[1][i], half(1));
+    cmp(bad, `${at} his minutes`, r.humanLoad, rows[2][i], half(0));
+    cmp(bad, `${at} bill`, r.bill, rows[3][i], half(2));
+    cmp(bad, `${at} right %`, r.rightAtCheckin * 100, rows[4][i], half(2));
+  });
+  return bad;
+}
+// The ledger's "design k off" lines of a job: on = with design 5 on, both = with design 5 off too.
+function changes(job) {
+  const out = {};
+  for (const line of lines(CHANGES[job])) {
+    const [, k, both] = line.match(/^design (\d) off(, design 5 off too)?/);
+    const change = [num(line.match(/tokens ([+-][\d,.]+)/)[1]), num(line.match(/clock ([+-][\d,.]+)/)[1]), num(line.match(/\| his ([+-][\d,.]+)/)[1])];
+    const rs = [...line.matchAll(/\(R ([+-][\d,.]+)/g)].map((m) => num(m[1]));
+    out[k] ??= {};
+    out[k][both ? 'both' : 'on'] = { change, r: rs };
+  }
+  return out;
+}
+const sized = () => lines(SIZED).map((line) => {
+  const [, work, there, mark] = line.match(/^([\d.]+)M\s+(there|away)\s*\|\s*(\w+)/);
+  const side = (name) => line.match(new RegExp(`${name}\\s+([\\d,.]+) \\$,\\s+([\\d,.]+) h,\\s+([\\d,]+) his min, bill\\s+([\\d,.]+)`)).slice(1).map(num);
+  const before = line.match(/before the rule ([\d,.]+) against ([\d,.]+)/).slice(1).map(num);
+  return {
+    work: Number(work), there: there === 'there', mark: mark === 'between' ? null : mark,
+    skill: side('this skill'), noskill: side('no skill'), before, d5: num(line.match(/design 5 alone off ([\d,.]+) \$/)[1]),
+    lower: line.match(/lower: tokens (-?[\d.]+)%, time (-?[\d.]+)%, bill (-?[\d.]+)%/).slice(1).map(Number),
+  };
+});
+
+// ---- the surface -------------------------------------------------------------------------------------------------------
+
+describe('the exported names', () => {
+  // calc-design.md 4.1. Wrong build: a name left out, or another value.
+  test('the functions and constants of the form are there, the ledger\'s parts are not', () => {
+    for (const name of ['bill', 'bills', 'termOf', 'workOf', 'keyOf', 'designsOf', 'cell', 'unsourced', 'refuse', 'rule']) need(name);
+    assert.deepEqual(S.R_JOBS, JOBS);
+    assert.deepEqual(S.RANGE, [0.2, 50]);
+    assert.deepEqual(S.ONE_SESSION_SIZES, [0.2, 0.25, 0.43, 0.44, 0.54, 0.74, 0.82, 1, 1.33, 2, 3, 5, 16, 26, 26.4, 33.3, 50]);
+    assert.deepEqual(S.DESIGN_IDS, IDS);
+    assert.ok(Math.abs(S.F_PLAN - 0.999033) < 5e-6, `F_PLAN ${S.F_PLAN}`);
+    assert.ok(S.RFIG, 'no RFIG');
+    assert.equal(S.COLUMNS.noskill.base, '00000');
+    assert.equal(S.COLUMNS.light.base, '00000');
+    assert.equal(S.COLUMNS.heavy.base, '11111');
+    assert.equal(S.COLUMNS.skill.base, null);
+    for (const name of ['ledger', 'finish', 'sumsOf']) assert.equal(S[name], undefined, `${name} is exported`);
+  });
+
+  // calc-design.md 4.4: 14 values. Wrong build: a reading taken the other way round.
+  test('PICKS holds the 14 readings as taken', () => {
+    assert.deepEqual(S.PICKS, {
+      interval: 30, checkinsOn: 'work', mainInN: true, nAlong: 'sum', fOff: 'zero', noskillLoss: 'stands', awayReturns: 'steps',
+      wait: 60.5, own: 'ledger', net: true, held5: 'kept', m5Minutes: 'pass4', price5: 'B', oneSessionDrift: 'once',
+    });
+  });
+
+  // calc-design.md 4.1: cell(at, src, kind, fixed)
+  test('cell gives { at, src, kind, fixed }', () => {
+    assert.deepEqual(need('cell')([1, 2, 3, 4], 'x.md:1', 'line'), { at: [1, 2, 3, 4], src: 'x.md:1', kind: 'line', fixed: false });
+    assert.equal(S.cell([1, 2, 3, 4], 'x.md:1', 'guess', true).fixed, true);
+  });
+
+  // calc-design.md 6.1, 4.5, 6.4: the second count goes. Wrong build: compute kept beside bill.
+  test('compute and its parts are no longer exported', () => {
+    for (const name of ['compute', 'evaluate', 'resultOf', 'setupsWith', 'askedRate']) assert.equal(S[name], undefined, `${name} is still exported`);
+  });
+
+  // calc-design.md 6.1, 6.5 (keeps). The values are the base's at d93e8b1. Wrong build: REDONE rebuilt on other SETUPS.
+  test('the pay trade and DESIGNS stay, number for number', () => {
+    assert.equal(S.modelPrice(), 0.6895020000000001);
+    assert.deepEqual(S.hourOf(40, S.modelPrice()), { tokens: 58.01288466168335, sessions: 5.743849966503302 });
+    assert.deepEqual(S.questionsOf(40, S.modelPrice(), S.GUESS.SWITCH), {
+      answer: { present: 1.94375, interrupt: 6.94375, presentTokens: 2.819063614028676, interruptTokens: 10.070674196739095 },
+      questions: [
+        { id: 'detail', risk: 1.1962997990756037, riskTokens: 1.7350200566141991, answer: 'guess' },
+        { id: 'choice', risk: 5.159945573016445, riskTokens: 7.4835831846991665, answer: 'ask-present' },
+        { id: 'direction', risk: 23.107929019955378, riskTokens: 33.513940525125925, answer: 'ask-interrupt' },
+      ],
+    });
+    assert.equal(S.REDONE, 3.2796648749787547);
+    assert.equal(S.A_MIN, 2.915625);
+    assert.equal(S.GUESS.SWITCH, 7.5);
+    assert.equal(S.GUESS.KEEP, 0.85);
+    assert.deepEqual(S.SETUP_IDS, ['noskill', 'light', 'heavy', 'skill']);
+    assert.deepEqual(S.DESIGNS.map((d) => d.id), IDS);
+  });
+
+  // calc-design.md 1 row 11, 2.1 (keeps): site\build.mjs takes no import from outside its files.
+  test('calc-core.mjs has no import line', () => {
+    const source = readFileSync(new URL('./calc-core.mjs', import.meta.url), 'utf8');
+    const IMPORT = /^\s*import[\s{]/m;
+    assert.match("export const a = 1;\nimport { b } from './b.mjs';", IMPORT); // the control: the same lookup finds one
+    assert.match(source, /^export /m);
+    assert.doesNotMatch(source, IMPORT);
+  });
+});
+
+describe('the row and the arguments', () => {
+  // 4.2. Wrong build: a field left out or renamed; `accuracy` kept.
+  test('a row holds the fields of the form', () => {
+    const r = bill({ work: 5, there: true, pay: 40 });
+    const fields = ['setup', 'designs', 'work', 'there', 'pay', 'state', 'mark', 'lineBetween', 'why', ...FIGURES];
+    for (const f of fields) assert.ok(f in r, `no field ${f}`);
+    for (const f of ['usd', 'clock', 'waits', 'his', 'look', 'fix', 'sharedSwitch', 'n', 'f', 'gave', 'own', 'nWork', 'k1', 'capped']) assert.ok(f in r.parts, `no parts.${f}`);
+    assert.deepEqual(
+      [r.setup, r.designs, r.work, r.there, r.pay, r.state, r.mark, r.lineBetween, r.why, r.tokens],
+      ['skill', '11111', 5, true, 40, 'ok', null, null, null, null],
+    );
+    assert.ok(Math.abs(r.humanUsd - (r.humanLoad * 40) / 60) < 1e-9);
+    assert.ok(Math.abs(r.bill - (r.tokensUsd + r.humanUsd)) < 1e-9);
+  });
+
+  // 4.1: work 5, there true, pay 40, setup 'skill', designs on. Wrong build: another default.
+  test('the defaults are 5M, him there, pay 40, this skill with the five on', () => {
+    const want = bill({ work: 5, there: true, pay: 40, setup: 'skill' });
+    assert.deepEqual(bill({}), want);
+    assert.deepEqual(bill({ designs: {} }), want);
+    const all = need('bills')({});
+    assert.deepEqual([all.work, all.there, all.pay, all.designs], [5, true, 40, '11111']);
+    assert.deepEqual(Object.keys(all.setups), ['noskill', 'light', 'heavy', 'skill']);
+    assert.deepEqual(all.setups.skill, want);
+    assert.deepEqual(all.setups.noskill, bill({ setup: 'noskill' }));
+    assert.equal(all.setups.noskill.designs, '00000');
+    assert.ok(Math.abs(all.setups.skill.bill - 372.88) <= half(2));
+    assert.ok(Math.abs(all.setups.noskill.bill - 841.66) <= half(2));
+  });
+
+  // 4.1 `designs`: true or missing = on; they move the column whose base is null. Wrong build: no skill moves too.
+  test('a switch moves this skill and no other column', () => {
+    assert.deepEqual(bill({ setup: 'noskill', designs: off(3) }), bill({ setup: 'noskill' }));
+    const one = bill({ designs: { compaction: false } });
+    assert.equal(one.designs, '11011');
+    assert.ok(Math.abs(one.bill - 434.46) <= half(2), `${one.bill}`);
+    const all = need('bills')({ designs: off(3) });
+    assert.equal(all.designs, '11011');
+    assert.deepEqual(all.setups.skill, one);
+    assert.ok(Math.abs(all.setups.noskill.bill - 841.66) <= half(2));
+  });
+
+  // 4.1 keyOf, designsOf: designs 1 to 5 in order. Wrong build: the digits reversed; a missing id read as off.
+  test('keyOf and designsOf turn the ids into the 5 digits and back', () => {
+    assert.equal(need('keyOf')({}), '11111');
+    assert.equal(S.keyOf({ selfManaging: false }), '10111');
+    assert.deepEqual(need('designsOf')('10110'), { division: true, selfManaging: false, compaction: true, direction: true, planFiles: false });
+    for (const key of KEYS) assert.equal(S.keyOf(S.designsOf(key)), key);
+  });
+
+  // 4.1 and 8: throws RangeError or TypeError. Wrong build: '5' or 1 coerced; 0 work billed; a pick's typo ignored.
+  test('a wrong argument or a pick name it does not hold throws', () => {
+    need('bill');
+    assert.equal(bill({ work: 5 }).state, 'ok');
+    const bad = [{ work: '5' }, { work: 0 }, { work: -1 }, { work: NaN }, { there: 1 }, { there: 'yes' }, { pay: -1 }, { pay: '40' }, { pay: NaN }, { setup: 'nope' }, { picks: { nope: 1 } }, { picks: { Interval: 15 } }];
+    for (const o of bad) assert.throws(() => bill(o), wrongArgument, `bill(${Object.entries(o).map(([k, v]) => `${k}: ${typeof v === 'number' ? v : JSON.stringify(v)}`)}) did not throw`);
+    need('bills');
+    for (const o of [{ work: 0 }, { there: 'x' }, { picks: { nope: 1 } }]) assert.throws(() => S.bills(o), wrongArgument, JSON.stringify(o));
+    need('termOf');
+    for (const o of [{ design: 'nope' }, { design: 'division', work: -1 }, { design: 'division', picks: { nope: 1 } }]) assert.throws(() => S.termOf(o), wrongArgument, JSON.stringify(o));
+  });
+
+  // 4.1 `o.pay`: 0 or more. Wrong build: `pay || 40`.
+  test('pay 0 is a pay: the bill is the tokens', () => {
+    const r = bill({ pay: 0 });
+    assert.equal(r.pay, 0);
+    assert.equal(r.humanUsd, 0);
+    assert.equal(r.bill, r.tokensUsd);
+    assert.ok(Math.abs(r.bill - 209.81) <= half(2), `${r.bill}`);
+  });
+});
+
+describe('the states at the four jobs', () => {
+  // calc-design.md 5: the 32 states x 4 jobs to 1e-6. Wrong build: a table of the cells of section 5 with no ledger.
+  const MAP = { tokensUsd: 'usdRule', time: 'clockRule', humanLoad: 'hisAll', bill: 'bill', rightAtCheckin: 'right', checkins: 'k', again: 'again', redo: 'redo' };
+  const PARTS = { usd: 'usd', clock: 'clock', waits: 'waits', his: 'his', look: 'look', fix: 'fixNet', sharedSwitch: 'sharedSw', f: 'f', gave: 'G', own: 'own', n: 'n', nWork: 'nWork', k1: 'k1' };
+  for (const job of JOB_NAMES) {
+    test(`32 states at ${job}, every field`, () => {
+      const bad = [];
+      for (const key of KEYS) {
+        const want = STATES[job][key];
+        const r = bill({ ...JOBS[job], designs: designsOfKey(key) });
+        same(bad, `${key} state`, r.state, 'ok');
+        same(bad, `${key} designs`, r.designs, key);
+        for (const [field, name] of Object.entries(MAP)) cmp(bad, `${key} ${field}`, r[field], want[name], 1e-6);
+        for (const [field, name] of Object.entries(PARTS)) cmp(bad, `${key} parts.${field}`, r.parts?.[field], want[name], 1e-6);
+        same(bad, `${key} parts.capped`, r.parts?.capped, want.hisCapped);
+        cmp(bad, `${key} humanUsd`, r.humanUsd, (want.hisAll * 40) / 60, 1e-6);
+      }
+      none(bad);
+    });
+  }
+
+  // 4.3: COLUMNS.noskill is the state 00000.
+  test('the no skill column is the state with the five off', () => {
+    const bad = [];
+    for (const job of JOB_NAMES) {
+      const r = bill({ ...JOBS[job], setup: 'noskill' });
+      same(bad, `${job} designs`, r.designs, '00000');
+      for (const [field, name] of Object.entries(MAP)) cmp(bad, `${job} ${field}`, r[field], STATES[job]['00000'][name], 1e-6);
+    }
+    none(bad);
+  });
+
+  // calc-design.md 5, shared-out.txt:350-414: the table he reads.
+  for (const job of JOB_NAMES) {
+    test(`the printed table at ${job}`, () => none(tableBad(TABLE[job], job, {}, '')));
+  }
+
+  // shared.md 22: --pay moves the bill and no other field. shared-out-pay10.txt, -pay100.txt.
+  test('pay moves bill and humanUsd and no other field', () => {
+    const bad = [];
+    for (const pay of [10, 100]) {
+      lines(BILLS_AT_PAY[pay]).forEach((line, j) => {
+        const wants = cells(line).slice(1).map(num);
+        TABLE_COLUMNS.forEach(([name, o], i) => {
+          const at = `pay ${pay} ${JOB_NAMES[j]} ${name}`;
+          const r = bill({ ...JOBS[JOB_NAMES[j]], ...o, pay });
+          cmp(bad, `${at} bill`, r.bill, wants[i], half(2));
+          cmp(bad, `${at} humanUsd`, r.humanUsd, (r.humanLoad * pay) / 60, 1e-9);
+          const { pay: p1, humanUsd: u1, bill: b1, ...rest } = r;
+          const { pay: p2, humanUsd: u2, bill: b2, ...at40 } = bill({ ...JOBS[JOB_NAMES[j]], ...o });
+          try { assert.deepEqual(rest, at40); } catch { bad.push(`${at}: a field other than pay, humanUsd and bill moved`); }
+        });
+      });
+    }
+    none(bad);
+  });
+});
+
+describe('a design off against the level (termOf, SPEC-16 R2)', () => {
+  // shared-out.txt:357-425, first line of each pair. Wrong build: termOf returns R's figure as the change
+  // (design 2's clock with him away, design 3's clock), or takes the difference after the rule.
+  for (const job of JOB_NAMES) {
+    test(`change at ${job} is the state with the design off less the level, before the rule`, () => {
+      const want = changes(job);
+      const bad = [];
+      IDS.forEach((design, i) => {
+        const k = i + 1;
+        const t = need('termOf')({ ...JOBS[job], design });
+        same(bad, `design ${k} design`, t.design, design);
+        same(bad, `design ${k} state`, t.state, 'ok');
+        same(bad, `design ${k} work`, t.work, JOBS[job].work);
+        same(bad, `design ${k} there`, t.there, JOBS[job].there);
+        const [usd, clock, his] = want[k].on.change;
+        cmp(bad, `design ${k} change.tokensUsd`, t.change?.tokensUsd, usd, half(k === 5 ? 4 : 3));
+        cmp(bad, `design ${k} change.time`, t.change?.time, clock, half(2));
+        cmp(bad, `design ${k} change.humanLoad`, t.change?.humanLoad, his, half(1));
+      });
+      none(bad);
+    });
+  }
+
+  // shared-out.txt:357-425 (R's figure in brackets) and :512 (the 6 gaps of 48 cells).
+  test('own is R\'s figure, and gap is null but in the 6 cells the ledger names', () => {
+    const GAPS = { 'S1 3 time': 0.01, 'S2t 3 time': 0.05, 'S2a 2 time': -28.727, 'S2a 3 time': 0.06, 'S3 2 time': -57.011, 'S3 3 time': 0.24 };
+    const bad = [];
+    for (const job of JOB_NAMES) {
+      const want = changes(job);
+      for (const k of [1, 2, 3, 4]) {
+        const t = need('termOf')({ ...JOBS[job], design: IDS[k - 1] });
+        ['tokensUsd', 'time', 'humanLoad'].forEach((field, i) => {
+          const at = `${job} ${k} ${field}`;
+          cmp(bad, `${at} own`, t.own?.[field], want[k].on.r[i], half(field === 'humanLoad' ? 1 : 2));
+          const gap = GAPS[`${job} ${k} ${field}`];
+          if (gap === undefined) same(bad, `${at} gap`, t.gap?.[field], null);
+          else cmp(bad, `${at} gap`, t.gap?.[field], gap, 0.0011);
+        });
+      }
+      same(bad, `${job} design 5 own`, S.termOf({ ...JOBS[job], design: 'planFiles' }).own, null);
+    }
+    none(bad);
+  });
+
+  // shared-out.txt:358-424, second line of each pair: parts of two bills. Wrong build: design 5's paths kept
+  // when it is off (design 4's his minutes: -122.9 at 5M there, not -86.9).
+  test('with design 5 off too, the state before the rule moves as the ledger prints it', () => {
+    const bad = [];
+    for (const job of JOB_NAMES) {
+      const want = changes(job);
+      const level = bill({ ...JOBS[job], designs: off(5) }).parts;
+      for (const k of [1, 2, 3, 4]) {
+        const p = bill({ ...JOBS[job], designs: off(k, 5) }).parts;
+        const [usd, clock, his] = want[k].both.change;
+        cmp(bad, `${job} ${k} parts.usd`, p.usd - level.usd, usd, half(3));
+        cmp(bad, `${job} ${k} parts.clock`, p.clock - level.clock, clock, half(2));
+        cmp(bad, `${job} ${k} parts.his`, p.his - level.his, his, half(1));
+      }
+    }
+    none(bad);
+  });
+
+  // 4.1 and 8: own and gap null at a job that is not one of R's four, change given; outside, state 'outside'.
+  test('off R\'s four jobs own and gap are null and change is given; outside the range the state says so', () => {
+    for (const job of [{ work: 3, there: true }, { work: 16, there: true }, { work: 1, there: false }]) {
+      const t = need('termOf')({ ...job, design: 'division' });
+      assert.equal(t.state, 'ok');
+      assert.equal(t.own, null, `own at ${job.work}M`);
+      assert.equal(t.gap, null, `gap at ${job.work}M`);
+      const level = bill(job).parts;
+      const p = bill({ ...job, designs: off(1) }).parts;
+      assert.ok(Math.abs(t.change.tokensUsd - (p.usd - level.usd)) < 1e-6, `change.tokensUsd at ${job.work}M`);
+      assert.ok(Math.abs(t.change.time - (p.clock - level.clock)) < 1e-6, `change.time at ${job.work}M`);
+      assert.ok(Math.abs(t.change.humanLoad - (p.his - level.his)) < 1e-6, `change.humanLoad at ${job.work}M`);
+    }
+    assert.equal(S.termOf({ work: 0.19, there: true, design: 'division' }).state, 'outside');
+    assert.equal(S.termOf({ work: 51, there: false, design: 'planFiles' }).state, 'outside');
+  });
+});
+
+describe('a job of another size (SPEC-16 B3: 0.2M and 26M)', () => {
+  // shared-out.txt:248-270. Wrong build: R's four rows only, or a table with no ledger behind.
+  const R_SIZE = (row) => (row.there ? row.work === 1 || row.work === 5 : row.work === 5 || row.work === 16);
+  const SIDES = [['skill', {}], ['noskill', { setup: 'noskill' }]];
+  test('tokens, before and after the rule, design 5 alone off and the mark', () => {
+    const rows = sized();
+    assert.equal(rows.length, 23);
+    const bad = [];
+    for (const row of rows) {
+      const job = { work: row.work, there: row.there };
+      const at = `${row.work}M ${row.there ? 'there' : 'away'}`;
+      SIDES.forEach(([side, o], i) => {
+        const r = bill({ ...job, ...o });
+        same(bad, `${at} ${side} state`, r.state, 'ok');
+        same(bad, `${at} ${side} mark`, r.mark, row.mark);
+        cmp(bad, `${at} ${side} tokensUsd`, r.tokensUsd, row[side][0], half(2));
+        cmp(bad, `${at} ${side} parts.usd`, r.parts?.usd, row.before[i], half(2));
+      });
+      cmp(bad, `${at} design 5 off tokensUsd`, bill({ ...job, designs: off(5) }).tokensUsd, row.d5, half(2));
+    }
+    none(bad);
+  });
+
+  test('hours, his minutes and the bill', () => {
+    const bad = [];
+    for (const row of sized()) {
+      const at = `${row.work}M ${row.there ? 'there' : 'away'}`;
+      for (const [side, o] of SIDES) {
+        const r = bill({ work: row.work, there: row.there, ...o });
+        const [, hours, minutes, usd] = row[side];
+        const loose = side === 'noskill' && row.work < 1;
+        cmp(bad, `${at} ${side} hours`, r.time / 60, hours, loose ? 0.1 + 1e-9 : half(1));
+        cmp(bad, `${at} ${side} his minutes`, r.humanLoad, minutes, loose ? 6 : half(0));
+        cmp(bad, `${at} ${side} bill`, r.bill, usd, R_SIZE(row) ? half(2) : 0.011);
+      }
+    }
+    none(bad);
+  });
+
+  // shared-out.txt:248-270, "lower": this skill under no skill. Time on the three lines under 0.5M has 0.2 of a point,
+  // since what he gave comes from cells there (calc-design.md, decision 4).
+  test('how far this skill is under no skill: tokens, time, the bill', () => {
+    const bad = [];
+    for (const row of sized()) {
+      const skill = bill({ work: row.work, there: row.there });
+      const none_ = bill({ work: row.work, there: row.there, setup: 'noskill' });
+      const loose = [0.25, 0.43, 0.44].includes(row.work);
+      ['tokensUsd', 'time', 'bill'].forEach((f, i) => cmp(bad, `${row.work}M ${row.there ? 'there' : 'away'} ${f} lower %`,
+        ((none_[f] - skill[f]) / none_[f]) * 100, row.lower[i], f === 'time' && loose ? 0.2 + 1e-9 : half(1)));
+    }
+    none(bad);
+  });
+
+  // shared-out.txt:511. Wrong build: the rows' line between kept sizes (131.56 at 2.001M, 171.59 at 2.5M).
+  test('between two kept runs one session lies on their line: no skill at 2M to 3M', () => {
+    const bad = [];
+    for (const [work, usd, between] of [[2, 127.47, null], [2.001, 127.56, [2, 3]], [2.5, 167.6, [2, 3]], [3, 207.72, null]]) {
+      const r = bill({ work, setup: 'noskill' });
+      cmp(bad, `${work}M parts.usd`, r.parts?.usd, usd, half(2));
+      same(bad, `${work}M lineBetween`, JSON.stringify(r.lineBetween), JSON.stringify(between));
+    }
+    none(bad);
+  });
+
+  // 4.2 lineBetween: only with design 1 off, at no kept size. Wrong build: set for every job off R's rows.
+  test('lineBetween names the two kept sizes around the job, with design 1 off', () => {
+    const at = (o) => bill(o).lineBetween;
+    assert.deepEqual(at({ work: 4, setup: 'noskill' }), [3, 5]);
+    assert.deepEqual(at({ work: 10, setup: 'noskill' }), [5, 16]);
+    assert.deepEqual(at({ work: 40, there: false, setup: 'noskill' }), [33.3, 50]);
+    assert.deepEqual(at({ work: 2.5, designs: off(1) }), [2, 3]);
+    assert.equal(at({ work: 33.3, setup: 'noskill' }), null);
+    assert.equal(at({ work: 2.5 }), null);
+    assert.equal(at({ work: 2.5, designs: off(5) }), null);
+  });
+
+  // 4.2 mark: null between R's two rows of its kind, the rows with it.
+  test('the mark is null from row to row of the kind, below and above outside them', () => {
+    const bad = [];
+    for (const [work, there, mark] of [[0.999, true, 'below'], [1, true, null], [1.33, true, null], [5, true, null], [5.001, true, 'above'], [16, true, 'above'],
+      [4, false, 'below'], [5, false, null], [10, false, null], [16, false, null], [16.001, false, 'above']]) {
+      same(bad, `${work}M ${there ? 'there' : 'away'}`, bill({ work, there }).mark, mark);
+    }
+    none(bad);
+  });
+
+  // RANGE [0.2, 50], 8. Wrong build: `<` for `<=` at an end; a figure past the range; a throw past the range.
+  test('0.2M and 50M have figures; past them the row is outside with null figures and a reason', () => {
+    for (const work of [0.2, 50]) {
+      for (const there of [true, false]) {
+        for (const o of [{}, { setup: 'noskill' }]) assert.equal(bill({ work, there, ...o }).state, 'ok', `${work}M`);
+      }
+    }
+    for (const [work, there] of [[0.19, true], [0.1999, false], [50.001, true], [51, false]]) {
+      for (const o of [{}, { setup: 'noskill' }, { designs: off(1) }]) {
+        const r = bill({ work, there, ...o });
+        assert.equal(r.state, 'outside', `${work}M`);
+        assert.equal(r.mark, 'outside', `${work}M`);
+        assert.ok(typeof r.why === 'string' && r.why.length > 0, `${work}M has no reason`);
+        for (const f of FIGURES) assert.equal(r[f], null, `${work}M ${f}`);
+      }
+    }
+  });
+
+  // [17450] and 8: no NaN in a row, no 0% right; shared-out.txt:434 has 8.27% as the lowest at the four jobs.
+  test('over the 32 states and nine sizes no row holds NaN and no row prints 0% right', () => {
+    const bad = [];
+    for (const work of [0.2, 0.43, 1, 3, 5, 10, 16, 26, 50]) {
+      for (const there of [true, false]) {
+        for (const key of KEYS) {
+          const r = bill({ work, there, designs: designsOfKey(key) });
+          const at = `${work}M ${there ? 'there' : 'away'} ${key}`;
+          same(bad, `${at} state`, r.state, 'ok');
+          bad.push(...badNumbers(r, at));
+          if (!(r.rightAtCheckin >= 0.00005 && r.rightAtCheckin <= 1)) bad.push(`${at} right ${r.rightAtCheckin}`);
+          if (!(r.bill > 0)) bad.push(`${at} bill ${r.bill}`);
+        }
+      }
+    }
+    none(bad);
+  });
+
+  // calc-design.md 1 row 10 (N11), shared-out.txt:509: with him there the cap binds at 11000, 0.2M.
+  test('with him there his time is never over the job\'s clock', () => {
+    const bad = [];
+    for (const work of [0.2, 0.25, 0.5, 1, 2, 5, 16, 50]) {
+      for (const key of KEYS) {
+        const r = bill({ work, there: true, designs: designsOfKey(key) });
+        if (!(r.humanLoad <= r.time + 1e-6)) bad.push(`${work}M ${key}: his ${r.humanLoad} on a clock of ${r.time}`);
+      }
+    }
+    none(bad);
+  });
+});
+
+describe('the rule of his check-ins by itself', () => {
+  // shared.md 22 (lines 1 to 8), shared-out.txt:515-542: values in, values out. Wrong build: check-ins counted on the
+  // clock with the waits; the larger of own and rho added; k1 not at least 1; sw 7.5 under an interval of 20.
+  const columns = () => lines(RULE).map((line) => {
+    const [name, i, o] = line.split('|');
+    const given = i.replace(/^\s*in:/, '').split(',').map((s) => s.trim());
+    const [usd, clock, waits, own, n, f, G] = given.slice(0, 7).map(Number);
+    const v = { usd, clock, waits, own, n, f, G, I: 30 };
+    if (given[7] !== '-') v.returns = Number(given[7]);
+    const [k1, k, c, right, again, tokens, after, look, fix] = o.replace(/^\s*out:/, '').split(',').map(num);
+    return { name: name.trim(), v, want: { k1, k, c, right, again, tokens, after, look, fix } };
+  });
+  test('the ledger\'s 28 columns, in and out', () => {
+    const all = columns();
+    assert.equal(all.length, 28);
+    const bad = [];
+    for (const { name, v, want } of all) {
+      const r = need('rule')(v);
+      // the inputs are the ledger's printed, rounded values: each tolerance holds that rounding
+      cmp(bad, `${name} k1`, r.k1, want.k1, 0.002);
+      cmp(bad, `${name} k`, r.k, want.k, 0.002);
+      cmp(bad, `${name} c`, r.c, want.c, 0.002);
+      cmp(bad, `${name} right %`, r.right * 100, want.right, 0.002);
+      cmp(bad, `${name} lost`, r.lost, 1 - want.right / 100, 0.00002);
+      cmp(bad, `${name} again %`, r.again * 100, want.again, 0.003);
+      cmp(bad, `${name} factor`, r.factor, 1 / (1 - want.again / 100), 0.0001);
+      cmp(bad, `${name} usd`, r.usd, want.tokens, 0.02);
+      cmp(bad, `${name} clock`, r.clock, want.after, 0.2);
+      cmp(bad, `${name} look`, r.look, want.look, 0.02);
+      cmp(bad, `${name} fix`, r.fix, want.fix, 0.05);
+    }
+    none(bad);
+  });
+
+  // shared.md 22 line 7: sw = 7.5 with him away or at I of 20 or more; else 7.5 / (64 / 6).
+  test('the switch of a look is 7.5 minutes from an interval of 20, less under it, 7.5 with him away', () => {
+    const v = { usd: 100, clock: 600, waits: 0, own: 0.1, n: 10, f: 0.5, G: 20 };
+    const short = 7.5 / (64 / 6);
+    for (const [o, sw] of [[{ I: 30 }, 7.5], [{ I: 20 }, 7.5], [{ I: 19 }, short], [{ I: 15 }, short], [{ I: 15, returns: 3 }, 7.5]]) {
+      const r = need('rule')({ ...v, ...o });
+      assert.ok(Math.abs(r.sw - sw) < 1e-9, `${JSON.stringify(o)}: sw ${r.sw}`);
+      assert.ok(Math.abs(r.look - r.k * (sw + 186.6 / 64)) < 1e-9, `${JSON.stringify(o)}: look ${r.look}`);
+    }
+  });
+
+  // shared.md 22 line 1: k1 = max(1, ...) with him there. Line 4: m(c) is 0 at c = 0.
+  test('one check-in at least, and no compaction loses nothing', () => {
+    const short = need('rule')({ usd: 1, clock: 3, waits: 0, own: 0, n: 0, f: 0, G: 2, I: 30 });
+    assert.equal(short.k1, 1);
+    assert.equal(short.right, 1);
+    assert.equal(short.again, 0);
+    assert.equal(short.usd, 1);
+    assert.equal(short.fix, 0);
+  });
+});
+
+describe('what the function refuses of a column', () => {
+  // shared-out.txt:427-431. Wrong build: no guard, so the lazy column prints 100% right at no cost.
+  const cls = { file: true, readAgain: true };
+  test('the lazy column is refused with the ledger\'s two reasons', () => {
+    const reasons = lines(LAZY)[0].split('| refused: ')[1].split('; ');
+    assert.equal(reasons.length, 2);
+    assert.deepEqual(need('refuse')({ f: 1, n: 0 }, 5e6), reasons);
+  });
+
+  test('a lawful f and n pass, at their ends too', () => {
+    const refuse = need('refuse');
+    assert.deepEqual(refuse({ f: 0, n: 100 }, 5e6), []);
+    assert.deepEqual(refuse({ f: 0.5, n: 100, cls }, 5e6), []);
+    assert.deepEqual(refuse({ f: S.F_PLAN, n: 100, cls }, 5e6), []);
+    assert.deepEqual(refuse({ f: STATES.S2t['11111'].f, n: 25.5, cls }, 5e6), []);
+    assert.deepEqual(refuse({ f: 0, n: 17.66 }, 5e6), []);
+  });
+
+  test('one bad value is one refusal: f over this skill\'s, f with no file, n under the job\'s', () => {
+    const refuse = need('refuse');
+    assert.equal(refuse({ f: S.F_PLAN + 0.0001, n: 100, cls }, 5e6).length, 1);
+    assert.equal(refuse({ f: 0.5, n: 100 }, 5e6).length, 1);
+    assert.equal(refuse({ f: 0, n: 17.64 }, 5e6).length, 1);
+  });
+
+  test('the seven inputs a review found let through', () => {
+    const refuse = need('refuse');
+    const inputs = [
+      ['n Infinity', { f: 0, n: Infinity }, 5e6],
+      ['f a string', { f: '0.5', n: 100, cls }, 5e6],
+      ['class fields "no"', { f: 0.5, n: 100, cls: { file: 'no', readAgain: 'no' } }, 5e6],
+      ['n 0 with 1,000 sessions', { f: 0, n: 0, sessions: 1000 }, 5e6],
+      ['n -0.25 at 0.2M', { f: 0, n: -0.25 }, 2e5],
+      ['W 0', { f: 0, n: 100 }, 0],
+      ['f 0, no class, 19 sessions', { f: 0, n: 0, sessions: 19 }, 5e6],
+    ];
+    for (const [name, col, W] of inputs) assert.ok(refuse(col, W).length >= 1, `${name}: not refused`);
+  });
+});
+
+// A column written by hand in the shape of calc-design.md 4.3.
+const cellAt = (at, fixed = false) => ({ at, src: 'columns.md:143', kind: 'guess', fixed });
+const cell4 = (v, fixed) => cellAt([v, v, v, v], fixed);
+const column = (over = {}) => ({ id: 'hand', name: 'Hand', base: '00000', reference: null, heavyOn: '', out: [], add: {}, set: {}, claims: { file: false, readAgain: false }, ...over });
+// calc-design.md 4.3: light is base '00000', set.f 0.5, the class of a file read again claimed.
+const handLight = () => column({ set: { f: cell4(0.5) }, claims: { file: true, readAgain: true } });
+const columnRows = (job) => Object.fromEntries(lines(COLUMNS_OUT[job]).map((line) => {
+  const c = cells(line);
+  return [c[0].split(/ \(|:/)[0], c.slice(1, 6).map(num)];
+}));
+function columnBad(bad, at, r, [tokens, hours, minutes, usd, right]) {
+  same(bad, `${at} state`, r.state, 'ok');
+  cmp(bad, `${at} tokensUsd`, r.tokensUsd, tokens, half(2));
+  cmp(bad, `${at} hours`, r.time / 60, hours, half(1));
+  cmp(bad, `${at} his minutes`, r.humanLoad, minutes, half(0));
+  cmp(bad, `${at} bill`, r.bill, usd, half(2));
+  cmp(bad, `${at} right %`, r.rightAtCheckin * 100, right, half(2));
+}
+
+describe('a column handed in', () => {
+  // 4.3, [17527]: a column goes through the same rule. columns-out.txt's light rows. Wrong build: a second rule.
+  test('a light column written by hand prints the light rows of columns-out.txt', () => {
+    const bad = [];
+    for (const job of JOB_NAMES) {
+      const r = bill({ ...JOBS[job], setup: handLight() });
+      same(bad, `${job} setup`, r.setup, 'column');
+      same(bad, `${job} designs`, r.designs, '00000');
+      columnBad(bad, job, r, columnRows(job)['Light skill']);
+    }
+    none(bad);
+  });
+
+  // 4.3 add, set: the cell of the job, in the order 1M there, 5M there, 5M away, 16M away.
+  test('add and set take the cell of the job', () => {
+    JOB_NAMES.forEach((job, i) => {
+      const want = STATES[job]['00000'];
+      const col = column({
+        add: { usd: cellAt([1, 2, 3, 4]), clockOff: cellAt([10, 20, 30, 40]), waits: cellAt([5, 6, 7, 8]), his: cellAt([11, 12, 13, 14]), n: cellAt([1, 2, 3, 4]) },
+        set: { gave: cellAt([21, 22, 23, 24]) },
+      });
+      const p = bill({ ...JOBS[job], setup: col }).parts;
+      assert.ok(p, `${job}: no figures`);
+      const near = (got, w, name) => assert.ok(Math.abs(got - w) < 1e-6, `${job} ${name}: ${got} for ${w}`);
+      near(p.usd, want.usd + i + 1, 'usd');
+      near(p.clock, want.clock + 10 * (i + 1) + 5 + i, 'clock');
+      near(p.waits, want.waits + 5 + i, 'waits');
+      near(p.his, want.his + 11 + i, 'his');
+      near(p.n, want.n + i + 1, 'n');
+      near(p.gave, 21 + i, 'gave');
+    });
+  });
+
+  // 4.3 out: the ten names of hisBy. Wrong build: a name ignored, or another term taken out.
+  test('out takes one term of his minutes out, by each of the ledger\'s ten names', () => {
+    const bad = [];
+    const names = Object.keys(STATES.S2t['11111'].hisBy);
+    assert.equal(names.length, 10);
+    for (const job of JOB_NAMES) {
+      const want = STATES[job]['11111'];
+      for (const name of names) {
+        const r = bill({ ...JOBS[job], setup: column({ base: '11111', out: [name], claims: { file: true, readAgain: true } }) });
+        cmp(bad, `${job} out ${name}`, r.parts?.his, want.his - want.hisBy[name], 1e-6);
+      }
+    }
+    none(bad);
+  });
+
+  // 4.3 fixed: does not grow with the job. 3M there lies between two rows; 10M is above, by the 5M row per 1M.
+  test('a fixed cell does not grow past R\'s rows, another grows per 1M', () => {
+    const added = (work, fixed) => bill({ work, setup: column({ add: { his: cell4(10, fixed) } }) }).parts.his - bill({ work, setup: 'noskill' }).parts.his;
+    assert.ok(Math.abs(added(10, true) - 10) < 1e-6, `fixed at 10M: ${added(10, true)}`);
+    assert.ok(Math.abs(added(10, false) - 20) < 1e-6, `not fixed at 10M: ${added(10, false)}`);
+    assert.ok(Math.abs(added(3, true) - 10) < 1e-6, `fixed at 3M: ${added(3, true)}`);
+    assert.ok(Math.abs(added(3, false) - 10) < 1e-6, `not fixed at 3M: ${added(3, false)}`);
+  });
+
+  // 4.2 and 4.3: `values: null` waits; the figures are null.
+  test('a column whose values wait is open', () => {
+    const r = bill({ setup: { ...handLight(), values: null } });
+    assert.equal(r.state, 'open');
+    assert.ok(typeof r.why === 'string' && r.why.length > 0);
+    for (const f of FIGURES) assert.equal(r[f], null, f);
+  });
+
+  // 8, 9, cases of so:428: a row 'refused' with the reasons. Wrong build: the light column passes with no class.
+  test('a column the ledger refuses has no figure', () => {
+    const noClass = column({ set: { f: cell4(0.5) } });
+    const lazy = column({ set: { n: cell4(0), f: cell4(1) }, claims: { file: true, readAgain: true } });
+    for (const col of [noClass, lazy]) {
+      const r = bill({ setup: col });
+      assert.equal(r.state, 'refused');
+      for (const f of FIGURES) assert.equal(r[f], null, f);
+    }
+    assert.match(bill({ setup: lazy }).why, /n 0 is under 17\.7/);
+    assert.match(bill({ setup: lazy }).why, /is over this skill's 99\.903%/);
+  });
+
+  // 4.1 unsourced, 4.3, 9. Wrong build: a number with no source billed.
+  test('a cell with no source, no kind, not 4 numbers or a name the ledger does not hold is refused', () => {
+    const unsourced = need('unsourced');
+    const good = column({ add: { usd: cell4(1) } });
+    assert.deepEqual(unsourced(good), []);
+    assert.equal(bill({ setup: good }).state, 'ok');
+    const bad = [
+      ['a bare list', { add: { usd: [1, 1, 1, 1] } }],
+      ['no src', { add: { usd: { at: [1, 1, 1, 1], kind: 'guess', fixed: false } } }],
+      ['no kind', { add: { usd: { at: [1, 1, 1, 1], src: 'x.md:1', fixed: false } } }],
+      ['3 numbers', { add: { usd: cellAt([1, 1, 1]) } }],
+      ['a sum the ledger does not hold', { add: { nonsense: cell4(1) } }],
+      ['a term the ledger does not hold', { out: ['m9_nothing'] }],
+    ];
+    for (const [name, over] of bad) {
+      const col = column(over);
+      assert.ok(unsourced(col).length >= 1, `${name}: not listed`);
+      const r = bill({ setup: col });
+      assert.equal(r.state, 'refused', name);
+      assert.equal(r.bill, null, name);
+    }
+  });
+
+  // 4.3 the order in bill: open, unsourced, the job, the rule, refuse.
+  test('open goes before unsourced, unsourced before the job, the job before refuse', () => {
+    const bare = { add: { usd: [1, 1, 1, 1] } };
+    assert.equal(bill({ work: 0.1, setup: { ...column(bare), values: null } }).state, 'open');
+    assert.equal(bill({ work: 0.1, setup: column(bare) }).state, 'refused');
+    assert.equal(bill({ work: 0.1, setup: column({ set: { f: cell4(0.5) } }) }).state, 'outside');
+  });
+});
+
+describe('a pick turned gives the other reading (SPEC-16 R9)', () => {
+  const reading = (label) => {
+    const line = lines(READINGS).find((l) => cells(l)[0] === label);
+    assert.ok(line, `no reading line ${label}`);
+    return cells(line).slice(1).map((c) => c.split(/[/;]/).map(num));
+  };
+  // design 5's line: tokens, time, his minutes and bill lower with design 5; right at a check-in without it.
+  const lineBad = (label, picks) => {
+    const want = reading(label);
+    const bad = [];
+    JOB_NAMES.forEach((job, j) => {
+      const on = bill({ ...JOBS[job], picks });
+      const without = bill({ ...JOBS[job], designs: off(5), picks });
+      ['tokensUsd', 'time', 'humanLoad', 'bill'].forEach((f, i) => cmp(bad, `${job} ${f} lower %`, ((without[f] - on[f]) / without[f]) * 100, want[j][i], half(1)));
+      cmp(bad, `${job} right without it %`, without.rightAtCheckin * 100, want[j][4], half(1));
+    });
+    return bad;
+  };
+  // Wrong build of each: the pick ignored, so the line as taken comes back.
+  const TURNS = [
+    ['The picks together', {}],
+    ['2a other: 6 and 14 returns with this skill too', { awayReturns: 'stages' }],
+    // the ledger has one reading of a wait cut to 30: his check-ins are counted on the clock then (shared-out.txt:464,
+    // :467), so the pick alone and the pick with checkinsOn 'clock' print one line
+    ['2b other: a wait cut to 30 minutes', { wait: 30 }],
+    ['2b other: a wait cut to 30 minutes', { wait: 30, checkinsOn: 'clock' }],
+    ['2c other: own 0', { own: 'zero' }],
+    ['2c other: J1 with design 3, in USD', { own: 'j1' }],
+    ['2c other: J1 as its share of W', { own: 'j1W' }],
+    ['n without main\'s compactions (the third pass)', { mainInN: false }],
+    ['the compactions along one chain', { nAlong: 'chain' }],
+    ['his check-ins on the clock, waits included (the third pass)', { checkinsOn: 'clock' }],
+    ['f, the other end: design 5 as its own cost alone', { fOff: 'ownCost' }],
+    ['his acts not netted', { net: false }],
+    ['the second pass\'s form of model 5\'s minutes', { m5Minutes: 'pass2' }],
+  ];
+  for (const [label, picks] of TURNS) {
+    test(`${JSON.stringify(picks)}: ${label}`, () => none(lineBad(label, picks)));
+  }
+
+  // shared-out-int15.txt: the whole table at an interval of 15.
+  for (const job of JOB_NAMES) {
+    test(`{"interval":15}: the table at ${job}`, () => none(tableBad(TABLE_INT15[job], job, { picks: { interval: 15 } }, 'interval 15')));
+  }
+
+  // shared-out.txt:451-452, reading B: no skill's loss ends at his check-ins. This skill does not move.
+  test('noskillLoss checkins moves no skill alone', () => {
+    const picks = { noskillLoss: 'checkins' };
+    const want = { S1: [44.10, 271, 97, 108.59], S2t: [274.73, 1381, 537, 632.51], S2a: [357.28, 1767, 342, 585.36], S3: [1582.12, 8488, 1960, 2888.56] };
+    const bad = [];
+    for (const job of JOB_NAMES) {
+      const r = bill({ ...JOBS[job], setup: 'noskill', picks });
+      cmp(bad, `${job} tokensUsd`, r.tokensUsd, want[job][0], half(2));
+      cmp(bad, `${job} time`, r.time, want[job][1], half(0));
+      cmp(bad, `${job} his minutes`, r.humanLoad, want[job][2], half(0));
+      cmp(bad, `${job} bill`, r.bill, want[job][3], half(2));
+      cmp(bad, `${job} this skill's bill`, bill({ ...JOBS[job], picks }).bill, STATES[job]['11111'].bill, 1e-6);
+    }
+    none(bad);
+  });
+
+  // shared-out.txt:471-478: design 5's paths that count a held step go with design 1 and with design 4 off.
+  // Per job: tokens USD, hours, his minutes, bill; then termOf's change (USD, clock, his).
+  test('held5 pass3 moves design 1 off and design 4 off, not the level', () => {
+    const picks = { held5: 'pass3' };
+    const want = {
+      1: { S1: [38.65, 4.3, 119, 118.18, 4.112, 87.85, -6.3], S2t: [274.27, 22.0, 533, 629.44, 64.46, 841.74, -19.0], S2a: [314.52, 21.1, 69, 360.71, 68.025, 900.57, -6.9], S3: [1222.42, 84.5, 162, 1330.47, 15.15, 2853.85, -15.1] },
+      4: { S1: [42.32, 1.4, 57, 80.54, 7.776, -83.34, -50.5], S2t: [285.37, 7.3, 245, 448.83, 75.555, -40.37, -98.9], S2a: [288.37, 7.4, 86, 345.46, 41.877, 78.92, 23.1], S3: [1363.73, 47.3, 208, 1502.49, 156.469, 623.29, 53.7] },
+    };
+    const bad = [];
+    for (const job of JOB_NAMES) {
+      cmp(bad, `${job} the level`, bill({ ...JOBS[job], picks }).bill, STATES[job]['11111'].bill, 1e-6);
+      for (const k of [1, 4]) {
+        const [tokens, hours, minutes, usd, cUsd, cClock, cHis] = want[k][job];
+        const r = bill({ ...JOBS[job], designs: off(k), picks });
+        cmp(bad, `${job} design ${k} off tokensUsd`, r.tokensUsd, tokens, half(2));
+        cmp(bad, `${job} design ${k} off hours`, r.time / 60, hours, half(1));
+        cmp(bad, `${job} design ${k} off his minutes`, r.humanLoad, minutes, half(0));
+        cmp(bad, `${job} design ${k} off bill`, r.bill, usd, half(2));
+        const t = need('termOf')({ ...JOBS[job], design: IDS[k - 1], picks });
+        cmp(bad, `${job} design ${k} change.tokensUsd`, t.change?.tokensUsd, cUsd, half(3));
+        cmp(bad, `${job} design ${k} change.time`, t.change?.time, cClock, half(2));
+        cmp(bad, `${job} design ${k} change.humanLoad`, t.change?.humanLoad, cHis, half(1));
+      }
+    }
+    none(bad);
+  });
+
+  // shared-out.txt:493-496, second column: held5 pass3 leaves R2's part of ledger-2 in the state with design 5 off.
+  test('held5 pass3 leaves design 2\'s part in when design 5 is off', () => {
+    const bad = [];
+    lines(R2_STAYS).forEach((line, j) => {
+      const job = JOB_NAMES[j];
+      const [tokens, hours, minutes, usd] = cells(line)[2].match(/^([\d,.]+) \$, ([\d,.]+) h, ([\d,]+) min, bill ([\d,.]+)$/).slice(1).map(num);
+      const r = bill({ ...JOBS[job], designs: off(5), picks: { held5: 'pass3' } });
+      cmp(bad, `${job} tokensUsd`, r.tokensUsd, tokens, half(2));
+      cmp(bad, `${job} hours`, r.time / 60, hours, half(1));
+      cmp(bad, `${job} his minutes`, r.humanLoad, minutes, half(0));
+      cmp(bad, `${job} bill`, r.bill, usd, half(2));
+    });
+    none(bad);
+  });
+
+  // shared-out.txt:449 and :455-460: the three picks the ledger labels the third pass, together.
+  const THIRD_PICKS = { held5: 'pass3', checkinsOn: 'clock', mainInN: false };
+  test('the third pass\'s three picks together give its design 5 line', () => none(lineBad('the third pass\'s forms together', THIRD_PICKS)));
+  test('the third pass\'s three picks together give its bills', () => {
+    const bad = [];
+    const columns = [['this skill', {}], ['design 1 off', { designs: off(1) }], ['design 4 off', { designs: off(4) }], ['design 5 off', { designs: off(5) }], ['no skill', { setup: 'noskill' }]];
+    lines(THIRD).forEach((line, j) => {
+      const wants = cells(line).slice(1).map(num);
+      columns.forEach(([name, o], i) => cmp(bad, `${JOB_NAMES[j]} ${name} bill`, bill({ ...JOBS[JOB_NAMES[j]], ...o, picks: THIRD_PICKS }).bill, wants[i], half(2)));
+    });
+    none(bad);
+  });
+
+  // 4.4: the two picks with no printed line are names the function holds; the values as taken turn nothing.
+  test('the values as taken turn nothing, and price5 and oneSessionDrift are held', () => {
+    assert.deepEqual(bill({ picks: S.PICKS }), bill({}));
+    for (const picks of [{ price5: 'A' }, { oneSessionDrift: 'beside' }]) assert.equal(bill({ picks }).state, 'ok', JSON.stringify(picks));
+  });
+
+  // 4.1 bills(o) takes picks too.
+  test('bills hands the picks to its rows', () => {
+    const picks = { checkinsOn: 'clock' };
+    const all = need('bills')({ picks });
+    assert.deepEqual(all.setups.skill, bill({ picks }));
+    assert.ok(Math.abs(all.setups.skill.bill - 433.58) <= half(2), `${all.setups.skill.bill}`);
+    assert.ok(Math.abs(all.setups.noskill.bill - 926.91) <= half(2), `${all.setups.noskill.bill}`);
+  });
+});
+
+describe('the job of a log (workOf)', () => {
+  // 4.1, decision 8: the W with W x (1 + the share of work done again at W) = content.
+  const redo = (job, setup) => STATES[job][setup === 'skill' ? '11111' : '00000'].redo;
+  const back = (work, share, setup, there) => {
+    const got = need('workOf')(work * (1 + share), setup, there);
+    assert.ok(Math.abs(got - work) < 1e-6, `${setup} ${there ? 'there' : 'away'}: ${got} for ${work}M`);
+  };
+  test('at R\'s four jobs the content of a job gives the job back, under both setups', () => {
+    for (const setup of ['skill', 'noskill']) for (const job of JOB_NAMES) back(JOBS[job].work, redo(job, setup), setup, JOBS[job].there);
+  });
+
+  // decision 8: a line between R's rows of the kind, the nearest row's share outside them.
+  test('between the rows the share lies on their line, outside them it is the nearest row\'s', () => {
+    for (const setup of ['skill', 'noskill']) {
+      back(3, (redo('S1', setup) + redo('S2t', setup)) / 2, setup, true);
+      back(10, redo('S2a', setup) + ((redo('S3', setup) - redo('S2a', setup)) * 5) / 11, setup, false);
+      back(16, redo('S2t', setup), setup, true);
+      back(2, redo('S2a', setup), setup, false);
+    }
+  });
+
+  // 4.5: the sample's 36.235M of content under this skill.
+  test('36.235M of content is 25.176M of work with him there, 16.351M away', () => {
+    const workOf = need('workOf');
+    assert.ok(Math.abs(workOf(36.235, 'skill', true) - 25.176) <= half(3), `${workOf(36.235, 'skill', true)}`);
+    assert.ok(Math.abs(workOf(36.235, 'skill', false) - 16.351) <= half(3), `${workOf(36.235, 'skill', false)}`);
+  });
+
+  // 8: content too small still gives the work; bill at it is outside.
+  test('a content outside the range gives a work that bill calls outside', () => {
+    const work = need('workOf')(0.01, 'skill', true);
+    assert.ok(work > 0 && work < 0.01, `${work}`);
+    assert.equal(bill({ work }).state, 'outside');
+  });
+
+  test('a wrong argument throws', () => {
+    need('workOf');
+    for (const a of [['1', 'skill', true], [0, 'skill', true], [-1, 'skill', true], [1, 'heavy', true], [1, 'skill', 'yes']]) {
+      assert.throws(() => S.workOf(...a), wrongArgument, JSON.stringify(a));
+    }
+  });
+});
+
+// shared.md:776: the rule's scope is a column with usd over 0, a clock over its waits, own under 1, f from 0 to
+// 0.999033 and n from 0 up; a column outside is refused. These three wait for the ledger's fifth pass, whose `refuse`
+// looks at usd, the clock and own; the fourth pass's looks at f and n. Wrong build: a column outside the scope billed.
+describe('the rule\'s scope', () => {
+  const sums = STATES.S2t['00000'];
+  // 5M with him there: the state 00000 with one sum moved by a cell; -1 keeps it inside, the other value leaves it
+  const CASES = [
+    ['usd over 0', 'usd', -1, -(sums.usd + 1)],
+    ['a clock over its waits', 'clockOff', -1, -(sums.clock - sums.waits + 1)],
+    ['own under 1', 'ownUsd', 1, sums.usd - sums.ownUsd + 1],
+  ];
+  for (const [name, sum, inside, outside] of CASES) {
+    test(`${name}: a column outside is refused, one inside is billed`, () => {
+      assert.equal(bill({ setup: column({ add: { [sum]: cell4(inside) } }) }).state, 'ok');
+      const r = bill({ setup: column({ add: { [sum]: cell4(outside) } }) });
+      assert.equal(r.state, 'refused');
+      for (const f of FIGURES) assert.equal(r[f], null, f);
+    });
+  }
+});
+
+// These wait for the light and heavy cells in COLUMNS; the rest of the file does not.
+describe('the light and the heavy column', () => {
+  const NAMES = [['light', 'Light skill'], ['heavy', 'Heavy skill']];
+  // columns.md 5, columns-out.txt. Wrong build: no skill's sums for light; heavy heavy on clock and his time too.
+  for (const [id, name] of NAMES) {
+    test(`the ${id} column prints columns-out.txt at the four jobs`, () => {
+      const bad = [];
+      for (const job of JOB_NAMES) {
+        const r = need('bills')(JOBS[job]).setups[id];
+        same(bad, `${job} setup`, r.setup, id);
+        columnBad(bad, `${job} ${id}`, r, columnRows(job)[name]);
+        const direct = bill({ ...JOBS[job], setup: id });
+        same(bad, `${job} bill({setup}) bill`, direct.bill, r.bill);
+      }
+      none(bad);
+    });
+  }
+
+  // [21542] [21544], [21516]; calc-design.md 4.3.
+  test('light has no reference and f 0.5; heavy takes superpowers and says it is heavy on the token price', () => {
+    const { light, heavy } = S.COLUMNS;
+    assert.equal(light.reference, null);
+    assert.deepEqual(light.set?.f?.at, [0.5, 0.5, 0.5, 0.5]);
+    assert.deepEqual([light.claims?.file, light.claims?.readAgain], [true, true]);
+    assert.equal(heavy.reference, 'superpowers');
+    assert.match(String(heavy.heavyOn), /token/i);
+  });
+
+  // 4.3, 9: a cell has a source or the column is refused.
+  test('every cell of the two columns has a source and a kind', () => {
+    const unsourced = need('unsourced');
+    for (const [id] of NAMES) {
+      const col = S.COLUMNS[id];
+      assert.notEqual(col.values, null, `${id} waits`);
+      assert.deepEqual(unsourced(col), [], id);
+      const all = [...Object.values(col.add ?? {}), ...Object.values(col.set ?? {}), ...(col.claims?.sessions ? [col.claims.sessions] : [])];
+      assert.ok(all.length >= 1, `${id} has no cell`);
+      for (const c of all) {
+        assert.match(String(c.src), /:\d/, `${id}: a cell's src names no line`);
+        assert.ok(c.kind === 'line' || c.kind === 'guess', `${id}: kind ${c.kind}`);
+      }
+    }
+  });
+
+  // R7, 8: figures from 0.2M to 50M, no NaN, no 0% right.
+  test('the two columns have figures from 0.2M to 50M, and none past them', () => {
+    const bad = [];
+    for (const [id] of NAMES) {
+      for (const there of [true, false]) {
+        for (const work of [0.2, 1, 3, 5, 16, 26, 50]) {
+          const r = bill({ work, there, setup: id });
+          const at = `${id} ${work}M ${there ? 'there' : 'away'}`;
+          same(bad, `${at} state`, r.state, 'ok');
+          bad.push(...badNumbers(r, at));
+          if (!(r.rightAtCheckin >= 0.00005)) bad.push(`${at} right ${r.rightAtCheckin}`);
+        }
+        same(bad, `${id} 51M state`, bill({ work: 51, there, setup: id }).state, 'outside');
+      }
+    }
+    none(bad);
+  });
+});
