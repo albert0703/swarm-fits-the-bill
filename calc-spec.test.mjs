@@ -783,6 +783,54 @@ describe('the rule of his check-ins by itself', () => {
   });
 });
 
+// SPEC-16 R4, design 5's count: step 14's locking tests written again from it. calculate-held.test.mjs locks `held` and
+// `accuracy` of `compute`, which goes: the share right is now what a row has at a check-in, and the loss moves money.
+describe('design 5\'s count (SPEC-16 R4, in place of calculate-held.test.mjs)', () => {
+  // "With no human looking ... 0.85 to the power of the compactions, 3.9% at the 20 of a 5M job". One check-in, the job's end.
+  test('with no human looking the losses multiply: 3.9% right after 20 compactions', () => {
+    const r = need('rule')({ usd: 100, clock: 500, waits: 0, own: 0, n: 20, f: 0, G: 40, I: 1e9 });
+    assert.equal(r.k1, 1);
+    assert.ok(Math.abs(r.right - 0.85 ** 20) < 1e-12, `right ${r.right}`);
+    assert.ok(Math.abs(r.right * 100 - 3.9) <= half(1), `right ${r.right}`);
+  });
+
+  // "about once in 30 minutes of the sessions' work, under this skill as under the others", and "the loss multiplies
+  // from one check-in to the next and no further". Wrong build: a loss over the whole job; check-ins counted with the
+  // waits; a second rule for one column.
+  test('at every size each row\'s share right is the loss since the last check-in and no further', () => {
+    const bad = [];
+    for (const work of [0.2, 1, 3, 5, 10, 16, 26, 50]) {
+      for (const there of [true, false]) {
+        for (const key of KEYS) {
+          const r = bill({ work, there, designs: designsOfKey(key) });
+          const p = r.parts;
+          const at = `${work}M ${there ? 'there' : 'away'} ${key}`;
+          if (!p) { bad.push(`${at}: no figures`); continue; }
+          if (there) cmp(bad, `${at} k1`, p.k1, Math.max(1, ((p.clock - p.waits) * (1 - p.own)) / 30), 1e-6);
+          cmp(bad, `${at} right`, r.rightAtCheckin, p.f + (1 - p.f) * 0.85 ** (p.n / p.k1), 1e-9);
+          if (key[4] === '0') same(bad, `${at} f with design 5 off`, p.f, 0);
+          else if (!(p.f > 0.999)) bad.push(`${at}: f ${p.f} with the plan files`);
+        }
+      }
+    }
+    none(bad);
+  });
+
+  // "his time to correct follows how wrong the session is and goes into the bill at his pay".
+  test('the more a session has lost the longer he corrects it, and design 5 off costs money at each of the four jobs', () => {
+    const v = { usd: 100, clock: 600, waits: 0, own: 0, n: 30, G: 40, I: 30 };
+    const fix = [0, 0.5, 0.999].map((f) => need('rule')({ ...v, f }).fix);
+    assert.ok(fix[0] > fix[1] && fix[1] > fix[2] && fix[2] > 0, `fix ${fix}`);
+    for (const job of JOB_NAMES) {
+      const on = bill(JOBS[job]);
+      const without = bill({ ...JOBS[job], designs: off(5) });
+      assert.ok(without.humanLoad > on.humanLoad, `${job} his minutes: ${without.humanLoad} against ${on.humanLoad}`);
+      assert.ok(without.bill > on.bill, `${job} bill: ${without.bill} against ${on.bill}`);
+      for (const r of [on, without]) assert.ok(Math.abs(r.bill - r.tokensUsd - (r.humanLoad * 40) / 60) < 1e-9, `${job} bill`);
+    }
+  });
+});
+
 describe('what the function refuses of a column', () => {
   // shared-out.txt:427-431. Wrong build: no guard, so the lazy column prints 100% right at no cost.
   const cls = { file: true, readAgain: true };
