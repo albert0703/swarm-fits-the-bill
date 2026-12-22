@@ -165,7 +165,7 @@ $('order').addEventListener('input', drawBill);
 $('order').addEventListener('submit', (e) => e.preventDefault());
 
 async function copyText(text, button) {
-  const was = button.textContent;
+  const was = (button.dataset.label ??= button.textContent); // the label of the first click, not "Copied"
   try { await navigator.clipboard.writeText(text); button.textContent = 'Copied'; } catch {
     const t = el('textarea', { class: 'sr' }); t.value = text; document.body.append(t); t.select();
     button.textContent = document.execCommand('copy') ? 'Copied' : 'Your browser refused the copy'; t.remove();
@@ -176,7 +176,7 @@ $('copy-link').addEventListener('click', (e) => {
   const o = readOrder(), q = new URLSearchParams({ pay: o.pay, size: Number(o.size.toPrecision(4)) });
   copyText(`${location.href.split('#')[0]}#bill&${q}`, e.target);
 });
-$('copy-commands').addEventListener('click', (e) => copyText($('commands').textContent, e.target));
+for (const line of $('commands').children) line.querySelector('button').addEventListener('click', (e) => copyText(line.querySelector('code').textContent, e.target));
 drawBill();
 if (hash) document.getElementById(location.hash.slice(1).split('&')[0])?.scrollIntoView();
 
