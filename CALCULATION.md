@@ -17,12 +17,12 @@ The equation in USD: your pay 40 USD an hour, a token 0.690 USD per million.
 
 2. A job of 5M tokens of work, with you there, under four setups
                          No skill   Light skill   Heavy skill   This skill
-   Tokens, USD             372.14   values wait   values wait       209.81
-   The job takes           31.2 h   values wait   values wait        8.0 h
-   Your time              704 min   values wait   values wait      245 min
-   Your time, USD          469.52   values wait   values wait       163.07
-   The bill, USD           841.66   values wait   values wait       372.88
-   Right at a check-in     87.00%   values wait   values wait       99.96%
+   Tokens, USD             372.14        372.14        339.82       209.81
+   The job takes           31.2 h        29.6 h         5.5 h        8.0 h
+   Your time              704 min       611 min       183 min      245 min
+   Your time, USD          469.52        407.56        121.94       163.07
+   The bill, USD           841.66        779.69        461.76       372.88
+   Right at a check-in     87.00%        93.50%        99.96%       99.96%
    The USD here stand at the ledger's own prices; --price and --switch move parts 1 and 3.
 
 3. When a question to you pays
@@ -123,9 +123,22 @@ The ledger's own cells stand in shared.md. Below is what calc-core.mjs exports: 
 | Design 4 off alone (Direction check): tokens, USD | 7.78 | 75.56 | 41.88 | 156.47 | calc-table.md:22-60 |
 | Design 4 off alone (Direction check): the job, minutes | -69 | 3 | 79 | 623 | calc-table.md:22-60 |
 | Design 4 off alone (Direction check): your time, minutes | -46 | -87 | 23 | 54 | calc-table.md:22-60 |
+| Light skill: set f | 0.5 | 0.5 | 0.5 | 0.5 | columns.md:143 (guess) |
+| Heavy skill: add usd | 33.12 | 125.63 | 101.05 | 210.15 | columns.md:147 (guess) |
+| Heavy skill: add usd, once a job | 4.38 | 4.38 | 4.38 | 4.38 | columns.md:147 (guess) |
+| Heavy skill: add clockOff | 15.9 | 31.81 | -49.71 | -320.4 | columns.md:147 (guess) |
+| Heavy skill: add clockOff, once a job | 17.5 | 17.5 | 17.5 | 17.5 | columns.md:147 (guess) |
+| Heavy skill: add his | 0 | 0 | -7.74 | -12.9 | columns.md:147 (guess) |
+| Heavy skill: add his, once a job | 43.5 | 43.5 | 43.5 | 43.5 | columns.md:147 (guess) |
+| Heavy skill: set waits, once a job | 60.5 | 60.5 | 0 | 0 | columns.md:117 (guess) |
+| Heavy skill: set waits | 0 | 0 | 46 | 91.29 | columns.md:117 (guess) |
+| Heavy skill: set shared, once a job | 1 | 1 | 1 | 1 | columns.md:147 (guess) |
+| Heavy skill: sessions | 5 | 20 | 20 | 40 | columns.md:147 (guess) |
 
-- **Light skill:** its values wait.
-- **Heavy skill:** its values wait.
+- **Light skill:** the work stands in a file, a session reads that file again after a compaction.
+- **Heavy skill:** after superpowers, heavy on the tokens; terms taken out of your minutes: m4_HA1, m4_HA3, m5_H1, m5_H5, m5_H6; the work stands in a file, a session reads that file again after a compaction, the job is cut into more than one session.
+
+A `set` cell stands in place of a figure of the state and an `add` cell is added to it: `usd` the USD of the tokens, `clockOff` the minutes of the job without its waits for you, `waits` those waits, `his` your minutes, `f` the share of what a session needs that a compaction cannot take, `shared` your acts that fall on the switch of a check-in, `sessions` the sessions the job is cut into. A cell that is once a job does not grow with the job.
 <!-- /calculate -->
 
 ## What the order of the four rests on
