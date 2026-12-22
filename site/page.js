@@ -381,6 +381,8 @@ function drawLimit(R, a) {
     text = hold.mark > LIMIT
       ? `The ${k(LIMIT)} limit saves nothing more: $0. This session already ran at that limit, compacting by itself near it.`
       : `The ${k(LIMIT)} limit saves nothing: $0. No reply of this session${hold.each.length > 1 ? ' or its agents' : ''} ran past it; its largest context was ${k(a.totals.top)}.`;
+    // Said where the three figures are a saving; a reader took the limit for one of the designs.
+    if (figures) text += ' The figures above are the five designs\'.';
   } else if (priced(a)) {
     const tokensLess = `${millions(lim.sent)} ${lim.sent < 0 ? 'more' : 'fewer'} tokens sent`;
     const usdLess = `${money(lim.usd)} ${sign(lim.usd) < 0 ? 'more' : 'less'} at list price`;
