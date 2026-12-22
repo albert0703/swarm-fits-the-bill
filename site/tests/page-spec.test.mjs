@@ -509,7 +509,7 @@ test('R3, R8: #slip has a column for each of no skill, light, heavy and this ski
     assert.equal(new Set(column.map((cell) => Math.round(cell.top))).size, 5, `${setup}: the five figures are not in five rows`);
   }
   const words = squash(await inPage(browser, () => document.querySelector('#bill').innerText));
-  assert.deepEqual(['no skill', 'light skill', 'heavy skill', 'this skill'].filter((name) => !words.includes(name)), [], 'column names #bill does not say');
+  assert.deepEqual(['no skill', 'light skill', 'heavy skill', 'this skill', 'right at a check-in'].filter((name) => !words.includes(name)), [], 'column names and the label of rightAtCheckin that #bill does not say');
 });
 
 test('R3: each figure of an ok column is visible, rounded from its data-value, with the job\'s time and his time in hours', { skip: SKIP }, async () => {
