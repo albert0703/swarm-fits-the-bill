@@ -14,7 +14,7 @@
 <meta property="og:image" content="https://albert0703.github.io/affordable-agent-swarm/site/card.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Context is the price: each bar is one reply, and it sends the whole session again">
+<meta property="og:image:alt" content="Set your pay. See the trade: the bill of a job with no skill and with this skill, in your time, the job's time, accuracy and dollars">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23fdfefb'/%3E%3Cpath d='M2 14V11h2v3zM5 14V9h2v5zM8 14V6h2v8zM11 14V2h3v12z' fill='%23151916'/%3E%3Cpath d='M11 2h3v2h-3z' fill='%23ec3f16'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="site.css">
@@ -216,12 +216,11 @@
     <h2 id="h-install">Your tokens,<br>your attention.<br>Neither is free.</h2>
     <div>
       <p class="lead">agent-swarm is a Claude Code plugin. It divides a job into sessions that each fit 250k, checks the direction before work is built on it, and brings you the decisions that are yours. It needs Claude Code, Node.js 22 or newer and Git.</p>
-      <ol class="steps">
-        <li>In a terminal:
-      <pre id="commands"><span>claude plugin marketplace add albert0703/affordable-agent-swarm
-</span><span>claude plugin install agent-swarm@affordable-agent-swarm</span></pre></li>
-        <li>Start Claude Code and type <code>/agent-swarm:setup</code>. It asks at which size Claude Code should compact, and by default leaves yours as it is. It adds its lines to your CLAUDE.md and checks the install. You see the changes and say yes first.</li>
-      </ol>
+      <p>In Claude Code, type these three lines, one at a time:</p>
+      <pre id="commands"><span>/plugin marketplace add albert0703/affordable-agent-swarm
+</span><span>/plugin install agent-swarm@affordable-agent-swarm
+</span><span>/agent-swarm:setup</span></pre>
+      <p>The third line asks at which size Claude Code should compact, and by default leaves yours as it is. It adds its lines to your CLAUDE.md and checks the install. You see the changes and say yes first. <code>/agent-swarm:setup undo</code> puts your files back.</p>
       <p class="give"><button type="button" class="primary" id="copy-commands">Copy the commands</button> <a class="button" href="https://github.com/albert0703/affordable-agent-swarm">Read the README</a></p>
     </div>
   </div>
@@ -229,7 +228,7 @@
 </main>
 
 <footer><div class="wrap">
-  <p>List prices: <a href="https://platform.claude.com/docs/en/about-claude/pricing">Anthropic's price list</a>, read 2026-12-22. A Claude plan bills in another way; the tokens are the same. Fast mode, inference in one country and web searches cost extra and are not counted. The memory test beside the bars is the benchmark MRCR,which asks a model for one passage out of a long chat, run on Claude Opus 5: <a href="https://contextarena.ai/">Context Arena</a>, as reported in <a href="https://gabrielmoraru.com/opus-5-1m-context-window/">Opus 5 and the 1M Promise</a>. The accuracy on the bill is another number: the share that is right in the result, with the faults that nobody found counted as wrong. The test goes into it in one place: a session over 300k is taken to err more, by the test's table.</p>
+  <p>List prices: <a href="https://platform.claude.com/docs/en/about-claude/pricing">Anthropic's price list</a>, read 2026-12-22. A Claude plan bills in another way; the tokens are the same. Fast mode, inference in one country and web searches cost extra and are not counted. The memory test beside the bars is the benchmark MRCR, whichasks a model for one passage out of a long chat, run on Claude Opus 5: <a href="https://contextarena.ai/">Context Arena</a>, as reported in <a href="https://gabrielmoraru.com/opus-5-1m-context-window/">Opus 5 and the 1M Promise</a>. The accuracy on the bill is another number: the share that is right in the result, with the faults that nobody found counted as wrong. The test goes into it in one place: a session over 300k is taken to err more, by the test's table.</p>
 </div></footer>
 <div id="drop" hidden><p class="sign">Drop the session</p></div>
 <script src="site.js"></script>

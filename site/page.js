@@ -353,7 +353,8 @@ function drawChart() {
     g.strokeStyle = colour('ink-2'); g.setLineDash([5, 4]); g.lineWidth = 1; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); g.setLineDash([]);
   }
   g.font = `13px ${colour('text')}`; g.textBaseline = 'top'; g.fillStyle = colour('ink-2'); g.textAlign = 'left';
-  g.fillText(k(max / 1.06), 2, 0);
+  g.lineWidth = 6; g.lineJoin = 'round'; g.strokeStyle = colour('paper'); // so that no compaction mark runs through it
+  g.strokeText(k(max / 1.06), 2, 0); g.fillText(k(max / 1.06), 2, 0);
   if (!a.agents.length) return;
   const s = sheet($('agents')), shown = a.agents.map((l, j) => ({ l, j })).filter((x) => x.l.length).sort((p, q) => (p.l[0].t ?? 0) - (q.l[0].t ?? 0));
   const n = shown.reduce((m, x) => m + x.l.length, 0), gap = Math.min(8, s.w * 0.25 / shown.length), room = s.w - gap * (shown.length - 1);
