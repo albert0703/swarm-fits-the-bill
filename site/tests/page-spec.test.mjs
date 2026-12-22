@@ -282,7 +282,7 @@ const cycles = (n, steps) => Array.from({ length: n }, () => steps).flat();
 const UNDER = [30_000, 90_000, 150_000, 210_000, 245_000];     // one stretch between two compactions, under 250k
 const OVER = [120_000, 240_000, 360_000, 480_000, 600_000];    // one that runs far past it
 
-/** Under 250k, about 6M of content (some 2M to 3M of work), no agent call. */
+/** Under 250k, some 5M of content by contentOf() (some 2M to 3M of work), no agent call. */
 const plainLog = (t, more = {}) => madeLog(t, { contexts: cycles(24, UNDER), ...more });
 
 /** A session of 7 replies whose context passes 250k and compacts by itself, written as Claude Code writes a log. */
@@ -354,13 +354,16 @@ const billCell = (seen, side, field) => {
  * 250k before the ratio (P8), and what is saved is the side without the designs less the side with them.
  */
 async function replayExpected(form, agents = [], { pay = 40, there: set } = {}) {
-  const workOf = await exported('workOf'), bills = await exported('bills');
+  const contentOf = await exported('contentOf'), workOf = await exported('workOf'), bills = await exported('bills');
   const core = await replayCore();
   const a = core.analyse(form, agents);
   const clock = core.workingMinutes(a, 15);
   const there = set ?? core.sittingsSpan(a) / clock >= 0.5;
   const side = core.ranWithSkill(a) ? 'skill' : 'noskill';
-  const rows = bills({ work: workOf(a.totals.fresh / 1e6, side, there), there, pay }).setups;
+  // page-names.md, the row of contentOf(): a session's start and what follows a compaction are no content of the job.
+  const content = contentOf({ fresh: a.totals.fresh, sessions: 1 + agents.length, compactions: a.compactionCount });
+  assert.notEqual(content, null, 'control: the session holds content for the function');
+  const rows = bills({ work: workOf(content, side, there), there, pay }).setups;
   const ran = rows[side], other = rows[side === 'skill' ? 'noskill' : 'skill'];
   assert.deepEqual([ran.state, other.state], ['ok', 'ok'], 'control: the function has a figure at this session\'s job');
   const level = clock / ran.time;
@@ -401,7 +404,8 @@ const countsIn = (text) => [...text.replace(/(\d),(?=\d{3})/g, '$1').matchAll(/(
 /**
  * What #r-limit lacks of the row of page-names.md for the session `a`, by what hold() finds on it: where it passes no
  * reply, the line stands with data-passed="0", no data-value and no sum, and says the largest context; where it passes
- * one or more, the line holds the limit's part in data-value.
+ * one or more, the line holds the limit's part in USD at list price in data-value, a saving above 0 and a cost under
+ * it, and says the part in tokens.
  */
 async function wrongLimit(browser, a) {
   const { hold } = await replayCore();
@@ -422,10 +426,10 @@ async function wrongLimit(browser, a) {
     if (!countsIn(line.text).some((count) => Math.abs(count - a.totals.top) <= 0.01 * a.totals.top)) wrong.push(`#r-limit does not say the largest context, ${a.totals.top}: "${line.text}"`);
   } else {
     if (line.passed.includes('0')) wrong.push(`#r-limit data-passed="0" where hold() passes ${held.passed}`);
-    // The part by hold(): its dollars, or its tokens sent (in million tokens or as a count), with either sign.
-    const sent = a.totals.sent - held.sent;
-    const part = [a.totals.cost - held.cost, sent / 1e6, sent].map(Math.abs);
-    if (!line.values.some((value) => part.some((one) => near(String(Math.abs(Number(value))), one)))) wrong.push(`#r-limit data-value [${line.values}] is none of the limit's part [${part}]`);
+    const usd = a.totals.cost - held.cost;
+    if (!line.values.length || line.values.some((value) => !near(value, usd))) wrong.push(`#r-limit data-value [${line.values}], the limit's part is ${usd} USD`);
+    const tokens = Math.abs(a.totals.sent - held.sent);   // rounded for the eye: to 5%, or to a tenth of a million
+    if (!countsIn(line.text).some((count) => Math.abs(count - tokens) <= Math.max(50_000, 0.05 * tokens))) wrong.push(`#r-limit does not say the limit's part in tokens, ${tokens}: "${line.text}"`);
   }
   return wrong;
 }
@@ -915,7 +919,7 @@ test('R9: a dropped log that ran with the skill has data-ran="skill", its figure
 test('R9: where the designs cost more than they save, as on a short session, the figure comes out under 0', { skip: SKIP }, async (t) => {
   assert.deepEqual(await lacking(await openPage(), ['#r-saved .count[data-saved]', '#r-verdict']), []);
   let log, expected;
-  for (const stretches of [2, 3, 4, 5]) {   // 0.5M to 1.2M of content
+  for (const stretches of [2, 3, 4, 5]) {   // 0.4M to 1.1M of content
     log = madeLog(t, { contexts: cycles(stretches, UNDER) });
     expected = await replayExpected(log.form);
     if (expected.saved.bill < -0.01) break;
@@ -1108,4 +1112,50 @@ test('R13: the page\'s text holds no npx', { skip: SKIP }, async () => {
 test('R15: the page\'s text holds no "sets the 250k limit" and no "sets 280k"', { skip: SKIP }, async () => {
   const browser = await openPage();
   assert.deepEqual((await pageText(browser)).match(/.{0,60}sets (the 250k limit|280k).{0,60}/gi) ?? [], []);
+});
+
+// ---- R9, page-names 3: data-ended, and the unit of sent (after the tests above, whose numbers stand) ----
+
+test('R9, page-names 3: #replay data-ended is "true" with the playhead at the session\'s end, else "false"', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#replay #playhead']), []);
+  const { workingMinutes } = await replayCore();
+  const clock = workingMinutes(await sampleRead(), 15);
+  const max = await inPage(browser, () => Number(document.querySelector('#playhead').max));
+  assert.ok(Math.abs(max - clock) <= 1, `control: the playhead's end is the session's: max ${max}, the clock ${clock} minutes`);
+  const ended = () => inPage(browser, () => document.querySelector('#replay').getAttribute('data-ended'));
+  for (const [head, wanted] of [[0, 'false'], [Math.round(clock / 2), 'false'], ['max', 'true'], [Math.floor(clock) - 1, 'false'], ['max', 'true'], [0, 'false']]) {
+    await setRange(browser, '#playhead', head);
+    await eventually(async () => {
+      const seen = await ended();
+      return seen === wanted ? [] : [`data-ended="${seen}" with the playhead at ${head}, not "${wanted}"`];
+    });
+  }
+});
+
+/** What #r-bill lacks of `sent` for the session `a`: its own tokens sent, in million, on the side it ran on; none on the other. */
+async function wrongSent(browser, a) {
+  const { ranWithSkill } = await replayCore();
+  const seen = await readReplay(browser);
+  const wrong = [];
+  const own = billCell(seen, 'ran', 'sent');
+  if (!near(own, a.totals.sent / 1e6)) wrong.push(`#r-bill ran sent: data-value ${own}, the log sent ${a.totals.sent / 1e6}M (ran with the skill: ${ranWithSkill(a)})`);
+  const other = billCell(seen, 'other', 'sent');   // a row has no count of tokens, so this side has no figure
+  if (other === undefined || Number.isFinite(parseFloat(other ?? ''))) wrong.push(`#r-bill other sent: ${other === undefined ? 'not one cell' : `data-value ${other}`}, where compare() gives none`);
+  return wrong;
+}
+
+test('R9, page-names 3: #r-bill\'s sent is in million tokens, the log\'s own on the side it ran on, and no figure on the other', { skip: SKIP }, async (t) => {
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['details#r-log #r-bill [data-side="ran"][data-field="sent"]']), []);
+  const rows = await rowsAt();
+  assert.deepEqual([rows.noskill.tokens, rows.skill.tokens], [null, null], 'control: a row of the function has no count of tokens');
+  const sample = await sampleRead();
+  await eventually(() => wrongSent(browser, sample));
+  const log = madeLog(t, { contexts: cycles(6, OVER) });   // past the limit: the side it ran on is not the held log
+  const { analyse, hold } = await replayCore();
+  const a = analyse(log.form);
+  assert.notEqual(hold(a, 250_000).sent, a.totals.sent, 'control: the limit moves what this log sends');
+  await giveLog(browser, log.path, log.replies);
+  await eventually(() => wrongSent(browser, a));
 });
