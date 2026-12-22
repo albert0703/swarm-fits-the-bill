@@ -333,7 +333,7 @@ export const DESIGNS = [
 // A job is its tokens of work counted once and whether the human is there. A setup is a state of the five switches (designs 1 to 5 on or off),
 // or a column that starts from one. The cells hold the terms at four jobs, R_JOBS, the ones an earlier count of each design (R) was made at:
 // "R's four" in the comments below. After the sums comes the rule of the human's check-ins.
-// The cells, `rule`, `ledger`, `finish`, `runAt` and `refuse` are a port of plan/e75e4dc2/src/shared/shared.mjs (sha256 8b12659b678523eb);
+// The cells, `rule`, `ledger`, `finish`, `runAt` and `refuse` are a port of plan/e75e4dc2/src/shared/shared.mjs (sha256 ce0f9a78857bf542);
 // a cell's comment gives the line of the ledger file it comes from (ledger-1.md to ledger-5.md).
 // ---------------------------------------------------------------------------
 
@@ -431,7 +431,7 @@ const GAVE = {
   noskill: [12.703238374962481, 63.516191874812414, 203.2518139993997],
 };
 // Model 1's one session at the 17 sizes a run is kept at: tokens of work, USD, minutes, its compactions, the USD of its work done again
-// after them (size-m1.json and size-runs/sweep-<tokens>.json, as shared.mjs:221-235 reads them). At R's three sizes the row's cells give the last two.
+// after them (size-m1.json and size-runs/sweep-<tokens>.json, as shared.mjs:228-242 reads them). At R's three sizes the row's cells give the last two.
 const ONE_SESSION = [
   [200000, 4.0835707480000005, 15.023474178403756, 0, 0],
   [250000, 5.610324275000002, 21.70305164319249, 1, 0.22016129556068684],
@@ -500,21 +500,22 @@ export const keyOf = (designs = {}) => DESIGN_IDS.map((id) => (designs[id] !== f
 export const designsOf = (key) => Object.fromEntries(DESIGN_IDS.map((id, i) => [id, key[i] === '1']));
 const dOf = (key) => Object.fromEntries([1, 2, 3, 4, 5].map((k) => [k, key[k - 1] === '1']));
 
-// ---- the rule of the human's check-ins (shared.mjs:116-133) ----
+// ---- the rule of the human's check-ins (shared.mjs:116-135) ----
 const Q = GUESS.KEEP, SITTING_GAP = 20, HELD_WAIT = 60.5;
 const meanLost = (qq, c) => (c <= 0 || qq >= 1 ? 0 : 1 - (1 - qq ** c) / (c * Math.log(1 / qq)));
 const REDONE_LOGS = 0.00042, C_LOGS = 47 / 6;
 export const F_PLAN = 1 - REDONE_LOGS / meanLost(Q, C_LOGS);   // f with plan files, by the effect (checkin.mjs:74)
 // The human's check-ins count on the minutes the sessions work: `waits`, the clock's minutes in a wait for the human, are left out of the count.
+// The waits stand once in the clock after the rule (shared.mjs:131-133, the fifth pass): no session works in a wait, so no work done again lies in one.
 export function rule({ usd, clock, n, f = 0, I, returns, G, own = 0, link = 1, bill = 'larger', waits = 0 }) {
-  const u1 = usd * (1 - own), t1 = clock * (1 - own);  // the first pass: n is counted on it, so the check-ins are counted on it too
+  const u1 = usd * (1 - own);                          // the first pass: n is counted on it, so the check-ins are counted on it too
   const k1 = returns ?? Math.max(1, (clock - waits) * (1 - own) / I);   // check-ins of the first pass, the job's end being one
   const c = n / k1, right = f + (1 - f) * Q ** c, lost = 1 - right;
   const rho = link * (1 - f) * meanLost(Q, c);         // share of the work since the last check-in that rests on a lost part
   // a loss billed once: the larger share stands. bill 'rule': the check-ins end the state's own loss too, the rule's share stands alone
   const again = bill === 'rule' ? rho : Math.max(own, rho), factor = 1 / (1 - again), k = k1 * factor;
   const sw = returns || I >= SITTING_GAP ? GUESS.SWITCH : GUESS.SWITCH / perSitting;
-  const look = k * (sw + A_MIN), fix = lost * G * (k + 1) / 2, work = t1 * factor;
+  const look = k * (sw + A_MIN), fix = lost * G * (k + 1) / 2, work = (clock - waits) * (1 - own) * factor + waits;
   return { k1, k, c, right, lost, rho, own, again, factor, usd: u1 * factor, work, clock: work + fix, look, fix, sw };
 }
 
@@ -662,8 +663,14 @@ function runAt(W) {
   return { W, usd: lin(a.usd, b.usd), min: lin(a.min, b.min), n: lin(a.n, b.n), own: lin(a.own, b.own), kept: false, from: a.W, to: b.W };
 }
 
+// Main's own compactions by its calls (shared.mjs:251-254; ledger-3.md:195): none under 70.3 calls, else the line below. Main's calls at R's four
+// jobs (ledger-3.md:181, :251); under a row they shrink with the work, as the row's other sums do.
+const M_CALLS = byJob([100, 400, 400, 2000]);
+const mainCompactions = (calls) => (calls < 70.3 ? 0 : 1 + (37652 + 3278 * calls - 268050) / 240146);
+
 // A column at a job of W tokens of work. Between two of R's rows of its kind (there: 1M and 5M; away: 5M and 16M) a straight line per sum,
-// outside them the nearest row's sum per 1M of work. With design 1 off, one session's run at W stands in place of the line.
+// outside them the nearest row's sum per 1M of work; with design 1 on, main's terms under the first row go by main's compactions. With design 1
+// off, one session's run at W stands in place of the line.
 function sumsOf(col, W, there, d, o) {
   if (W < RANGE[0] * 1e6 || W > RANGE[1] * 1e6) return { stop: `outside ${RANGE[0]}M to ${RANGE[1]}M of work: the ledger was run at no such job` };
   const [a, b] = there ? ['S1', 'S2t'] : ['S2a', 'S3'], Wa = WORK[a], Wb = WORK[b];
@@ -677,6 +684,18 @@ function sumsOf(col, W, there, d, o) {
     const move = flat(La.fixed[k], Lb.fixed[k]) - mix(La.fixed[k], Lb.fixed[k]);
     L[k] += move;
     if (k === 'clockOff' || k === 'waits') L.clock += move;
+  }
+  // main's compactions under the first row (shared.mjs:265-272): the line per 1M gives main `share` of its row's compactions, ledger-3.md:195 gives
+  // it k(W) / k(row) of them. Main's terms move by the difference. A sum the column sets is left as the column set it.
+  if (d[1] && mark === 'below') {
+    const share = W / Wa, g = mainCompactions(M_CALLS[a] * share) / mainCompactions(M_CALLS[a]) - share, on = d[3] ? 'on' : 'off', set = col.set ?? {};
+    if (!set.usd) L.usd += M3.mainUsd[on][a] * g;
+    if (!set.clockOff) { const move = M3.mainMin[on][a] * g; L.clock += move; L.clockOff += move; }
+    if (!set.his) L.his += M3.his[on][a] * g;
+    if (!set.m3his) L.m3his += M3.his[on][a] * g;
+    if (!set.ownUsd) L.ownUsd += (d[3] ? M3.j1mainUsdOn[a] : M3.j1mainUsdOff[a]) * g;
+    L.j1Usd += M3.j1mainUsdOn[a] * g;
+    L.kmain = KMAIN[a] * (share + g);
   }
   let lineBetween = null;
   if (!d[1] && W !== Wa && W !== Wb) {                // at R's two rows the ledger's own cells stand
@@ -697,7 +716,7 @@ function gaveOf(M, id) {
   return Math.max(A_MIN, v);
 }
 
-// The rule on a column's sums, and one act of the human billed once (shared.mjs:191-215). `gave`, `f`, `returns` and `shared` are a column's
+// The rule on a column's sums, and one act of the human billed once (shared.mjs:193-222). `gave`, `f`, `returns` and `shared` are a column's
 // own values where it sets them.
 function finish(L, there, d, M, o, pay) {
   const G = L.gave ?? gaveOf(M, d[1] ? 'skill' : 'noskill');     // what the human gave: this skill's while the job is cut, no skill's with one session
@@ -709,7 +728,8 @@ function finish(L, there, d, M, o, pay) {
   // n: the compactions of the sessions of the job, summed: the sessions that do the work, and with design 1 on main's own (ledger-1.md:334-353)
   const n = !d[1] ? L.n : o.chain ? L.kmain + L.nPiece : L.n + (o.nAgents ? 0 : L.kmain);
   const onWork = there && !o.onClock && !o.wait30;
-  const r = rule({ usd: L.usd, clock: clockIn, n, f, I: o.interval, returns, G, own, bill: o.readB && !d[1] ? 'rule' : 'larger', waits: onWork ? L.waits : 0 });
+  const handed = { usd: L.usd, clock: clockIn, waits: onWork ? L.waits : 0, own };   // what the rule is handed, and `refuse` reads of it
+  const r = rule({ ...handed, n, f, I: o.interval, returns, G, bill: o.readB && !d[1] ? 'rule' : 'larger' });
   // one act of the human billed once (checkin.md:254-259): the typing again after a compaction (ledger-3's H1, H3) and the rule's correcting: the larger stands;
   // a held step read at a check-in, and a command typed at a return, share that check-in's switch
   const fix = o.noNet ? r.fix : Math.max(r.fix, L.m3his) - L.m3his;
@@ -717,10 +737,10 @@ function finish(L, there, d, M, o, pay) {
   const sharedSwitch = o.noNet ? 0 : Math.min(r.k, acts) * r.sw;
   // with the human there the human's minutes are at most the job's clock
   const raw = L.his + r.look - sharedSwitch + fix, humanLoad = there ? Math.min(raw, r.clock) : raw;
-  return { r, n, nWork: L.n, G, own, f, fix, sharedSwitch, humanLoad, capped: humanLoad < raw, bill: r.usd + humanLoad * pay / 60 };
+  return { r, handed, n, nWork: L.n, G, own, f, fix, sharedSwitch, humanLoad, capped: humanLoad < raw, bill: r.usd + humanLoad * pay / 60 };
 }
 
-// ---- what `refuse` reads of a column: f, n, the claims of its class and its sessions; W in tokens (shared.mjs:415-426) ----
+// ---- what `refuse` reads of a column: f, n, the claims of its class and its sessions, and usd, clock, waits and own where handed in; W in tokens (shared.mjs:434-449) ----
 const PIECE_MIN = 200000;  // R's smallest piece, 1M in 5 pieces (ledger-1.md:321)
 const grouped = (x, digits) => x.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 export function refuse(col, W) {
@@ -734,12 +754,24 @@ export function refuse(col, W) {
   else if (ses > 1 && !(col.cls && col.cls.cut === true)) r.push(`${ses} sessions and the column does not say that the job is cut into pieces for fresh sessions`);
   const floor = Math.max(0, W / LIMIT - ses);
   if (col.n < floor) r.push(`n ${col.n} is under ${grouped(floor, 1)}: ${grouped(W / 1e6, 1)}M tokens of work over ${ses} session(s) that each compact at ${LIMIT} tokens`);
+  // the rule's scope (shared.mjs:444-448): a value handed to the rule is checked where it is handed in
+  if (col.usd !== undefined && !(num(col.usd) && col.usd > 0)) r.push(`tokens ${col.usd} USD: no number over 0`);
+  if (col.clock !== undefined || col.waits !== undefined) {
+    const w = col.waits ?? 0;
+    if (!num(col.clock) || !num(w) || w < 0 || col.clock <= w) r.push(`a clock of ${col.clock} minutes with ${w} of waits: the clock is no number over its waits, or the waits are under 0`);
+  }
+  if (col.own !== undefined && !(num(col.own) && col.own >= 0 && col.own < 1)) r.push(`own ${col.own}: no number from 0 to under 1`);
   return r;
 }
 
 // ---- the function ----
 // tokens: a count of tokens, null: the ledger holds USD per term and no count
 const EMPTY = { tokensUsd: null, tokens: null, time: null, humanLoad: null, humanUsd: null, bill: null, rightAtCheckin: null, checkins: null, again: null, redo: null, parts: null };
+// An argument name a function does not hold throws, in place of a figure at the default.
+function known(args, names) {
+  const extra = Object.keys(args).find((k) => !names.includes(k));
+  if (extra !== undefined) throw new TypeError(`no argument named ${extra}; the arguments: ${names.join(', ')}`);
+}
 function checkJob(work, there) {
   if (!(Number.isFinite(work) && work > 0)) throw new RangeError('work: million tokens of work, a number over 0');
   if (typeof there !== 'boolean') throw new TypeError('there: true or false');
@@ -747,7 +779,9 @@ function checkJob(work, there) {
 
 // One row. work: million tokens of work, counted once. there: the human is there. pay: USD an hour. setup: an id of COLUMNS, or a column.
 // designs: the five switches by DESIGN_IDS, true or missing = on; they move the column whose base is null, this skill's. picks: values of PICKS.
-export function bill({ work = 5, there = true, pay = 40, setup = 'skill', designs, picks } = {}) {
+export function bill(args = {}) {
+  known(args, ['work', 'there', 'pay', 'setup', 'designs', 'picks']);
+  const { work = 5, there = true, pay = 40, setup = 'skill', designs, picks } = args;
   checkJob(work, there);
   if (!(Number.isFinite(pay) && pay >= 0)) throw new RangeError('pay: USD an hour, 0 or more');
   const col = typeof setup === 'string' ? (Object.hasOwn(COLUMNS, setup) ? COLUMNS[setup] : null) : setup;
@@ -765,7 +799,7 @@ export function bill({ work = 5, there = true, pay = 40, setup = 'skill', design
   const L = s.L, x = finish(L, there, d, W / 1e6, o, pay), r = x.r;
   if (col.set || col.add || col.out) {              // a column that is not a state of the ledger
     // a job has one session or more; a claim that grows with the job comes to less than one on a small job
-    const no = refuse({ f: x.f, n: x.n, cls: col.claims, sessions: Math.max(1, L.sessions ?? 1) }, W);
+    const no = refuse({ f: x.f, n: x.n, cls: col.claims, sessions: Math.max(1, L.sessions ?? 1), ...x.handed }, W);
     if (no.length) return { ...row, state: 'refused', mark: s.mark, why: no.join('; ') };
   }
   return { ...row, mark: s.mark, lineBetween: s.lineBetween, tokensUsd: r.usd, time: r.clock, humanLoad: x.humanLoad, humanUsd: x.humanLoad * pay / 60, bill: x.bill,
@@ -774,7 +808,9 @@ export function bill({ work = 5, there = true, pay = 40, setup = 'skill', design
 }
 
 // The four columns of one job: what a page prints.
-export function bills({ work = 5, there = true, pay = 40, designs, picks } = {}) {
+export function bills(args = {}) {
+  known(args, ['work', 'there', 'pay', 'designs', 'picks']);
+  const { work = 5, there = true, pay = 40, designs, picks } = args;
   const setups = {};
   for (const id of SETUP_IDS) setups[id] = bill({ work, there, pay, setup: id, designs, picks });
   return { work, there, pay, designs: setups.skill.designs, setups };
@@ -785,7 +821,9 @@ export function bills({ work = 5, there = true, pay = 40, designs, picks } = {})
 // job and for design 5. change: the state with the design off (the four others on) less the level. gap: change less own, null where it is within
 // R's printed digit (half of the last digit, per design).
 const TOL = { usd: { 1: 0.005, 2: 0.005, 3: 0.005, 4: 0.005 }, clock: { 1: 0.5, 2: 0.05, 3: 0.005, 4: 0.5 }, his: { 1: 0.05, 2: 0.05, 3: 0.05, 4: 0.5 } };
-export function termOf({ work = 5, there = true, design, picks } = {}) {
+export function termOf(args = {}) {
+  known(args, ['work', 'there', 'design', 'picks']);
+  const { work = 5, there = true, design, picks } = args;
   checkJob(work, there);
   const k = DESIGN_IDS.indexOf(design) + 1;
   if (!k) throw new RangeError(`design: one of ${DESIGN_IDS.join(', ')}`);
@@ -799,6 +837,21 @@ export function termOf({ work = 5, there = true, design, picks } = {}) {
   const far = (x, t) => (Math.abs(x) > t + 1e-9 ? x : null);
   const gap = own && { tokensUsd: far(change.tokensUsd - own.tokensUsd, TOL.usd[k]), time: far(change.time - own.time, TOL.clock[k]), humanLoad: far(change.humanLoad - own.humanLoad, TOL.his[k]) };
   return { ...row, mark: a.mark, own, change, gap };
+}
+
+// A log's content from the counts the replay hands in. fresh: the tokens the sessions took in, counted once; sessions: the main one and its agents;
+// compactions: theirs. Less each session's start context and the context a session starts from again after a compaction: million tokens, or null
+// for a log no larger than those.
+export const START_TOKENS = 37292;             // ledger-1.md:40
+export const AFTER_COMPACTION_TOKENS = 27904;  // ledger-1.md:44
+export function contentOf(args = {}) {
+  known(args, ['fresh', 'sessions', 'compactions']);
+  const { fresh, sessions, compactions } = args;
+  if (!(Number.isFinite(fresh) && fresh >= 0)) throw new RangeError('fresh: tokens, a number of 0 or more');
+  if (!(Number.isInteger(sessions) && sessions >= 1)) throw new RangeError('sessions: a whole number of 1 or more');
+  if (!(Number.isInteger(compactions) && compactions >= 0)) throw new RangeError('compactions: a whole number of 0 or more');
+  const content = fresh - sessions * START_TOKENS - compactions * AFTER_COMPACTION_TOKENS;
+  return content > 0 ? content / 1e6 : null;
 }
 
 // A job's work from a log's content. content: million tokens the sessions took in, counted once. The ledger has the work done again as a share of
