@@ -6,7 +6,11 @@
 //   - a message that a person typed,
 //   - 20 replies or more,
 //   - a compaction that came by itself,
-//   - a model of the price list on each reply, the replies of its agents counted.
+//   - a model of the price list on each reply, the replies of its agents counted,
+//   - the plugin's agents: ranWithSkill() of replay-core.mjs, half or more of its agent calls are of a type of this plugin,
+//     and one at least,
+//   - a job of RANGE[0] to LARGEST million tokens of work, by jobOf() below, with a row of state ok from bill() of
+//     calc-core.mjs for skill and for noskill. Over LARGEST the page's no skill column is one session doing the whole job.
 // Not in the set: a log changed in the 60 minutes before the draw, or after its time (a session that still runs), a log
 // whose main session starts after the draw, and a session whose sample file would pass 300 KB.
 // The draw: seed 20261222, one session of the set, taken in the order of the sessions' starts, by the generator below.
@@ -26,14 +30,55 @@ import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from '
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { readSession } from '../log-core.mjs';
-import { analyse, bare, modelName } from './src/replay-core.mjs';
+import { analyse, bare, modelName, ranWithSkill, sittingsSpan, workingMinutes } from './src/replay-core.mjs';
+import { bill, RANGE, workOf } from '../calc-core.mjs';
 
 const SEED = 20261222;
 const MIN_REPLIES = 20;
 const RUNNING = 60 * 60000;          // a log changed this recently is of a session that still runs
 const MAX_BYTES = 300 * 1024;
+const LARGEST = 5;                   // million tokens of work: the largest job of the set
 const NAME = 'A real session, picked by a seeded draw';
 const OUT = new URL('./src/sample.mjs', import.meta.url);
+// The ledger's two sizes, tokens: the context a session starts with, and the one it starts from again after a compaction.
+const START_TOKENS = 37292, AFTER_COMPACTION_TOKENS = 27904;
+
+// The job of a replay a = analyse(...) that ran with this plugin. there: the person's sittings cover half of the session's
+// clock or more, pauses of 15 minutes or more out of the clock. work, million tokens: workOf() on what the sessions took in,
+// less a start context per session (the main one and each agent's) and a context per compaction; null where nothing is left.
+function jobOf(a) {
+  const clock = workingMinutes(a, 15), there = clock > 0 && sittingsSpan(a) / clock >= 0.5;
+  const content = (a.totals.fresh - (1 + a.agents.length) * START_TOKENS - a.compactionCount * AFTER_COMPACTION_TOKENS) / 1e6;
+  return { there, work: content > 0 ? workOf(content, 'skill', there) : null };
+}
+
+// Why a job keeps its session out of the set; null when it does not.
+function outside({ work, there }) {
+  if (work === null) return 'no content beyond its start contexts';
+  if (work < RANGE[0] || work > LARGEST) return `job of ${work.toFixed(2)}M, outside ${RANGE[0]}M to ${LARGEST}M`;
+  return ['skill', 'noskill'].every((setup) => bill({ work, there, setup }).state === 'ok') ? null : 'no row of the function for its job';
+}
+
+// Whether a main log holds a sign that the plugin ran in it: a Call of the Skill tool that loads its skill or that skill
+// among the invoked ones (loaded), a logged run of one of its hooks or what one added, or an agent call of its types.
+function traceOf(path) {
+  const trace = { loaded: false, ran: false };
+  for (const line of readFileSync(path, 'utf8').split('\n')) {
+    if (!line.includes('agent-swarm')) continue;
+    let o;
+    try { o = JSON.parse(line); } catch { continue; }
+    for (const b of o.type === 'assistant' && Array.isArray(o.message?.content) ? o.message.content : []) {
+      if (b.type !== 'tool_use') continue;
+      if (b.name === 'Skill' && String(b.input?.skill).startsWith('agent-swarm')) trace.loaded = true;
+      if ((b.name === 'Agent' || b.name === 'Task') && String(b.input?.subagent_type).startsWith('agent-swarm:')) trace.ran = true;
+    }
+    const a = o.attachment;
+    if (a?.type === 'invoked_skills' && (a.skills ?? []).some((s) => String(s.name).startsWith('agent-swarm'))) trace.loaded = true;
+    if (String(a?.type).startsWith('hook_') && /CLAUDE_PLUGIN_ROOT\}\/skills\/agent-swarm\//.test(String(a.command ?? ''))) trace.ran = true;
+    if (a?.type === 'hook_additional_context' && [a.content].flat().some((c) => /^agent-swarm/.test(String(c)))) trace.ran = true;
+  }
+  return trace;
+}
 
 // mulberry32, written here so that the pick does not hang on the version of Node.
 function generator(seed) {
@@ -117,10 +162,12 @@ export function sampleSession() {
 `;
 }
 
-// The logs under `root`: how many stand after each rule; each session that stands after all rules but the size of its
-// sample file, in the order of the sessions' starts; and the sessions that a rule after the compaction left out before that.
+// The logs under `root`: how many stand after each rule; each session that stands after all rules but those of its job and
+// of the size of its sample file, in the order of the sessions' starts; and the sessions that a rule after the compaction
+// left out before that. seen also counts the main logs with no sign of the plugin, those of them with MIN_REPLIES or more,
+// and the logs that pass the first set's rules with the plugin's skill loaded.
 function collect(root, now) {
-  const seen = { logs: 0, typed: 0, long: 0, compacted: 0, idle: 0, priced: 0 }, sessions = [], left = [];
+  const seen = { logs: 0, typed: 0, long: 0, compacted: 0, idle: 0, priced: 0, loaded: 0, ran: 0, noTrace: 0, noTraceLong: 0 }, sessions = [], left = [];
   for (const d of readdirSync(root, { withFileTypes: true })) {
     if (!d.isDirectory()) continue;
     const project = join(root, d.name);
@@ -130,6 +177,8 @@ function collect(root, now) {
       if (main.agentId !== null) continue;          // the log of an agent
       if (main.start > now) continue;               // a session that started after the time of the draw
       seen.logs++;
+      const trace = traceOf(path);
+      if (!trace.loaded && !trace.ran) { seen.noTrace++; if (main.calls.length >= MIN_REPLIES) seen.noTraceLong++; }
       if (!main.humanMessages.length) continue;
       seen.typed++;
       if (main.calls.length < MIN_REPLIES) continue;
@@ -141,9 +190,15 @@ function collect(root, now) {
       seen.idle++;
       const agents = agentLogs(project, id).map(read).filter((a) => a.calls.length).sort((a, b) => a.start - b.start);
       const by = main.start - 1000;
-      const s = { id, project: d.name, at: main.start, read: [main, ...agents], main: shifted(bare(main), by), agents: agents.map((a) => shifted(bare(a), by)) };
+      const s = { id, project: d.name, at: main.start, main: shifted(bare(main), by), agents: agents.map((a) => shifted(bare(a), by)) };
       if ([s.main, ...s.agents].some((x) => x.calls.some((c) => c.model === 'unknown'))) { left.push({ id, project: d.name, why: 'a reply of a model with no price' }); continue; }
       seen.priced++;
+      if (trace.loaded) seen.loaded++;
+      const a = analyse(s.main, s.agents);
+      if (!ranWithSkill(a)) { left.push({ id, project: d.name, why: `${a.ownAgentCalls} of its ${a.agentCallCount} agent calls are of this plugin` }); continue; }
+      seen.ran++;
+      s.job = jobOf(a);
+      s.out = outside(s.job);
       s.text = sampleText(s);
       s.bytes = Buffer.byteLength(s.text);
       sessions.push(s);
@@ -168,22 +223,34 @@ function report({ seen, sessions, left }, set, pick, seed, at) {
       plugin: a.ownAgentCalls, started: a.agentCallCount,
     };
   };
+  const work = (w) => (w === null ? '-' : `${w.toFixed(3)}M`), yes = (b) => (b ? 'yes' : 'no');
   const rows = sessions.map((s) => {
-    const f = figures(s), place = set.includes(s) ? `${set.indexOf(s) + 1}${s === pick ? ' (picked)' : ''}` : `out: over ${MAX_BYTES / 1024} KB`;
-    return `| ${place} | ${s.id.slice(0, 8)} | ${s.project} | ${n(s.main.calls.length)} | ${n(f.replies)} | ${f.compactions} | ${f.cut === null ? '-' : n(f.cut)} | ${f.agents} | ${f.plugin} of ${f.started} | ${f.hours} | ${f.usd} | ${n(f.top)} | ${n(s.bytes)} |`;
+    const f = figures(s), place = set.includes(s) ? `${set.indexOf(s) + 1}${s === pick ? ' (picked)' : ''}` : `out: ${s.out ?? `over ${MAX_BYTES / 1024} KB`}`;
+    return `| ${place} | ${s.id.slice(0, 8)} | ${s.project} | ${work(s.job.work)} | ${yes(s.job.there)} | ${n(s.main.calls.length)} | ${n(f.replies)} | ${f.compactions} | ${f.cut === null ? '-' : n(f.cut)} | ${f.agents} | ${f.plugin} of ${f.started} | ${f.hours} | ${f.usd} | ${n(f.top)} | ${n(s.bytes)} |`;
   });
   const f = figures(pick), m = pick.main, all = [m, ...pick.agents];
   const count = (key) => all.reduce((sum, s) => sum + s[key].length, 0);
-  const tooBig = sessions.filter((s) => !set.includes(s));
+  const tooBig = sessions.filter((s) => !s.out && s.bytes > MAX_BYTES);
   return `# The draw of the page's sample
 
 Written by site/make-sample.mjs on ${new Date().toISOString()}, seed ${seed}. ${at === undefined ? '' : `The draw is made as at ${new Date(at).toISOString()} (\`--at\`): a log that started or was changed after that time is not in it. `}It is for your read before the page is public. Keep it out of the repository: it names sessions and project folders.
 
 ## The rule
 
-The set: the logs of your main sessions (not the logs of agents) with a message you typed, ${MIN_REPLIES} replies or more, a compaction that came by itself, and a price for the model of each reply. Out: a log changed in the 60 minutes before the draw or after its time (a session that still runs), a log whose main session starts after the draw, and a session whose sample file would pass ${MAX_BYTES / 1024} KB (${n(MAX_BYTES)} bytes).
+The set: the logs of your main sessions (not the logs of agents) that pass three clauses. Out: a log changed in the 60 minutes before the draw or after its time (a session that still runs), a log whose main session starts after the draw, and a session whose sample file would pass ${MAX_BYTES / 1024} KB (${n(MAX_BYTES)} bytes).
+
+1. A message you typed, ${MIN_REPLIES} replies or more, a compaction that came by itself, and a price for the model of each reply.
+2. It ran with the plugin's agents: half or more of its agent calls are of a type of this plugin, and one at least (\`ranWithSkill()\`).
+3. A job of ${RANGE[0]}M to ${LARGEST}M tokens of work, with a row of state ok from \`bill()\` for this skill and for no skill. Over ${LARGEST}M the page's no skill column is one session doing the whole job by itself. The work is \`workOf()\` on what the sessions took in, less ${n(START_TOKENS)} tokens per session (the main one and each agent's) and ${n(AFTER_COMPACTION_TOKENS)} per compaction; you were there when your sittings cover half of the session's clock or more, pauses of 15 minutes or more out of the clock.
 
 The draw: the set in the order of the sessions' starts, and the first number of a generator (mulberry32) seeded with ${seed}. A later run without \`--at\` sees the logs as they are then: a new or newly idle session changes the set, and then the pick can change. A later run with \`--at\` set to the time of this draw leaves out a session that started after it and a log changed after it.
+
+## Why the example is not a session without the plugin
+
+A sign that the plugin ran in a log: its skill loaded (a call of the Skill tool, or the skill among the invoked ones), a logged run of one of its hooks or what one added, or an agent call of its types.
+
+- ${n(seen.noTrace)} of the ${n(seen.logs)} main sessions' logs hold none of these, and ${seen.noTraceLong ? n(seen.noTraceLong) : 'none'} of them has ${MIN_REPLIES} replies or more.
+- ${n(seen.loaded)} of the ${n(seen.priced)} logs that pass clause 1 hold the plugin's skill loaded. So a session of them with no agent of the plugin is no session without it: it has neither side of the function, and it is out by clause 2.
 
 ## What the script saw
 
@@ -194,26 +261,28 @@ The draw: the set in the order of the sessions' starts, and the first number of 
 | with ${MIN_REPLIES} replies or more | ${seen.long} |
 | with a compaction that came by itself | ${seen.compacted} |
 | not changed in the 60 minutes before the draw or after it | ${seen.idle} |
-| with a price for each model | ${seen.priced} |
+| with a price for each model (clause 1) | ${seen.priced} |
+| ran with the plugin's agents (clause 2) | ${seen.ran} |
+| a job of ${RANGE[0]}M to ${LARGEST}M with its rows (clause 3) | ${sessions.filter((s) => !s.out).length} |
 | sample file of ${MAX_BYTES / 1024} KB at most: the set | ${set.length} |
 
 The set lies in ${new Set(set.map((s) => s.project)).size} project folder(s).
 
-The size limit takes out ${tooBig.length ? tooBig.map((s) => `${s.id.slice(0, 8)} (${n(s.bytes)} bytes)`).join(', ') : 'no session'}. The two rules before it take out ${left.length ? `these:\n\n${left.map((s) => `- ${s.id.slice(0, 8)} (${s.project}): ${s.why}`).join('\n')}` : 'no session.'}
+The size limit takes out ${tooBig.length ? tooBig.map((s) => `${s.id.slice(0, 8)} (${n(s.bytes)} bytes)`).join(', ') : 'no session'}. The rules after the compaction's and before clause 3 take out ${left.length ? `these:\n\n${left.map((s) => `- ${s.id.slice(0, 8)} (${s.project}): ${s.why}`).join('\n')}` : 'no session.'}
 
 ## The sessions
 
-"Compacted at" is the median context of the main session when it was compacted by itself. "Agents of this plugin" is how many of the agent calls of the session and its agents name a type of this plugin. "Sample, bytes" is the size the sample file would have.
+The logs that pass clauses 1 and 2. "Work" and "You there" are the job of clause 3. "Compacted at" is the median context of the main session when it was compacted by itself. "Agents of this plugin" is how many of the agent calls of the session and its agents name a type of this plugin. "Sample, bytes" is the size the sample file would have.
 
-| Place in the set | Id | Project folder | Replies, main | Replies, with agents | Compactions | Compacted at, tokens | Agent logs | Agents of this plugin | Hours | List price, USD | Largest context, tokens | Sample, bytes |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Place in the set | Id | Project folder | Work, tokens | You there | Replies, main | Replies, with agents | Compactions | Compacted at, tokens | Agent logs | Agents of this plugin | Hours | List price, USD | Largest context, tokens | Sample, bytes |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 ${rows.join('\n')}
 
 ## The picked one
 
 Place ${set.indexOf(pick) + 1} of ${set.length}: ${pick.id.slice(0, 8)}, in ${pick.project}.
 
-${f.plugin ? `It ran with this plugin: ${f.plugin} of its ${f.started} agent calls name a type of the plugin.` : `No agent call of it names a type of this plugin (${f.started} agent calls): by that it is a plain session.`} The main session was compacted by itself at a median context of ${f.cut === null ? '-' : n(f.cut)} tokens.
+It ran with this plugin: ${f.plugin} of its ${f.started} agent calls name a type of the plugin. Its job is ${work(pick.job.work)} tokens of work, and you were ${pick.job.there ? 'there' : 'not there'}. The main session was compacted by itself at a median context of ${f.cut === null ? '-' : n(f.cut)} tokens.
 
 ## What site/src/sample.mjs holds
 
@@ -260,7 +329,7 @@ if (!values.logs || Number.isNaN(at)) {
 }
 const seed = Number(values.seed), now = at ?? Date.now();
 const found = collect(values.logs, now);
-const set = found.sessions.filter((s) => s.bytes <= MAX_BYTES);
+const set = found.sessions.filter((s) => !s.out && s.bytes <= MAX_BYTES);
 if (!set.length) {
   console.error(`no session of ${found.seen.logs} logs meets the rule of the set`);
   process.exit(1);

@@ -244,19 +244,19 @@ test('the sample is a name, a main session and agents, and each agent call has t
   }
 });
 
-test('the sample ran with this plugin: 92 of its 92 agent calls are of it', () => {
+test('the sample ran with this plugin: 3 of its 3 agent calls are of it', () => {
   const { main, agents } = drawn.sampleSession();
   const a = core.analyse(main, agents);
-  assert.equal(a.ownAgentCalls, 92);
-  assert.equal(a.agentCallCount, 92);
+  assert.equal(a.ownAgentCalls, 3);
+  assert.equal(a.agentCallCount, 3);
   assert.equal(core.ranWithSkill(a), true);
 });
 
-test("the sample's clock is 426.6 minutes, and its user sat 107.9 of them, under half", () => {
+test("the sample's clock is 116.3 minutes, and its user sat 26.4 of them, under half", () => {
   const { main, agents } = drawn.sampleSession();
   const a = core.analyse(main, agents);
   const clock = core.workingMinutes(a, 15), sitting = core.sittingsSpan(a);
-  assert.equal(clock.toFixed(1), '426.6');
-  assert.equal(sitting.toFixed(1), '107.9');
-  assert.ok(sitting / clock < 0.5, `${sitting} of ${clock}`); // 107.9 / 426.6 = 0.253
+  assert.equal(clock.toFixed(1), '116.3');
+  assert.equal(sitting.toFixed(1), '26.4');
+  assert.ok(sitting / clock < 0.5, `${sitting} of ${clock}`); // 26.4 / 116.3 = 0.227
 });
