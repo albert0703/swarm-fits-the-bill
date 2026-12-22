@@ -55,12 +55,6 @@
 .receipt .sum > * { padding-top: 14px; padding-bottom: 14px; }
 .receipt tbody td.none, .receipt tbody .sum td.none { font: 11.5px/1.25 var(--text); color: var(--ink-2); white-space: normal; }
 .receipt [data-setup="skill"] { background: color-mix(in srgb, var(--new) 10%, transparent); }
-#counted { margin-top: 4px; padding-top: 10px; border-top: 2px dashed var(--rule-2); font-size: 13px; line-height: 1.45; color: var(--ink-2); }
-#counted summary { cursor: pointer; }
-#counted summary:hover { color: var(--new-ink); }
-#counted p { margin: 8px 0 0; }
-#slip-note { margin: 8px 0 0; padding-left: 18px; }
-#slip-note:empty { display: none; }
 .copyrow { text-align: center; margin: 14px 0 0; }
 
 .how { margin-top: 28px; border-top: 1px solid var(--rule); }

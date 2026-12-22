@@ -96,19 +96,6 @@ function fitSums() {
   else $('bill').style.removeProperty('--sum');
 }
 
-// A line in the fold under the table for each fact of the rows shown.
-function slipNotes(o, setups) {
-  const rows = S.SETUP_IDS.map((id) => ({ name: S.SETUP_NAMES[id], ...setups[id] })).filter((r) => r.state === 'ok');
-  const notes = [], marked = rows.filter((r) => r.mark === 'below' || r.mark === 'above').map((r) => r.name);
-  if (marked.length) notes.push(['mark', `${listed(marked)}: counted on the nearest counted job’s figures per 1M.`]);
-  for (const pair of new Set(rows.filter((r) => r.lineBetween).map((r) => r.lineBetween.join(' ')))) {
-    const [low, high] = pair.split(' ').map(Number);
-    notes.push(['line', `${listed(rows.filter((r) => r.lineBetween?.join(' ') === pair).map((r) => r.name))}: a side lies on the line between two counted runs, of ${tokens(low * 1e6)} and ${tokens(high * 1e6)} tokens.`]);
-  }
-  if (o.work > 5 && setups.noskill.state === 'ok') notes.push(['one-session', 'No skill is one session doing the whole job by itself.']);
-  return notes.map(([kind, text]) => el('li', { 'data-note': kind }, text));
-}
-
 let arcs = [];                                                               // the links that hold at the job on the page
 // An arc per pair at the right of the switches, with a dot at each design that is held in it.
 function drawArcs(on) {
@@ -201,7 +188,6 @@ function drawBill() {
   }
   for (const head of document.querySelectorAll('#slip th[data-setup]')) head.dataset.state = setups[head.dataset.setup].state;
   fitSums();
-  $('slip-note').replaceChildren(...slipNotes(o, setups));
   drawWhys(o, drawDesigns(o));
   drawQuestions(o.pay);
 }
