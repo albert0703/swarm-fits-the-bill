@@ -405,8 +405,12 @@ const countsIn = (text) => [...text.replace(/(\d),(?=\d{3})/g, '$1').matchAll(/(
   .map((m) => Number(m[1]) * (m[2] === 'k' ? 1e3 : m[2] === 'M' ? 1e6 : 1));
 
 /**
- * What #r-limit lacks of the row of page-names.md for the session `a`, by what hold() finds on it: where it passes no
- * reply, the line stands with data-passed="0", no data-value and no sum, and says the largest context; where it passes
+ * What #r-limit lacks of the row of page-names.md for the session `a`, by what hold() finds on it. Where it passes no
+ * reply: the line stands with data-passed="0" and begins "The 250k limit saves nothing" ("saves nothing more" where the
+ * mark lies over the limit), holds "$0" and no other sum, has no "where its count starts" and not the mark's number,
+ * which stands in a folded part of the replay, and names a largest context as that where it gives one; with
+ * data-state="ok" it says after its reason that the figures above are the five designs', and with another state it does
+ * not. Where it passes
  * one or more, the line holds the limit's part in USD at list price in data-value, a saving above 0 and a cost under
  * it, and says the part in tokens.
  */
@@ -418,15 +422,34 @@ async function wrongLimit(browser, a) {
     if (!el) return null;
     const all = [el, ...el.querySelectorAll('*')];
     const attribute = (name) => all.map((one) => one.getAttribute(name)).filter((value) => value !== null);
-    return { visible: window.__visible(el), text: el.innerText.replace(/\s+/g, ' ').trim(), passed: attribute('data-passed'), values: attribute('data-value') };
+    const texts = [];
+    for (const fold of document.querySelectorAll('#replay details')) {
+      for (const walk = document.createTreeWalker(fold, NodeFilter.SHOW_TEXT); walk.nextNode();) texts.push(walk.currentNode.textContent);
+    }
+    const state = document.querySelector('#replay')?.getAttribute('data-state') ?? null;
+    return { state, visible: window.__visible(el), text: el.innerText.replace(/\s+/g, ' ').trim(), folded: texts.join(' '), passed: attribute('data-passed'), values: attribute('data-value') };
   });
   if (!line) return ['no #r-limit'];
   const wrong = line.visible ? [] : ['#r-limit is hidden'];
   if (held.passed === 0) {
     if (!line.passed.length || line.passed.some((value) => value !== '0')) wrong.push(`#r-limit data-passed [${line.passed}], not "0"`);
-    if (line.values.length) wrong.push(`#r-limit holds a data-value [${line.values}] where hold() passes no reply`);
-    if (/\$\s?\d/.test(line.text)) wrong.push(`#r-limit prints a sum where hold() passes no reply: "${line.text}"`);
-    if (!countsIn(line.text).some((count) => Math.abs(count - a.totals.top) <= 0.01 * a.totals.top)) wrong.push(`#r-limit does not say the largest context, ${a.totals.top}: "${line.text}"`);
+    if (line.values.some((value) => Number(value) !== 0)) wrong.push(`#r-limit holds a data-value [${line.values}] where hold() passes no reply`);
+    const over = held.mark > 250_000;                        // the session compacted by itself near the limit
+    const opening = `The 250k limit saves nothing${over ? ' more' : ''}`;
+    if (!line.text.startsWith(opening)) wrong.push(`#r-limit does not begin "${opening}": "${line.text}"`);
+    if (!over && line.text.startsWith('The 250k limit saves nothing more')) wrong.push(`#r-limit says "nothing more" where the mark is the limit: "${line.text}"`);
+    if (!/\$0(?:\.00)?(?!\d|\.\d)/.test(line.text)) wrong.push(`#r-limit does not hold "$0": "${line.text}"`);
+    if ([...line.text.matchAll(/\$\s?(\d+(?:[.,]\d+)*)/g)].some((sum) => Number(sum[1].replace(/,/g, '')) !== 0)) wrong.push(`#r-limit prints a sum other than $0 where hold() passes no reply: "${line.text}"`);
+    if (/where its count starts/i.test(line.text)) wrong.push(`#r-limit still says "where its count starts": "${line.text}"`);
+    const isMark = (count) => Math.abs(count - held.mark) <= 500;
+    if (over && countsIn(line.text).some(isMark)) wrong.push(`#r-limit holds the mark's number, ${held.mark}: "${line.text}"`);
+    if (over && !countsIn(line.folded).some(isMark)) wrong.push(`no folded part of the replay holds the mark, ${held.mark}`);
+    const theirs = line.text.search(/figures above are the five designs/i);       // said where those three are a saving
+    if (line.state === 'ok') {
+      if (theirs < 0 || theirs < Math.max(line.text.indexOf('$0'), line.text.search(/largest context/i))) wrong.push(`#r-limit does not say after its reason that the figures above are the five designs': "${line.text}"`);
+    } else if (theirs >= 0) wrong.push(`#r-limit calls the figures above the five designs' with data-state="${line.state}", where they are the log's own: "${line.text}"`);
+    const givesTop = countsIn(line.text).some((count) => Math.abs(count - 250_000) > 500 && Math.abs(count - a.totals.top) <= 0.01 * a.totals.top);
+    if (givesTop && !/largest context/i.test(line.text)) wrong.push(`#r-limit gives ${a.totals.top} and does not call it the largest context: "${line.text}"`);
   } else {
     if (line.passed.includes('0')) wrong.push(`#r-limit data-passed="0" where hold() passes ${held.passed}`);
     const usd = a.totals.cost - held.cost;
@@ -753,7 +776,7 @@ test('R9, page-names 3: #replay holds its parts in their order, with data-state 
   assert.deepEqual(seen, { lacks: [], disordered: [], state: 'ok', ran: 'skill', folded: false }, 'on the sample, which ran with this skill');
 });
 
-test('R9: on the sample #r-saved holds three visible counts, bill, tokens and time, with data-value, and the verdict, the limit\'s line and his time stand', { skip: SKIP }, async () => {
+test('R9, page-names #r-limit at 0: on the sample #r-saved holds three visible counts, bill, tokens and time, with data-value, and the verdict, the limit\'s line and his time stand', { skip: SKIP }, async () => {
   const browser = await openPage();
   const { saved } = await readReplay(browser);
   assert.deepEqual(saved.map((count) => count.k), ['bill', 'tokens', 'time'], 'the counts of #r-saved');
@@ -879,7 +902,7 @@ test('R9: #r-how names the job\'s work and whether he was there, and links to th
   assert.ok(links >= 1, 'no link from #r-how to the first block');
 });
 
-test('R9: a dropped log that ran without the skill is set against the five designs, and follows #pay and #r-there', { skip: SKIP }, async (t) => {
+test('R9, page-names #r-limit at 0: a dropped log that ran without the skill is set against the five designs, and follows #pay and #r-there', { skip: SKIP }, async (t) => {
   const log = plainLog(t);
   const browser = await openWith(t, log);
   assert.deepEqual(await lacking(browser, [...SIDES, '#r-how input#r-there', '#r-limit']), []);
@@ -907,7 +930,7 @@ test('R9: a dropped log without the skill that ran past 250k is held at 250k bef
   assert.deepEqual(await wrongLimit(browser, a), [], 'the limit\'s line on a log past the limit');
 });
 
-test('R9: a dropped log that ran with the skill has data-ran="skill", its figures against no skill, and the limit\'s line with data-passed="0" when no log passed the limit', { skip: SKIP }, async (t) => {
+test('R9, page-names #r-limit at 0: a dropped log that ran with the skill has data-ran="skill", its figures against no skill, and the limit\'s line with data-passed="0" when no log passed the limit', { skip: SKIP }, async (t) => {
   const log = plainLog(t, { type: 'agent-swarm:agent-swarm-helper', calls: 2 });
   const browser = await openWith(t, log);
   assert.deepEqual(await lacking(browser, SIDES), []);
@@ -1170,9 +1193,10 @@ test('R9, page-names 3: #r-bill\'s sent is in million tokens, the log\'s own on 
  * replay-core reads. A session is a list of its replies, each [tokens written to the cache, tokens read from it], with
  * 'cut' where a compaction stands; a reply's context is the two and 5 more. The sessions run one after another, the
  * main session first and then the agents in the order given, a record a minute; the main session starts the agents on
- * its first reply and holds a typed message before every fifth of its replies.
+ * its first reply and holds a typed message before every fifth of its replies. `refused` more calls on that reply
+ * start no agent.
  */
-function madeSessions(t, { main, agents = [], type = 'general-purpose' }) {
+function madeSessions(t, { main, agents = [], type = 'general-purpose', refused = 0 }) {
   const name = '99999999-8888-7777-6666-555555555555';
   const folder = mkdtempSync(join(tmpdir(), 'site-spec-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
@@ -1197,7 +1221,7 @@ function madeSessions(t, { main, agents = [], type = 'general-purpose' }) {
       }
       const [write, read] = item, i = form.calls.length;
       if (!agent && i % 5 === 0) form.humanMessages.push({ t: push({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'Go on' } }) });
-      const uses = !agent && i === 0 ? agents.map((_, k) => ({ type: 'tool_use', id: `use-${k}`, name: 'Agent', input: { subagent_type: type, description: 'a piece', prompt: 'a piece' } })) : [];
+      const uses = !agent && i === 0 ? Array.from({ length: agents.length + refused }, (_, k) => ({ type: 'tool_use', id: `use-${k}`, name: 'Agent', input: { subagent_type: type, description: 'a piece', prompt: 'a piece' } })) : [];
       const at = push({ type: 'assistant', message: {
         id: `${agent ?? 'main'}-${i}`, model, role: 'assistant', content: uses.length ? uses : [{ type: 'text', text: 'ok' }], usage: {
           input_tokens: 5, cache_creation_input_tokens: write, cache_read_input_tokens: read, output_tokens: 500,
@@ -1205,8 +1229,10 @@ function madeSessions(t, { main, agents = [], type = 'general-purpose' }) {
         } } });
       form.calls.push({ t: at, model, context: 5 + write + read, fresh: 5, cacheWrite: write, cacheWrite1h: 0, cacheRead: read, output: 500, tools: [] });
       uses.forEach((use, k) => {
-        push({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: use.id, content: 'started' }] }, toolUseResult: { status: 'async_launched', agentId: `a${k}` } });
-        form.agentCalls.push({ t: at, type, description: 'a piece', id: use.id, agentId: `a${k}` });
+        const agentId = k < agents.length ? `a${k}` : null;
+        const result = { type: 'tool_result', tool_use_id: use.id, content: agentId ? 'started' : 'refused', ...(agentId ? {} : { is_error: true }) };
+        push({ type: 'user', message: { role: 'user', content: [result] }, ...(agentId ? { toolUseResult: { status: 'async_launched', agentId } } : {}) });
+        form.agentCalls.push({ t: at, type, description: 'a piece', id: use.id, agentId });
       });
     }
     const path = agent ? join(folder, name, 'subagents', `agent-${agent}.jsonl`) : join(folder, `${name}.jsonl`);
@@ -1306,4 +1332,194 @@ test('page-names 1, contentOf\'s two lists: a dropped log with replies after a c
   const a = (await replayCore()).analyse(log.form);
   assert.equal(a.totals.fresh, 1_600_045, 'control: the made log holds these tokens');
   await billedByTheLists(log, { starts: [60_005], afters: Array(8).fill(6_005) });
+});
+
+// ---- page-names: the limit's line at 0, and what is the log's and what is the calculation's (after the tests above) ----
+
+/** A made log that hold() passes nothing of, on the page; `over` is whether its mark lies over the limit, `state` what the replay has to say of it. */
+async function limitAtZero(t, contexts, over, state) {
+  const log = madeLog(t, { contexts });
+  const { analyse, hold } = await replayCore();
+  const a = analyse(log.form), held = hold(a, 250_000);
+  assert.deepEqual([held.passed, held.mark > 250_000], [0, over], `control: no reply past the mark, ${held.mark}`);
+  const browser = await openWith(t, log);
+  assert.equal((await readReplay(browser)).state, state, 'control: the replay\'s state on the made log');
+  assert.deepEqual(await wrongLimit(browser, a), []);
+}
+
+test('page-names #r-limit at 0: a dropped log that compacted by itself over the limit, with no reply past the mark, is told the limit saves nothing more, and that the figures above are the designs\'', { skip: SKIP },
+  (t) => limitAtZero(t, cycles(3, [30_000, 90_000, 150_000, 210_000, 265_000]), true, 'ok'));
+
+test('page-names #r-limit at 0: a dropped log with no figure for its job, whose mark is the limit, is told the limit saves nothing, not nothing more, and nothing of figures of the designs', { skip: SKIP },
+  (t) => limitAtZero(t, [30_000, 90_000, 150_000, 200_000], false, 'outside'));
+
+test('page-names #r-limit at 0: a dropped log with a saving, whose mark is the limit, is told the limit saves nothing and that the figures above are the designs\'', { skip: SKIP },
+  (t) => limitAtZero(t, cycles(24, [30_000, 90_000, 150_000, 200_000]), false, 'ok'));
+
+/** The part of a small line, between its arrows, that names a side. */
+const partOf = (line, side) => line.split('→').find((part) => new RegExp(`\\b${side}\\b`, 'i').test(part)) ?? '';
+
+/** The figure that stands beside the words that name a side: the first after them in their part, else the last before. */
+function figureBeside(line, side, figure) {
+  const part = partOf(line, side), at = part.search(new RegExp(`\\b${side}\\b`, 'i'));
+  if (at < 0) return null;
+  return new RegExp(figure).exec(part.slice(at)) ?? [...part.slice(0, at).matchAll(new RegExp(figure, 'g'))].at(-1) ?? null;
+}
+
+const DOLLARS = /\$\s?(\d+(?:[.,]\d+)*)/, PERCENT = /(\d+(?:\.\d+)?)\s?%/, DURATION = /(\d+(?:\.\d+)?)\s*(min|h)\b/;
+
+const shownText = (browser, selector) => inPage(browser, (selector) => document.querySelector(selector)?.innerText.replace(/\s+/g, ' ').trim() ?? '', selector);
+
+/** The sample and a dropped log that ran without the skill, each with what replayExpected() gives for its sides. */
+async function bothSides(t, check) {
+  const { analyse } = await replayCore();
+  const session = (await sampleModule()).sampleSession();
+  const log = plainLog(t);
+  for (const [name, form, agents] of [['the sample, which ran with the skill', session.main, Object.values(session.agents)], ['a dropped log that ran without it', log.form, []]]) {
+    const expected = await replayExpected(form, agents);
+    const withThem = expected.side === 'skill' ? expected.ran : expected.other;
+    const without = expected.side === 'skill' ? expected.other : expected.ran;
+    const browser = await openPage();
+    if (form === log.form) await giveLog(browser, log.path, log.replies);
+    await check(browser, { name, side: expected.side, withThem, without, cost: analyse(form, agents).totals.cost });
+  }
+}
+
+test('page-names, the replay\'s words: #r-etc reads "without them" and "with them", each beside its side\'s figures, and holds no "as it ran"', { skip: SKIP }, async (t) => {
+  await bothSides(t, async (browser, { name, withThem, without }) => {
+    await eventually(async () => {
+      const text = await shownText(browser, '#r-etc');
+      const wrong = /as it ran/i.test(text) ? [`${name}: #r-etc holds "as it ran": "${text}"`] : [];
+      const sentences = text.split(/(?<=[.!?])\s+/);
+      const times = sentences.find((sentence) => /time\b/i.test(sentence) && /without them/i.test(sentence)) ?? '';
+      const rights = sentences.find((sentence) => PERCENT.test(sentence)) ?? '';
+      for (const [side, one] of [['without them', without], ['with them', withThem]]) {
+        const minutes = figureBeside(times, side, DURATION), share = figureBeside(rights, side, PERCENT);
+        const shown = minutes && Number(minutes[1]) * (minutes[2] === 'h' ? 60 : 1);
+        if (!minutes || Math.abs(shown - one.humanLoad) > Math.max(3, 0.05 * one.humanLoad)) wrong.push(`${name}: his time beside "${side}" is ${minutes?.[0] ?? 'not there'}, not ${one.humanLoad.toFixed(1)} min: "${text}"`);
+        if (!share || Math.abs(Number(share[1]) - 100 * one.rightAtCheckin) > 0.6) wrong.push(`${name}: the share right beside "${side}" is ${share?.[0] ?? 'not there'}, not ${(100 * one.rightAtCheckin).toFixed(1)}%: "${text}"`);
+      }
+      return wrong;
+    });
+  });
+});
+
+test('page-names, the replay\'s words: the bill\'s small line reads "without them" and "with them" and holds no "as it ran", which the lines of tokens and time keep', { skip: SKIP }, async (t) => {
+  await bothSides(t, async (browser, { name, withThem, without, cost }) => {
+    await eventually(async () => {
+      const bill = await shownText(browser, '#r-saved .count[data-saved="bill"]');
+      const wrong = /as it ran/i.test(bill) ? [`${name}: the bill's line holds "as it ran": "${bill}"`] : [];
+      for (const [side, one] of [['without them', without], ['with them', withThem]]) {
+        const sum = figureBeside(bill, side, DOLLARS);
+        if (!sum || Math.abs(Number(sum[1].replace(/,/g, '')) - one.bill) > Math.max(1, 0.01 * one.bill)) wrong.push(`${name}: the bill beside "${side}" is ${sum?.[0] ?? 'not there'}, not ${one.bill.toFixed(2)} USD: "${bill}"`);
+      }
+      for (const k of ['tokens', 'time']) {
+        const line = await shownText(browser, `#r-saved .count[data-saved="${k}"]`);
+        if (!/as it ran/i.test(line)) wrong.push(`${name}: the line of ${k} no longer says "as it ran": "${line}"`);
+      }
+      const tokens = await shownText(browser, '#r-saved .count[data-saved="tokens"]');
+      const own = figureBeside(tokens, 'as it ran', DOLLARS);
+      if (!own || Math.abs(Number(own[1].replace(/,/g, '')) - cost) > Math.max(1, 0.01 * cost)) wrong.push(`${name}: beside "as it ran" the line of tokens has ${own?.[0] ?? 'no sum'}, the log's own cost is ${cost.toFixed(2)} USD: "${tokens}"`);
+      return wrong;
+    });
+  });
+});
+
+test('page-names, the replay\'s words: the folded table heads the log\'s side "With the five designs" or "Without the five designs", not "As it ran"', { skip: SKIP }, async (t) => {
+  await bothSides(t, async (browser, { name, side }) => {
+    const heading = side === 'skill' ? 'With the five designs' : 'Without the five designs';
+    await eventually(async () => {
+      const table = await inPage(browser, () => {
+        const cell = document.querySelector('#r-bill [data-side="ran"]')?.closest('td, th');
+        const table = cell?.closest('table');
+        return table && { head: table.rows[0].cells[cell.cellIndex]?.textContent.replace(/\s+/g, ' ').trim() ?? '', all: table.textContent.replace(/\s+/g, ' ') };
+      });
+      if (!table) return [`${name}: #r-bill has no table with a cell of the log's side`];
+      const wrong = table.head.toLowerCase() === heading.toLowerCase() ? [] : [`${name}: the column of the log's side is headed "${table.head}", not "${heading}"`];
+      if (/as it ran/i.test(table.all)) wrong.push(`${name}: the table still holds "As it ran"`);
+      return wrong;
+    });
+  });
+});
+
+/**
+ * What the page lacks of the words "left a log": where the line that names the agent calls gives a count over #ticker's
+ * count of agents at the end, it says how many of the calls left a log the page was given (`given`).
+ */
+async function wrongLeft(browser, given) {
+  await setRange(browser, '#playhead', 'max');
+  const { lines, ticker } = await inPage(browser, () => {
+    const holders = [...document.querySelectorAll('#replay *')].filter((el) => !el.closest('#r-log') && [...el.childNodes].some((node) => node.nodeType === 3 && /agent calls?/i.test(node.textContent)));
+    return { lines: [...new Set(holders.map((el) => el.closest('p, li, div, summary, td') ?? el))].map((el) => el.textContent.replace(/\s+/g, ' ').trim()), ticker: document.querySelector('#ticker')?.textContent ?? '' };
+  });
+  const text = lines.join(' ');
+  const calls = Number(/(\d+) agent calls?/i.exec(text)?.[1]), agents = Number(/(\d+) agents?\b/i.exec(ticker)?.[1]);
+  if (!(calls > agents)) return [`control: the line names ${calls} agent calls and #ticker ${agents} agents: "${text}" / "${ticker}"`];
+  const said = text.split(/(?<=[.!?])\s+/).filter((sentence) => /left a log/i.test(sentence));
+  const count = new RegExp(`\\b(${given}|${['no', 'one', 'two', 'three'][given]})\\b`, 'i');
+  return said.some((sentence) => count.test(sentence)) ? [] : [`no sentence says that ${given} of the ${calls} calls "left a log", where #ticker counts ${agents} agents: "${text}"`];
+}
+
+test('page-names, the replay\'s words: where the agent calls named are more than #ticker\'s agents, the line says how many left a log the page was given (the sample\'s 2 of 3, pinned; a dropped log\'s 1 of 3)', { skip: SKIP }, async (t) => {
+  const sample = await openPage();
+  await eventually(() => wrongLeft(sample, 2));
+  // 3 calls: one starts no agent, and of the 2 agents started the log of one is given.
+  const log = madeSessions(t, { main: grown([4_000, 16_000], 40_000, 5), agents: Array(2).fill(grown([12_000, 0], 35_000, 4)), refused: 1 });
+  const browser = await openPage();
+  await giveLog(browser, log.paths.slice(0, 2), log.form.calls.length + log.agents[0].calls.length);
+  await eventually(() => wrongLeft(browser, 1));
+});
+
+test('page-names, the replay\'s words: no sentence of #r-limit starts with a count of logs in lower case', { skip: SKIP }, async (t) => {
+  const skill = { type: 'agent-swarm:agent-swarm-helper' };
+  const one = madeLog(t, { contexts: cycles(6, OVER), ...skill, calls: 2 });   // one log, past the limit
+  const some = madeSessions(t, { main: grown([4_000, 16_000], 40_000, 3), agents: Array(2).fill(grown([60_000, 0], 100_000, 4)), ...skill });   // 2 of 3 logs past it
+  for (const [name, paths, replies] of [['one log', one.path, one.replies], ['two of three logs', some.paths, some.replies]]) {
+    const browser = await openPage();
+    await giveLog(browser, paths, replies);
+    await eventually(async () => {
+      const text = await shownText(browser, '#r-limit');
+      if (!/\blogs?\b/i.test(text)) return [`control: ${name}: #r-limit counts no log: "${text}"`];
+      const low = text.split(/(?<=[.!?])\s+/).filter((sentence) => /^\p{Ll}/u.test(sentence));
+      return low.length ? [`${name}: a sentence of #r-limit starts in lower case: "${low.join('" "')}"`] : [];
+    });
+  }
+});
+
+/** The text the page shows with every fold open: its lines and the words of its attributes that a visitor is given. */
+const openText = (browser) => inPage(browser, () => {
+  for (const fold of document.querySelectorAll('details')) fold.open = true;
+  const given = [...document.querySelectorAll('[title], [aria-label], [alt]')].map((el) => ['title', 'aria-label', 'alt'].map((name) => el.getAttribute(name) ?? '').join(' '));
+  return `${document.body.innerText}\n${given.join('\n')}`.replace(/\s+/g, ' ');
+});
+
+test('page-names, the page\'s words for the share right: no text the page shows holds "what you asked for", with design 5 on and switched off', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  for (const on of [true, false]) {
+    await setCheck(browser, '[data-design="planFiles"]', on);
+    const text = await openText(browser);
+    assert.ok(/check-in/i.test(text) && /compaction/i.test(text), 'control: the words on the share are in the text read');
+    assert.deepEqual(text.match(/.{0,80}what you asked for.{0,40}/gi) ?? [], [], `with design 5 ${on ? 'on' : 'off'}`);
+  }
+});
+
+test('page-names, the page\'s words for the share right: the foot\'s paragraph on the share holds the function\'s 85% (GUESS.KEEP) as an "assumption", its 30 minutes (PICKS.interval), "summary" and a sentence on a plan file after a compaction', { skip: SKIP }, async () => {
+  const { GUESS, PICKS } = await calc();
+  const kept = `${+(100 * GUESS.KEEP).toFixed(4)}%`, look = `${PICKS.interval} minutes`;      // the two typed by hand in the foot
+  const browser = await openPage();
+  const paragraphs = await inPage(browser, () => [...document.querySelectorAll('footer p')].filter((p) => window.__visible(p)).map((p) => p.innerText.replace(/\s+/g, ' ').trim()));
+  const share = paragraphs.filter((text) => /check-in|share/i.test(text));
+  assert.ok(share.length, `no paragraph of the foot speaks of the share: ${JSON.stringify(paragraphs)}`);
+  const lacks = (text) => [
+    ...[kept, 'assumption', look, 'summary'].filter((words) => !new RegExp(`(?<![\\d.])${words.replaceAll('.', '\\.')}`, 'i').test(text)),
+    ...(text.split(/(?<=[.!?])\s+/).some((sentence) => /\bplan\b/i.test(sentence) && /compaction/i.test(sentence)) ? [] : ['a sentence on a plan file and a compaction']),
+  ];
+  assert.ok(share.some((text) => !lacks(text).length), `the foot's paragraph on the share lacks ${JSON.stringify(share.map(lacks))}: ${JSON.stringify(share)}`);
+});
+
+test('page-names, the page\'s words for the share right: the small text of the row "Right at a check-in" says what a check-in is, a look at the work, and that the share is of the session\'s content', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  const small = await inPage(browser, () => document.querySelector('#slip [data-field="rightAtCheckin"]')?.closest('tr')?.querySelector('th small')?.innerText.replace(/\s+/g, ' ').trim() ?? null);
+  assert.notEqual(small, null, 'no small text in the head of the row of the share right');
+  assert.deepEqual([/\blook\b/i, /\bsession['’]s content\b|\bcontent of (the|a|each) session/i].filter((words) => !words.test(small)).map(String), [], `the small text is "${small}"`);
 });
