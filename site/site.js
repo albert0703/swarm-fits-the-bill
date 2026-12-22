@@ -169,7 +169,7 @@ const DESIGNS = [
 // A job is its tokens of work counted once and whether the human is there. A setup is a state of the five switches (designs 1 to 5 on or off),
 // or a column that starts from one. The cells hold the terms at four jobs, R_JOBS, the ones an earlier count of each design (R) was made at:
 // "R's four" in the comments below. After the sums comes the rule of the human's check-ins.
-// The cells, `rule`, `ledger`, `finish`, `runAt` and `refuse` are a port of plan/e75e4dc2/src/shared/shared.mjs (sha256 ce0f9a78857bf542);
+// The cells, `rule`, `ledger`, `finish`, `runAt` and `refuse` are a port of plan/e75e4dc2/src/shared/shared.mjs (sha256 d3560a86d511b652);
 // a cell's comment gives the line of the ledger file it comes from (ledger-1.md to ledger-5.md).
 // ---------------------------------------------------------------------------
 
@@ -339,8 +339,12 @@ const dOf = (key) => Object.fromEntries([1, 2, 3, 4, 5].map((k) => [k, key[k - 1
 // ---- the rule of the human's check-ins (shared.mjs:116-135) ----
 const Q = GUESS.KEEP, SITTING_GAP = 20, HELD_WAIT = 60.5;
 const meanLost = (qq, c) => (c <= 0 || qq >= 1 ? 0 : 1 - (1 - qq ** c) / (c * Math.log(1 / qq)));
+// f, the share of what a session needs that a compaction cannot take. F_PLAN: this skill's, with the plan files, set so that its share right at a
+// check-in is 98% at 5M of work with the human there, the author's figure. F_LOGS: what one event of a loss in the logs gives (checkin.mjs:74), the
+// most that `refuse` lets a column claim.
+const F_PLAN = 0.9554;
 const REDONE_LOGS = 0.00042, C_LOGS = 47 / 6;
-const F_PLAN = 1 - REDONE_LOGS / meanLost(Q, C_LOGS);   // f with plan files, by the effect (checkin.mjs:74)
+const F_LOGS = 1 - REDONE_LOGS / meanLost(Q, C_LOGS);
 // The human's check-ins count on the minutes the sessions work: `waits`, the clock's minutes in a wait for the human, are left out of the count.
 // The waits stand once in the clock after the rule (shared.mjs:131-133, the fifth pass): no session works in a wait, so no work done again lies in one.
 function rule({ usd, clock, n, f = 0, I, returns, G, own = 0, link = 1, bill = 'larger', waits = 0 }) {
@@ -410,6 +414,7 @@ function ledger(j, d, o) {
 const cell = (at, src, kind = 'guess', fixed = false) => ({ at, src, kind, fixed });
 const atJob = (c, j) => c.at[JOBS.indexOf(j)];
 // The cells of the two skills' columns are columns.md's figures at R's four jobs; a cell's `src` is the line of columns.md it is taken from.
+// The heavy column's f is the author's figure of its share right at a check-in, read back through the rule (SPEC-16.md, R11).
 const everyJob = (x) => [x, x, x, x];
 const PASS_PIECES = [8, 30, 30, 72];   // finished tasks of the heavy column, over the passes: a review session each (columns.md:147)
 const WAVE = [6, 9.7, 9.7, 11.5];      // pieces' sessions at one time, as this skill's waves (columns.md:147)
@@ -445,6 +450,7 @@ const COLUMNS = {
       ],
     },
     set: {
+      f: cell(everyJob(0.9737), 'SPEC-16.md:25', 'guess'),                            // set so that its share right at a check-in is 99% at 5M of work with the human there
       waits: [                                                                        // one stop for his yes, in place of this skill's waits
         cell([60.5, 60.5, 0, 0], 'columns.md:117', 'guess', true),                    // he is there
         cell([0, 0, 46, 91.2864], 'columns.md:117', 'guess'),                         // he is away: the state's waits / 0.625, so it grows with the job
@@ -584,7 +590,7 @@ function refuse(col, W) {
   const pct = (x) => (100 * x).toFixed(3) + '%';
   if (!num(W) || W <= 0) { r.push(`W ${W} is no number over 0`); return r; }
   if (!num(col.f) || !num(col.n) || !num(ses)) { r.push(`f ${col.f}, n ${col.n} or the sessions ${ses} is no finite number`); return r; }
-  if (col.f < 0 || col.f > F_PLAN + 1e-12) r.push(`f ${pct(col.f)} is over this skill's ${pct(F_PLAN)}, the one value a job's log gives, or under 0`);
+  if (col.f < 0 || col.f > F_LOGS + 1e-12) r.push(`f ${pct(col.f)} is over the logs' ${pct(F_LOGS)}, the one value a job's log gives, or under 0`);
   else if (col.f > 0 && !(col.cls && col.cls.file === true && col.cls.readAgain === true)) r.push(`f ${pct(col.f)} is over 0 and the column does not say that a plan or spec file is written and that a session reads it again after a compaction`);
   if (ses < 1 || ses > Math.max(1, Math.ceil(W / PIECE_MIN))) r.push(`${ses} sessions: under 1, or over ${Math.max(1, Math.ceil(W / PIECE_MIN))}, the job over R's smallest piece of ${PIECE_MIN} tokens`);
   else if (ses > 1 && !(col.cls && col.cls.cut === true)) r.push(`${ses} sessions and the column does not say that the job is cut into pieces for fresh sessions`);
@@ -716,7 +722,7 @@ function workOf(content, setup = 'skill', there = true, picks) {
   for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; if (mid * (1 + share(mid)) < content) lo = mid; else hi = mid; }
   return (lo + hi) / 2;
 }
-return { DATA, GUESS, MODEL_PRICE, QUESTIONS, AGAIN, PLAN, RUN, WORK_TOKENS, REVIEW_SIZE, SETUP_IDS, SETUP_NAMES, QUESTION_COUNT, A_MIN, REDO_SIZE, modelPrice, redoRate, hourOf, REDONE, questionsOf, DESIGNS, RFIG, R_JOBS, RANGE, ONE_SESSION_SIZES, DESIGN_IDS, PICKS, keyOf, designsOf, F_PLAN, rule, cell, COLUMNS, unsourced, refuse, bill, bills, termOf, START_TOKENS, AFTER_COMPACTION_TOKENS, contentOf, workOf };
+return { DATA, GUESS, MODEL_PRICE, QUESTIONS, AGAIN, PLAN, RUN, WORK_TOKENS, REVIEW_SIZE, SETUP_IDS, SETUP_NAMES, QUESTION_COUNT, A_MIN, REDO_SIZE, modelPrice, redoRate, hourOf, REDONE, questionsOf, DESIGNS, RFIG, R_JOBS, RANGE, ONE_SESSION_SIZES, DESIGN_IDS, PICKS, keyOf, designsOf, F_PLAN, F_LOGS, rule, cell, COLUMNS, unsourced, refuse, bill, bills, termOf, START_TOKENS, AFTER_COMPACTION_TOKENS, contentOf, workOf };
 })();
 
 modules['log-core.mjs'] = (() => {
