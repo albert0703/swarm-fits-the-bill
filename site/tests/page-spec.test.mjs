@@ -7,9 +7,9 @@
 //   SITE_DIR   the folder of the page, else site/. calc-core.mjs is the one in that folder's parent.
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { findBrowser, launch, sleep } from './cdp.mjs';
 
@@ -311,9 +311,9 @@ function longLog(t) {
   return path;
 }
 
-/** Gives a log to #log-file and waits until the page shows it: `calls` replies, not the sample. */
+/** Gives a log to #log-file, with the logs of its agents if more paths come, and waits until the page shows it: `calls` replies, not the sample. */
 async function giveLog(browser, path, calls) {
-  await browser.setFiles('#log-file', [path]);
+  await browser.setFiles('#log-file', [path].flat());
   await eventually(async () => {
     const seen = await inPage(browser, () => ({
       sample: document.querySelector('#log-name')?.getAttribute('data-sample') ?? null,
@@ -353,15 +353,18 @@ const billCell = (seen, side, field) => {
  * gives how the other side stands to it, his minutes are set on the log's clock (P1), a log without the skill is held at
  * 250k before the ratio (P8), and what is saved is the side without the designs less the side with them.
  */
-async function replayExpected(form, agents = [], { pay = 40, there: set } = {}) {
+async function replayExpected(form, agents = [], { pay = 40, there: set, lists } = {}) {
   const contentOf = await exported('contentOf'), workOf = await exported('workOf'), bills = await exported('bills');
   const core = await replayCore();
   const a = core.analyse(form, agents);
   const clock = core.workingMinutes(a, 15);
   const there = set ?? core.sittingsSpan(a) / clock >= 0.5;
   const side = core.ranWithSkill(a) ? 'skill' : 'noskill';
-  // page-names.md, the row of contentOf(): a session's start and what follows a compaction are no content of the job.
-  const content = contentOf({ fresh: a.totals.fresh, sessions: 1 + agents.length, compactions: a.compactionCount });
+  // page-names.md, the rows of contentOf() and of its two lists: a session's start and what follows a compaction are no
+  // content of the job, each taken off at most as large as the log holds it. `lists` {} is the call without the lists.
+  const { starts, afters } = lists ?? { starts: a.startFresh, afters: a.afterFresh };
+  // A list that is not there is left out of the call by its name: contentOf() refuses an argument it does not know.
+  const content = contentOf({ fresh: a.totals.fresh, sessions: 1 + agents.length, compactions: a.compactionCount, ...(starts && { starts }), ...(afters && { afters }) });
   assert.notEqual(content, null, 'control: the session holds content for the function');
   const rows = bills({ work: workOf(content, side, there), there, pay }).setups;
   const ran = rows[side], other = rows[side === 'skill' ? 'noskill' : 'skill'];
@@ -1158,4 +1161,149 @@ test('R9, page-names 3: #r-bill\'s sent is in million tokens, the log\'s own on 
   assert.notEqual(hold(a, 250_000).sent, a.totals.sent, 'control: the limit moves what this log sends');
   await giveLog(browser, log.path, log.replies);
   await eventually(() => wrongSent(browser, a));
+});
+
+// ---- page-names 1, contentOf's two lists: sessions that start small (after the tests above, whose numbers stand) ----
+
+/**
+ * A main log and the logs of its agents, written as Claude Code writes them, and the same sessions in the form
+ * replay-core reads. A session is a list of its replies, each [tokens written to the cache, tokens read from it], with
+ * 'cut' where a compaction stands; a reply's context is the two and 5 more. The sessions run one after another, the
+ * main session first and then the agents in the order given, a record a minute; the main session starts the agents on
+ * its first reply and holds a typed message before every fifth of its replies.
+ */
+function madeSessions(t, { main, agents = [], type = 'general-purpose' }) {
+  const name = '99999999-8888-7777-6666-555555555555';
+  const folder = mkdtempSync(join(tmpdir(), 'site-spec-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const model = 'claude-opus-5-6';
+  const paths = [];
+  let clock = Date.parse('2026-02-03T08:00:00Z');
+  const made = (items, agent) => {
+    const form = { start: 0, end: 0, model, compactions: [], agentCalls: [], humanMessages: [], calls: [] };
+    const records = [];
+    const push = (record) => {
+      clock += 60_000;
+      records.push({ sessionId: name, timestamp: new Date(clock).toISOString(), ...(agent ? { isSidechain: true, agentId: agent } : {}), ...record });
+      form.start ||= clock;
+      form.end = clock;
+      return clock;
+    };
+    for (const item of items) {
+      if (item === 'cut') {
+        const cut = { trigger: 'auto', preTokens: form.calls.at(-1)?.context ?? 0, postTokens: 20_000 };
+        form.compactions.push({ t: push({ type: 'system', subtype: 'compact_boundary', compactMetadata: cut }), before: cut.preTokens, after: cut.postTokens, trigger: cut.trigger });
+        continue;
+      }
+      const [write, read] = item, i = form.calls.length;
+      if (!agent && i % 5 === 0) form.humanMessages.push({ t: push({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'Go on' } }) });
+      const uses = !agent && i === 0 ? agents.map((_, k) => ({ type: 'tool_use', id: `use-${k}`, name: 'Agent', input: { subagent_type: type, description: 'a piece', prompt: 'a piece' } })) : [];
+      const at = push({ type: 'assistant', message: {
+        id: `${agent ?? 'main'}-${i}`, model, role: 'assistant', content: uses.length ? uses : [{ type: 'text', text: 'ok' }], usage: {
+          input_tokens: 5, cache_creation_input_tokens: write, cache_read_input_tokens: read, output_tokens: 500,
+          cache_creation: { ephemeral_5m_input_tokens: write, ephemeral_1h_input_tokens: 0 },
+        } } });
+      form.calls.push({ t: at, model, context: 5 + write + read, fresh: 5, cacheWrite: write, cacheWrite1h: 0, cacheRead: read, output: 500, tools: [] });
+      uses.forEach((use, k) => {
+        push({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: use.id, content: 'started' }] }, toolUseResult: { status: 'async_launched', agentId: `a${k}` } });
+        form.agentCalls.push({ t: at, type, description: 'a piece', id: use.id, agentId: `a${k}` });
+      });
+    }
+    const path = agent ? join(folder, name, 'subagents', `agent-${agent}.jsonl`) : join(folder, `${name}.jsonl`);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `${records.map((record) => JSON.stringify(record)).join('\n')}\n`);
+    paths.push(path);
+    return form;
+  };
+  const form = made(main);
+  const forms = agents.map((items, k) => made(items, `a${k}`));
+  return { paths, form, agents: forms, replies: [form, ...forms].reduce((sum, one) => sum + one.calls.length, 0) };
+}
+
+/** A first reply and `n` more, each `step` tokens over the context before it. */
+const grown = ([write, read], step, n) => [[write, read], ...Array.from({ length: n }, (_, k) => [step, write + read + k * step])];
+
+/**
+ * Sessions for analyse()'s two lists. In the main session: a start of 20,005; after the first compaction a reply with
+ * 30,005 not read from the cache, over AFTER_COMPACTION_TOKENS; after two compactions one reply, with 14,005 of its
+ * context of 29,005 not read from the cache; a last compaction with no reply after it. Of the agents, the first has a
+ * compaction before its first reply of 12,005 and one before its second, with 9,005 not read; the second starts later,
+ * over START_TOKENS.
+ */
+const listed = (t) => madeSessions(t, {
+  main: [[4_000, 16_000], [40_000, 20_000], 'cut', [30_000, 10_000], [20_000, 40_000], 'cut', 'cut', [14_000, 15_000], [5_000, 29_000], 'cut'],
+  agents: [['cut', [12_000, 0], 'cut', [9_000, 1_000]], [[50_000, 0], [1_000, 50_000]]],
+});
+
+test('page-names 1, contentOf\'s two lists: analyse() gives startFresh, the first context of each session that has a reply, the main session first and the agents as they are handed in', async (t) => {
+  const { analyse } = await replayCore();
+  const { form, agents: [early, late] } = listed(t);
+  const none = { start: form.start, end: form.end, model: form.model, compactions: [], agentCalls: [], humanMessages: [], calls: [] };
+  assert.deepEqual(analyse(form, [late, none, early]).startFresh, [20_005, 50_005, 12_005]);
+  assert.deepEqual(analyse(form).startFresh, [20_005], 'with no agent handed in');
+});
+
+test('page-names 1, contentOf\'s two lists: analyse() gives afterFresh, what the first reply after a compaction did not read from the cache, where that reply is not its session\'s first', async (t) => {
+  const { analyse } = await replayCore();
+  const { form, agents: [early, late] } = listed(t);
+  const a = analyse(form, [late, early]);
+  assert.equal(a.compactionCount, 6, 'control: the made sessions hold 4 compactions and 2');
+  // The main session's two come before the agent's in time and in the order the sessions are handed in.
+  assert.deepEqual(a.afterFresh, [30_005, 14_005, 9_005]);
+  assert.deepEqual(analyse(late).afterFresh, [], 'on a session with no compaction');
+});
+
+test('page-names 1, contentOf\'s two lists, on the sample: analyse() gives them and the sample\'s job is the same with them as without (pins the sample\'s figures: none of its starts and none of its replies after a compaction is under the size)', async () => {
+  const { analyse, replies } = await replayCore();
+  const contentOf = await exported('contentOf');
+  const sample = (await sampleModule()).sampleSession();
+  const sessions = [sample.main, ...Object.values(sample.agents)];
+  const a = analyse(sample.main, Object.values(sample.agents));
+  const per = sessions.map((one) => replies(one));
+  const sorted = (list) => list && [...list].sort((x, y) => x - y);
+  assert.deepEqual(a.startFresh, per.map((list) => list[0].fresh), 'startFresh');
+  assert.deepEqual(sorted(a.afterFresh), sorted(per.flatMap((list) => list.filter((reply, i) => i > 0 && reply.starts).map((reply) => reply.fresh))), 'afterFresh');
+  const whole = { fresh: a.totals.fresh, sessions: sessions.length, compactions: a.compactionCount };
+  assert.equal(contentOf({ ...whole, starts: a.startFresh, afters: a.afterFresh }), contentOf(whole), 'the sample\'s job moved');
+});
+
+/**
+ * Gives the made logs to the page. It must not bill the job of the call without the two lists, and must bill the job of
+ * the call with them (`lists`, the made logs' own by hand).
+ */
+async function billedByTheLists(log, lists) {
+  const browser = await openPage();
+  await giveLog(browser, log.paths, log.replies);
+  const without = await replayExpected(log.form, log.agents, { lists: {} });
+  let shown;
+  await eventually(async () => {
+    shown = (await readReplay(browser)).saved.find((count) => count.k === 'bill')?.value;
+    return shown ? [] : ['#r-saved holds no saved bill'];
+  });
+  assert.ok(!near(shown, without.saved.bill), `the page bills the job of the call without the lists: saved bill ${shown} USD`);
+  const billed = await replayExpected(log.form, log.agents, { lists });
+  await eventually(() => wrongReplay(browser, billed));
+}
+
+test('page-names 1, contentOf\'s two lists: a dropped log whose sessions start under START_TOKENS is billed at the job with each start as large as the log holds it', { skip: SKIP }, async (t) => {
+  // The main session starts at 20,005 and grows to 220,005; 12 agents start at 12,005 and grow to 152,005. No compaction.
+  // Content without the lists: 2,044,065 - 13 x 37,292 = 1,559,269. With them: 2,044,065 - 20,005 - 12 x 12,005 = 1,880,000.
+  // Difference: (37,292 - 20,005) + 12 x (37,292 - 12,005) = 320,731 tokens, 0.32M of content.
+  // With the function of this tree the saved bill is 25.94 USD with the lists and 23.93 USD without.
+  const log = madeSessions(t, { main: grown([4_000, 16_000], 40_000, 5), agents: Array(12).fill(grown([12_000, 0], 35_000, 4)), type: 'agent-swarm:agent-swarm-helper' });
+  const a = (await replayCore()).analyse(log.form, log.agents);
+  assert.equal(a.totals.fresh, 2_044_065, 'control: the made logs hold these tokens');
+  await billedByTheLists(log, { starts: [20_005, ...Array(12).fill(12_005)], afters: [] });
+});
+
+test('page-names 1, contentOf\'s two lists: a dropped log with replies after a compaction under AFTER_COMPACTION_TOKENS is billed at the job with each as large as the log holds it', { skip: SKIP }, async (t) => {
+  // One session that starts at 60,005, over START_TOKENS, and grows to 200,005. 8 times: a compaction, a reply of
+  // context 31,005 of which 25,000 are read from the cache (6,005 not read), and growth to 200,005 again.
+  // Content without the lists: 1,600,045 - 37,292 - 8 x 27,904 = 1,339,521. With them: 1,600,045 - 37,292 - 8 x 6,005 =
+  // 1,514,713. Difference: 8 x (27,904 - 6,005) = 175,192 tokens, 0.18M of content.
+  // With the function of this tree the saved bill is 2.93 USD with the lists and 4.38 USD without.
+  const log = madeSessions(t, { main: [[60_000, 0], [140_000, 60_000], ...Array(8).fill(['cut', [6_000, 25_000], [169_000, 31_000]]).flat(1)] });
+  const a = (await replayCore()).analyse(log.form);
+  assert.equal(a.totals.fresh, 1_600_045, 'control: the made log holds these tokens');
+  await billedByTheLists(log, { starts: [60_005], afters: Array(8).fill(6_005) });
 });
