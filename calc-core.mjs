@@ -572,13 +572,49 @@ function ledger(j, d, o) {
 // `fixed` = it does not grow with the job: outside R's rows the nearest row's value stands, in place of that value per 1M of work.
 export const cell = (at, src, kind = 'guess', fixed = false) => ({ at, src, kind, fixed });
 const atJob = (c, j) => c.at[JOBS.indexOf(j)];
+// The cells of the two skills' columns are columns.md's figures at R's four jobs; a cell's `src` is the line of columns.md it is taken from.
+const everyJob = (x) => [x, x, x, x];
+const PASS_PIECES = [8, 30, 30, 72];   // finished tasks of the heavy column, over the passes: a review session each (columns.md:147)
+const WAVE = [6, 9.7, 9.7, 11.5];      // pieces' sessions at one time, as this skill's waves (columns.md:147)
 // The four columns. `base`: the state of the ledger a column starts from, 5 digits; null: the state the five switches give.
 // `out`: terms of the human's minutes outside the check-ins taken out, by the names of the ledger's `hisBy`. `add`: cells added to the state's sums.
-// `set`: cells in place of the state's sums or of the values the rule takes. `claims`: what `refuse` reads. `values: null`: the column waits (`open`).
+// `set`: cells in place of the state's sums or of the values the rule takes. Under a name of `add` or `set`: a cell, or a list of cells whose
+// values add. `claims`: what `refuse` reads. `values: null`: the column waits (`open`).
 export const COLUMNS = {
   noskill: { name: 'No skill', base: '00000' },
-  light: { name: 'Light skill', base: '00000', reference: null, values: null },
-  heavy: { name: 'Heavy skill', base: '11111', reference: null, heavyOn: null, values: null },
+  // A skill or two of the person's own, none named: no skill's state, and f at the share a notes file of the person's own gives back
+  light: { name: 'Light skill', base: '00000', reference: null,
+    set: { f: cell(everyJob(0.5), 'columns.md:143', 'guess') },
+    claims: { file: true, readAgain: true } },                                        // columns.md:143: the class that f over 0 needs
+  // superpowers on this skill's state: what it pays for that this skill does not is added, what only this skill pays for is taken out
+  heavy: { name: 'Heavy skill', base: '11111', reference: 'superpowers', heavyOn: 'tokens',
+    out: ['m4_HA1', 'm4_HA3',            // columns.md:124: his read of a held step and his answers to its points
+      'm5_H1', 'm5_H5', 'm5_H6'],        // columns.md:125: design 5's terms of that read
+    add: {   // per sum: the part that grows with the job, then the part once a job
+      usd: [
+        // a review session per finished task at 4.38 (:111), less this skill's own reviewer sessions of a held step (:110), less, with him
+        // away, the wrong direction's work saved because he reads the plan and catches it at his rate (:113)
+        cell(PASS_PIECES.map((n, i) => n * 4.38 - [1.9243, 5.7728, 14.7903, 47.1243][i] - [0, 0, 15.5621, 58.0888][i]), 'columns.md:147', 'guess'),
+        cell(everyJob(4.38), 'columns.md:147', 'guess', true),                        // one review of the branch at the end
+      ],
+      clockOff: [
+        // the same three on the clock (:115): the reviews, 17.5 minutes each, as many at once as this skill's waves
+        cell(PASS_PIECES.map((n, i) => n * 17.5 / WAVE[i] - [7.438, 22.313, 59.063, 188.125][i] - [0, 0, 44.7751, 241.8431][i]), 'columns.md:147', 'guess'),
+        cell(everyJob(17.5), 'columns.md:147', 'guess', true),
+      ],
+      his: [
+        cell([0, 0, -7.7422, -12.9039], 'columns.md:147', 'guess'),                   // less: his minutes on a wrong direction, fewer as he catches it (:123)
+        cell(everyJob(43.5), 'columns.md:147', 'guess', true),                        // before the build: answers 7.5, yes 3.0 (:127), a read of the plan 33 (:126)
+      ],
+    },
+    set: {
+      waits: [                                                                        // one stop for his yes, in place of this skill's waits
+        cell([60.5, 60.5, 0, 0], 'columns.md:117', 'guess', true),                    // he is there
+        cell([0, 0, 46, 91.2864], 'columns.md:117', 'guess'),                         // he is away: the state's waits / 0.625, so it grows with the job
+      ],
+      shared: cell(everyJob(1), 'columns.md:147', 'guess', true),                     // his read shares a check-in's or a return's switch
+    },
+    claims: { file: true, readAgain: true, cut: true, sessions: cell(JOBS.map((j) => PIECES[j]), 'columns.md:147', 'guess') } },
   skill: { name: 'This skill', base: null },
 };
 const SUMS = ['usd', 'clockOff', 'waits', 'his', 'm3his', 'n', 'ownUsd'], VALUES = ['f', 'gave', 'returns', 'shared', 'sessions'];
@@ -586,8 +622,9 @@ const HIS_TERMS = ['m1_H1H3', 'm2_H5H7', 'm2_H1', 'm3_H1H3R1', 'm4_HW', 'm4_HA1'
 // The cells of a column with no source, no kind or not 4 numbers, and the names the ledger does not hold.
 export function unsourced(col) {
   const bad = [], ok = (c) => Boolean(c) && Array.isArray(c.at) && c.at.length === 4 && c.at.every(Number.isFinite) && typeof c.src === 'string' && c.src.trim().length > 0 && (c.kind === 'line' || c.kind === 'guess');
-  for (const [k, c] of Object.entries(col.add ?? {})) if (!SUMS.includes(k) || !ok(c)) bad.push('add.' + k);
-  for (const [k, c] of Object.entries(col.set ?? {})) if (!(SUMS.includes(k) || VALUES.includes(k)) || !ok(c)) bad.push('set.' + k);
+  const okAll = (c) => (Array.isArray(c) ? c.length > 0 && c.every(ok) : ok(c));
+  for (const [k, c] of Object.entries(col.add ?? {})) if (!SUMS.includes(k) || !okAll(c)) bad.push('add.' + k);
+  for (const [k, c] of Object.entries(col.set ?? {})) if (!(SUMS.includes(k) || VALUES.includes(k)) || !okAll(c)) bad.push('set.' + k);
   for (const k of col.out ?? []) if (!HIS_TERMS.includes(k)) bad.push('out.' + k);
   if (col.claims?.sessions && !ok(col.claims.sessions)) bad.push('claims.sessions');
   return bad;
@@ -599,8 +636,12 @@ function sumsAt(col, j, d, o) {
   L.stages2 = M2.stages[j];
   L.fixed = {};
   for (const k of col.out ?? []) { L.his -= L.hisBy[k]; L.hisBy = { ...L.hisBy, [k]: 0 }; }
-  for (const [k, c] of Object.entries(col.add ?? {})) { L[k] += atJob(c, j); if (c.fixed) L.fixed[k] = atJob(c, j); }
-  for (const [k, c] of Object.entries(col.set ?? {})) { L[k] = atJob(c, j); if (c.fixed && !SHARES.includes(k)) L.fixed[k] = atJob(c, j); }
+  // L.fixed[k]: the part of L[k] that does not grow with the job
+  for (const [k, cells] of Object.entries(col.add ?? {})) for (const c of [].concat(cells)) { L[k] += atJob(c, j); if (c.fixed) L.fixed[k] = (L.fixed[k] ?? 0) + atJob(c, j); }
+  for (const [k, cells] of Object.entries(col.set ?? {})) {
+    L[k] = 0; delete L.fixed[k];
+    for (const c of [].concat(cells)) { L[k] += atJob(c, j); if (c.fixed && !SHARES.includes(k)) L.fixed[k] = (L.fixed[k] ?? 0) + atJob(c, j); }
+  }
   L.clock = L.clockOff + L.waits;
   if (col.claims?.sessions) L.sessions = atJob(col.claims.sessions, j);
   return L;
@@ -723,7 +764,8 @@ export function bill({ work = 5, there = true, pay = 40, setup = 'skill', design
   if (s.stop) return { ...row, state: 'outside', mark: 'outside', why: s.stop };
   const L = s.L, x = finish(L, there, d, W / 1e6, o, pay), r = x.r;
   if (col.set || col.add || col.out) {              // a column that is not a state of the ledger
-    const no = refuse({ f: x.f, n: x.n, cls: col.claims, sessions: L.sessions ?? 1 }, W);
+    // a job has one session or more; a claim that grows with the job comes to less than one on a small job
+    const no = refuse({ f: x.f, n: x.n, cls: col.claims, sessions: Math.max(1, L.sessions ?? 1) }, W);
     if (no.length) return { ...row, state: 'refused', mark: s.mark, why: no.join('; ') };
   }
   return { ...row, mark: s.mark, lineBetween: s.lineBetween, tokensUsd: r.usd, time: r.clock, humanLoad: x.humanLoad, humanUsd: x.humanLoad * pay / 60, bill: x.bill,
