@@ -39,9 +39,10 @@
 .loss { margin: 0; padding-top: 14px; border-top: 1px solid var(--rule); font-size: 15px; color: var(--ink-2); }
 .loss.on { font: 700 min(27px, var(--sum, 27px))/1.08 var(--sign); font-stretch: 75%; color: var(--ink); text-wrap: balance; }
 
-/* The bill sticks near the window's top until the row it shares with the switches ends. Where its column is narrow its
-   rows are laid out by the container rule below. */
+/* The pay and the bill under it stick near the window's top until the row they share with the switches ends. Where their
+   column is narrow the bill's rows are laid out by the container rule below. */
 .slip { container-type: inline-size; position: sticky; top: 24px; }
+.slip > .field { margin-bottom: 16px; }
 #slip.receipt { padding: 20px 18px 32px; }
 .receipt .title { font-size: min(30px, var(--sum, 30px)); margin: 0 0 8px; text-align: center; }
 .receipt table { width: 100%; border-collapse: collapse; table-layout: fixed; }
