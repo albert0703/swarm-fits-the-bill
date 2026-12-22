@@ -285,6 +285,10 @@ const lasting = said((m) => (Math.abs(m) < 90 ? `${Math.round(Math.abs(m))} min`
 const millions = (n) => (n === null ? 'no count' : tokens(Math.abs(n) * 1e6));             // n: million tokens; 8k, 1.6M, 812M
 const right = said((x) => `${x > 0.995 ? (Math.floor(x * 1000) / 10).toFixed(1) : Math.round(x * 100)}%`);   // a share under 1 does not print as 100
 const signedUsd = said((x) => `${x <= -SAME_USD ? '-' : ''}${money(x)}`);
+// The two sides in a small line are printed as finely as the large figure over them: cents where money() gives that
+// figure cents, and minutes where lasting() gives it minutes.
+const moneyAs = (figure) => said((x) => `$${Math.abs(x).toLocaleString('en-US', Math.abs(figure) < 100 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 })}`);
+const lastingAs = (figure) => (figure !== null && Math.abs(figure) < 90 ? said((m) => `${Math.round(Math.abs(m))} min`) : lasting);
 const sign = (x, same = SAME_USD) => (x === null ? null : Math.abs(x) < same ? 0 : Math.sign(x));
 const word = (way, saved, lost, same) => (way > 0 ? saved : way < 0 ? lost : same);
 const many = (n, one, more = `${one}s`) => `${count(n)} ${n === 1 ? one : more}`;
@@ -295,15 +299,15 @@ const whose = (sample) => (sample
   ? { Your: 'The author\'s', your: 'the author\'s', you: 'the author', correct: 'he corrects' }
   : { Your: 'Your', your: 'your', you: 'you', correct: 'you correct' });
 
-// The job in words: its size, and whether the person was there.
-function jobSays(R, w) {
+// The job in words: its size, and whether the person was there. note: what stands after a size in tokens of work.
+function jobSays(R, w, note = '') {
   const size = R.work === null ? 'no work to count' : R.work < 0.01 ? 'under 0.01M tokens of work' : `about ${R.work.toFixed(R.work < 1 ? 2 : 1)}M tokens of work`;
   const work = el('span', { 'data-job': 'work', 'data-value': R.work }, size);
   const there = el('span', { 'data-job': 'there', 'data-value': String(R.there) }, R.there ? `${w.you} there` : `${w.you} away for most of it`);
-  return [work, ' with ', there];
+  return [work, `${R.work === null ? '' : note} with `, there];
 }
 
-// The sentence over the three figures: what is set against what, that it is a calculation, and which way it goes.
+// The sentence over the large figures: what is set against what, that it is a calculation, and which way it goes.
 function drawVerdict(R, a, w) {
   const unpriced = priced(a) ? '' : 'No bill: a model of this log has no list price on this page. ';
   let parts;
@@ -358,15 +362,16 @@ function drawSaved(R, a, w, pay) {
   }
   const { saved, ran, other } = R, ranWith = R.side === 'skill';
   const pair = (x, y) => (ranWith ? `without them ${x} → as it ran ${y}` : `as it ran ${y} → with them ${x}`);   // x: the other side, y: as it ran
-  const sent = (side) => `${money(side.tokensUsd)}${side.sent === null ? '' : ` for ${millions(side.sent)} tokens`}`;
+  const sent = (side) => `${moneyAs(saved.tokensUsd)(side.tokensUsd)}${side.sent === null ? '' : ` for ${millions(side.sent)} tokens`}`;
+  const billed = moneyAs(saved.bill), jobs = lastingAs(saved.time), mine = lastingAs(saved.humanLoad);
   // On a short session the two sides of the person's time can read the same while the figure over them says more or
   // less: then each has a tenth of a minute.
-  const alike = saved.humanLoad !== null && sign(saved.humanLoad, SAME_MINUTES) !== 0 && lasting(other.humanLoad) === lasting(ran.humanLoad);
-  const his = alike ? (m) => `${m.toFixed(1)} min` : lasting;
+  const alike = saved.humanLoad !== null && sign(saved.humanLoad, SAME_MINUTES) !== 0 && mine(other.humanLoad) === mine(ran.humanLoad);
+  const his = alike ? (m) => `${m.toFixed(1)} min` : mine;
   $('r-saved').replaceChildren(
     figure('bill', saved.bill, money, saved.bill === null ? 'the bill: no list price for a model of this log'
       : `${word(sign(saved.bill), ranWith ? 'saved on the bill' : 'less on the bill', 'more on the bill', 'no difference on the bill')}: tokens and ${w.your} time at $${pay} an hour`,
-      saved.bill === null ? '' : bothSides(R.side, money(other.bill), money(ran.bill)), true),
+      saved.bill === null ? '' : bothSides(R.side, billed(other.bill), billed(ran.bill)), true),
     figure('tokens', saved.tokensUsd, money, saved.tokensUsd === null ? 'tokens: no list price for a model of this log'
       : `${word(sign(saved.tokensUsd), ranWith ? 'saved on tokens' : 'less for tokens', 'more for tokens', 'no difference for tokens')}, at list price`,
       saved.tokensUsd === null ? `as it ran ${millions(ran.sent)} tokens` : pair(sent(other), sent(ran)), true),
@@ -374,11 +379,11 @@ function drawSaved(R, a, w, pay) {
       : word(sign(saved.humanLoad, SAME_MINUTES), `less of ${w.your} time`, `more of ${w.your} time`, `no difference in ${w.your} time`),
       saved.humanLoad === null ? '' : bothSides(R.side, his(other.humanLoad), his(ran.humanLoad)), true),
     figure('time', saved.time, lasting, word(sign(saved.time, SAME_MINUTES), 'sooner done', 'longer on the job', 'no difference in time'),
-      `${pair(lasting(other.time), lasting(ran.time))}${paused ? `; pauses of ${PAUSE} minutes or more are out: ${lasting(whole - R.clock)} of its ${lasting(whole)}` : ''}`, true));
+      `${pair(jobs(other.time), jobs(ran.time))}${paused ? `; pauses of ${PAUSE} minutes or more are left out on both sides: ${lasting(whole - R.clock)} of the log's ${lasting(whole)} from its first line to its last` : ''}`, true));
 }
 
-// The 250k limit's part, as hold() counts it on the log, for a session of either side: in the three figures for a log
-// that ran without the skill, and past them for one that ran with it. hold() counts the history not sent again less what
+// The 250k limit's part, as hold() counts it on the log, for a session of either side: in the savings on tokens and on the
+// bill for a log that ran without the skill, and past them for one that ran with it. hold() counts the history not sent again less what
 // the new sessions' starts cost, and no accuracy. Where no log ran past the mark there is no part, and the line says
 // that the limit saves nothing and why, with data-passed="0": the mark lies over the limit for logs that compacted by
 // themselves near it, and is the limit else. data-value: the part in USD at list price, under 0 when it costs.
@@ -389,7 +394,7 @@ function drawLimit(R, a) {
     text = hold.mark > LIMIT
       ? `The ${k(LIMIT)} limit saves nothing more: $0. This session already ran at that limit, compacting by itself near it.`
       : `The ${k(LIMIT)} limit saves nothing: $0. No reply of this session${hold.each.length > 1 ? ' or its agents' : ''} ran past it; its largest context was ${k(a.totals.top)}.`;
-    // Said where the three figures are a saving; a reader took the limit for one of the designs.
+    // Said where the large figures are a saving; a reader took the limit for one of the designs.
     if (figures) text += ' The figures above are the five designs\'.';
   } else if (priced(a)) {
     const tokensLess = `${millions(lim.sent)} ${lim.sent < 0 ? 'more' : 'fewer'} tokens sent`;
@@ -433,7 +438,9 @@ function drawHow(R, a, w) {
   const lacking = H.marks.named && a.missing
     ? `; the page was given the log of ${given ? count(given) : 'none'} of the agents started, and ${given ? 'the tokens of the rest' : 'their tokens'} are not counted` : '';
   const calls = !a.agentCallCount ? 'it called no agent' : `${count(a.ownAgentCalls)} of its ${many(a.agentCallCount, 'agent call')} ${a.ownAgentCalls === 1 ? 'is' : 'are'} this skill's${began}${lacking}`;
-  if (!figures) $('r-how-text').replaceChildren('The job in it: ', ...jobSays(R, w), `; ${calls}.`);
+  // The card gives the tokens sent beside the job's tokens of work, so what work is stands where the paragraph names it.
+  const once = ' (counted once, without the history sent again)';
+  if (!figures) $('r-how-text').replaceChildren('The job in it: ', ...jobSays(R, w, once), `; ${calls}.`);
   else {
     // The smallest job the calculation ran with the person there, or away.
     const from = Math.min(...Object.values(S.R_JOBS).filter((job) => job.there === R.there).map((job) => job.work));
@@ -442,14 +449,9 @@ function drawHow(R, a, w) {
     const ranWhere = `the jobs the calculation ran with ${w.you} ${R.there ? 'there' : 'away'}`;
     const mark = R.mark === 'above' ? ` This job is larger than ${ranWhere}: its figures take the largest job's per 1M of work.`
       : R.mark === 'below' ? ` This job is smaller than ${ranWhere} (from ${from}M): its figures extend the ${from}M job's and are no figure of a run.` : '';
-    // A row with lineBetween takes one session's own run, its tokens and clock among it, from the runs of one session,
-    // between the two sizes it names, one under the job's and one over it (calc-core.mjs sumsOf). Its other sums go as
-    // the mark says, so after a mark the sentence speaks of one part of the figures. It names the calculation's side: on
-    // the side the log ran on, the card's tokens and clock are the log's own.
-    const between = R.rows.filter((row) => row.lineBetween).map((row) => ` ${R.mark ? 'One part of these figures has runs under and over this job\'s size: in' : 'In'} the calculation's side ${row.setup === 'skill' ? 'with' : 'without'} the designs, one session's own run, its tokens and its clock, comes from the calculation's runs of one session at ${row.lineBetween[0]}M and ${row.lineBetween[1]}M of work.`);
-    $('r-how-text').replaceChildren(`How this is counted.${mark}${between.join('')} `
-      + `As it ran: ${priced(a) ? 'the dollars of tokens and the clock are' : 'the clock is'} the log's own (${calls}). The job in it: `, ...jobSays(R, w),
-    `. The other side is ${R.side === 'skill' ? 'the log\'s own figure' : `the log, held at ${k(LIMIT)},`} times what the page's calculation gives for the two sides on a job of that size, with the five designs on. ${w.Your} time and the share right are the calculation's.`);
+    $('r-how-text').replaceChildren(`How this is counted.${mark} `
+      + `As it ran: ${priced(a) ? 'the dollars of tokens and the clock are' : 'the clock is'} the log's own (${calls}). The job in it: `, ...jobSays(R, w, once),
+    `. The other side is ${R.side === 'skill' ? 'the log\'s own figure' : `the log, held at ${k(LIMIT)},`} multiplied by the ratio of the calculation's two sides on a job of that size (the side that did not run over the side that did), with the five designs on. ${w.Your} time and the share right are the calculation's.`);
   }
   $('r-how-link').hidden = !figures;
 }
@@ -457,8 +459,8 @@ function drawHow(R, a, w) {
 // The folded part: the two sides row by row, and the log's own counts.
 function drawLog(R, a, w) {
   if (R.state === 'ok' || R.state === 'unpriced') {
-    const rows = [['Tokens, at list price', 'tokensUsd', money], ['Tokens sent', 'sent', millions], ['The job\'s time', 'time', lasting], [`${w.Your} time`, 'humanLoad', lasting],
-      ['Right at a check-in', 'rightAtCheckin', right], ['The bill', 'bill', money]];
+    const rows = [['Tokens, at list price', 'tokensUsd', moneyAs(R.saved.tokensUsd)], ['Tokens sent', 'sent', millions], ['The job\'s time', 'time', lasting], [`${w.Your} time`, 'humanLoad', lasting],
+      ['Right at a check-in', 'rightAtCheckin', right], ['The bill', 'bill', moneyAs(R.saved.bill)]];
     const body = el('tbody', {}, rows.map(([name, field, format]) => el('tr', {}, el('th', {}, name),
       ['ran', 'other'].map((side) => el('td', { 'data-side': side, 'data-field': field, 'data-value': R[side][field] }, format(R[side][field]))))));
     if (R.limit.inSum && R.hold.passed) {
@@ -481,8 +483,12 @@ function drawLog(R, a, w) {
       ['Messages typed, and the sittings they fall into', `${count(a.humanMessages)}, ${count(a.sittings)}`], ['Whether the work was right', 'a log does not say'],
       [`The context a log must pass before the ${k(LIMIT)} limit is counted on it`, k(R.hold.mark)]]
       .map(([name, v]) => el('tr', {}, el('td', {}, name), el('td', {}, v)))));
-  $('r-log-note').textContent = [`Models: ${a.models.join(', ') || 'none in the price list'}.`,
-    a.unpriced ? 'A model of this log is not in the price list of this page, so its replies have no price here and the page prints no bill.' : ''].filter(Boolean).join(' ');
+  // A row with lineBetween takes one session's tokens and clock between the calculation's figures at two sizes, one
+  // under the job's and one over it (calc-core.mjs sumsOf): one part of a side, so it stands here and not in r-how.
+  const lines = R.state === 'ok' || R.state === 'unpriced' ? R.rows.filter((row) => row.lineBetween) : [];
+  $('r-log-note').replaceChildren([`Models: ${a.models.join(', ') || 'none in the price list'}.`,
+    a.unpriced ? 'A model of this log is not in the price list of this page, so its replies have no price here and the page prints no bill.' : ''].filter(Boolean).join(' '),
+  ...lines.flatMap((row) => [' ', el('span', { 'data-note': 'line' }, `In the calculation's side ${row.setup === 'skill' ? 'with' : 'without'} the designs, the tokens and the clock of one session doing the job alone are taken between the calculation's figures at ${row.lineBetween[0]}M and ${row.lineBetween[1]}M of work.`)]));
 }
 
 // Draws the replay again: after a new session, a change of the pay, or of whether the person was there.
