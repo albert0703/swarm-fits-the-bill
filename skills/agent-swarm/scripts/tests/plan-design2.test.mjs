@@ -1,11 +1,11 @@
 // Tests of the plan and spec files of a session (a spec file SPEC-<id>.md per step beside PLAN.md; R1 by the Steps table; the
-// checks of plan-write.mjs, K1 to K10 and P4 (K11 to K15 have their tests in plan-reason.test.mjs); the making of PLAN.md by hook A, hook B and the command), written from
+// checks of plan-write.mjs, K1 to K10 and P4 (K11 to K15 have their tests in plan-reason.test.mjs); the making of PLAN.md by hook B and the command), written from
 // the install spec of the plan hooks and ported from the tests of the install before it. The
 // cases read the library in this process (the dispatch decisions with planDispatchAnswer, the writes with writeItems, the hook runs
 // with planFileAnswer, planDispatchAnswer and planWriteAnswer, the functions the three scripts run, through runEntry); the cases of the
 // last suite spawn the entry files and the command as processes, as a hook run does, for what only a process shows. A run that makes a
 // plan takes the local time of its made record from node (PLAN_FILE_CLOCK=node, no powershell.exe start); the one case that checks
-// Windows's time (hook A makes the plan, in the last suite) runs with no such setting.
+// the time with no such setting (hook B makes the plan, in the last suite) checks Windows's time, and off Windows node's.
 // The catch tests are named `R1 catch`, `R2 catch`, `R2 catch (count)`, `K1 catch` to `K10 catch`, `P4 catch`,
 // `placeholder catch`, `fixture catch`, `hook A file making catch` and `hook B file making catch`: each guards one condition
 // of plan-lib.mjs, and fails on a copy of this folder where that condition is removed or flipped.
@@ -17,14 +17,13 @@
 // Changed for the rule of spec M1 (no plan hook reads `<cwd>\plan\hooks-on`): the folders the tests
 // work in carry no `plan\hooks-on`, a plan a test needs from the making is made with the command, and the tests named `no switch` hold the
 // rule: the file, and a line `except <id8>` in it, change nothing.
-// Changed for spec R1 to R5: hook A makes the plan of a session the human talks to that has none, as
-// the package's hook A does (the test `hook A file making catch, the made file` is back from the package's tests, with no `plan\hooks-on`);
-// hook A makes no plan for a subagent session (bare uuid).
+// Hook A makes no plan at a message (the test `hook A file making catch, no made file`); a plan a test needs is made with the
+// command.
 // Changed for the spec (the K9 texts of the plan and of a spec as the draft print of the warnings
 // has them, and the later plan PLAN-LATER.md): K9_SPEC and K9_PLAN quote the warnings, K9_LATER the warning of the later plan, and the tests
 // of the later plan (writtenKind, writeItems, hook C and hook A's line 1) stand at the end of this file.
 // Changed for the plan folder's own `.gitignore` (the line `*`, which keeps the folder out of git's list of untracked files): the folder
-// that hook A, hook B, the command or makePlan makes holds PLAN.md and `.gitignore`, so those tests list both; a plan a test puts in with `put`
+// that hook B, the command or makePlan makes holds PLAN.md and `.gitignore`, so those tests list both; a plan a test puts in with `put`
 // is a folder of the install before this change and holds PLAN.md alone. The tests named `makePlan .gitignore catch` guard the making.
 // Run: node --test tests\plan-design2.test.mjs
 import { test, after, describe } from 'node:test';
@@ -184,8 +183,9 @@ function put(w, files, id8 = ID8) {
   for (const [name, text] of Object.entries(files)) writeFileSync(join(planDir(w, id8), name), text);
 }
 const localCache = new Map();
-/** The local time of the ISO time `iso` as Windows shows it, as a promise: one powershell.exe start per time. */
+/** The local time of the ISO time `iso` that a run with no PLAN_FILE_CLOCK writes, as a promise: Windows's, with one powershell.exe start per time; off Windows node's (nodeClock), for the plugin starts no powershell.exe there. */
 function winLocal(iso) {
+  if (process.platform !== 'win32') return Promise.resolve(nodeClock(iso));
   if (!localCache.has(iso)) {
     localCache.set(iso, spawnProc('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
       `[DateTime]::Parse('${iso}', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)`
@@ -199,8 +199,10 @@ function winLocal(iso) {
 const p2 = (n) => String(n).padStart(2, '0');
 /** The local time of the ISO time `iso` as node shows it: the text a run with PLAN_FILE_CLOCK=node writes. */
 const nodeClock = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
-/** PLAN.md as a hook makes it: the template with its session, time (`local`: node's time of NOW, or the text of a run that read Windows's) and spec-template fields filled. */
+/** PLAN.md as a hook makes it: the template with its session, time (`local`: node's time of NOW, or the text of winLocal for a run with no PLAN_FILE_CLOCK) and spec-template fields filled. */
 const filled = (text, sid, local = nodeClock(NOW)) => text.replace('{session}', sid).replace('{time}', local).replace('{spec-template}', SPEC_TEMPLATE_PATH);
+/** A file's path as hook C keeps it in a record (as normDir of plan-lib.mjs gives it, for a path with no `/` or `\` at its end): each `/` as `\`, in lower case. */
+const asKept = (path) => path.replace(/\//g, '\\').toLowerCase();
 
 /** Runs `fn` with the env of a hook run, and with PLAN_FILE_CLOCK=node: a run that writes a made record starts no powershell.exe. */
 function inEnv(w, fn) {
@@ -248,8 +250,8 @@ function spawnProc(exe, args, { cwd, env, input } = {}) {
 const spawnNode = (args, opts) => spawnProc(process.execPath, args, opts);
 /**
  * A hook script run as a process (the payload on stdin): `{ status, stdout, stderr }`; asserts exit 0.
- * The run takes node's local time (PLAN_FILE_CLOCK=node), or Windows's with `windowsClock`: powershell.exe then gets 120 s
- * (PLAN_FILE_CLOCK_MS), because it can pass a session's 3 s while other tests run.
+ * The run takes node's local time (PLAN_FILE_CLOCK=node), or with `windowsClock` the clock the script takes by itself: on Windows
+ * through powershell.exe, which then gets 120 s (PLAN_FILE_CLOCK_MS), because it can pass a session's 3 s while other tests run.
  */
 async function spawnEntry(file, payload, w, { windowsClock = false } = {}) {
   const env = { ...process.env, PLAN_FILE_STATE_DIR: w.state, PLAN_FILE_NOW: NOW, PLAN_FILE_CLOCK: 'node' };
@@ -258,7 +260,7 @@ async function spawnEntry(file, payload, w, { windowsClock = false } = {}) {
   assert.equal(r.status, 0, `hook exited ${r.status}: ${r.stderr}`);
   return r;
 }
-/** The plan of the session `sid` made with the function the command runs, for a test that needs a plan hook A did not make: asserts exit 0. */
+/** The plan of the session `sid` made with the function the command runs, for a test that needs a plan: asserts exit 0. */
 function makeByCommand(w, sid) {
   const r = inEnv(w, () => makeOwnPlan({}, w.cwd, ['--id', sid]));
   takeNotes();
@@ -1280,8 +1282,8 @@ test('makePlan .gitignore catch: a .gitignore that cannot be written does not st
 
 test('hook A file making catch: the .gitignore beside PLAN.md is no spec file and no later plan: line 1 of hook A names the specs and the later plan that stand and no other file, and hook B reads the plan as before', () => {
   const w = mkRoot();
-  runEntry(HOOK_A, upsA(SID, w), w);
-  assert.ok(existsSync(join(planDir(w, ID8), '.gitignore')), 'the hook made the .gitignore');
+  makeByCommand(w, SID);
+  assert.ok(existsSync(join(planDir(w, ID8), '.gitignore')), 'the command made the .gitignore');
   assert.equal(linesOf(runEntry(HOOK_A, upsA(SID, w), w))[0], `Plan of this session: ${planFile(w, ID8)}. No spec beside it.`);
   writeFileSync(specFileOf(w, ID8, '1'), '# a thing\n');
   writeFileSync(laterPath(w), '# later\n');
@@ -1455,7 +1457,7 @@ test('K8 catch, the run: an id gone between two writes of a spec file is named a
   const gone = (list) => [HOOK_C_FIRST, `SPEC-1.md: gone since the last write: ${list}. Put back what he did not withdraw and you did not merge.`];
   assert.deepEqual(write(SAMPLE_SPEC), [], 'the first write of the file: no record, no K8 item');
   assert.equal(idsOf().length, 1);
-  assert.equal(idsOf()[0].file, specPath(w).toLowerCase());
+  assert.equal(idsOf()[0].file, asKept(specPath(w)));
   assert.deepEqual(idsOf()[0].ids, ['R1', 'R2', 'R3', 'R4']);
   assert.match(idsOf()[0].time, /^\d{4}-\d\d-\d\dT/);
   const lost = without(SAMPLE_SPEC, 'R2');
@@ -1480,7 +1482,7 @@ test('K8 catch, the run: the ids are kept per file: SPEC-2.md written with fewer
   assert.deepEqual(write('2', one), [], 'the first write of SPEC-2.md: no record of its own');
   assert.deepEqual(write('1', one), [HOOK_C_FIRST, 'SPEC-1.md: gone since the last write: R2. Put back what he did not withdraw and you did not merge.']);
   const recs = records(w, SID).filter((r) => r.event === 'ids');
-  assert.deepEqual(recs.map((r) => [r.file, r.ids]), [[specPath(w, '1').toLowerCase(), ['R1', 'R2']], [specPath(w, '2').toLowerCase(), ['R1']], [specPath(w, '1').toLowerCase(), ['R1']]]);
+  assert.deepEqual(recs.map((r) => [r.file, r.ids]), [[asKept(specPath(w, '1')), ['R1', 'R2']], [asKept(specPath(w, '2')), ['R1']], [asKept(specPath(w, '1')), ['R1']]]);
 });
 
 test('K8 catch, the run: a spec file written again after a delete is read against the last record of its path: written with R1 and R2, deleted, written with R1 gives the item for R2', () => {
@@ -1697,7 +1699,7 @@ test('hook B, R2 text: the reviewer line names the spec of the step when its fil
   assert.equal(r.decision, 'R2');
   const lines = r.reason.split('\n');
   const review = join(planDir(r.w, ID8), 'review-step-8a.md');
-  assert.equal(lines.length, 10);
+  assert.equal(lines.length, 11);
   assert.equal(lines[0], `Blocked by plan-dispatch.mjs: step 8a of ${planFile(r.w, ID8)} has 3 pieces for other sessions and no ${review}.`);
   assert.equal(lines[1], R2_T1(`It reads ${planFile(r.w, ID8)} and the spec of the step, ${join(planDir(r.w, ID8), 'SPEC-8a.md')}, and writes ${review}.`));
   assert.equal(lines[2], '1. A bar of the spec no step reaches when the steps are done as written; a step whose Reason cell does not say how the system runs (input -> current behavior -> reader or caller), or says only what a file lacks.');
@@ -1706,13 +1708,14 @@ test('hook B, R2 text: the reviewer line names the spec of the step when its fil
   assert.equal(lines[5], '4. A row that stands for the work of several sessions.');
   assert.equal(lines[6], '5. A line that stands because the template has a place for it and gives no act.');
   assert.equal(lines[7], '6. A line of PLAN.md that says what to deliver or how it is checked, or a line of the spec that says who does what.');
-  assert.equal(lines[8], 'A finding names its case. Change the plan for the findings, then send this call again.');
-  assert.equal(lines[9], R2_T2(review));
+  assert.equal(lines[8], '7. A line of the plan or the spec that rules out a way, sets a cap or fixes a form, when his messages do not set it.');
+  assert.equal(lines[9], 'A finding names its case. Change the plan for the findings, then send this call again.');
+  assert.equal(lines[10], R2_T2(review));
   assert.ok(!r.reason.includes('Passes wrongly if') && !r.reason.includes('names no bar it moves') && !r.reason.includes('SPEC.md'));
   assert.ok(runCase({ files: base([blockOf('8a', [pieceRow(1, 'designer'), pieceRow(2, 'reviewer')])]) }).reason.includes('has 2 pieces for other sessions'));
 });
 
-test('hook B, R2 text, as one text: the refusal for a held step is the first line, T1 with its reads filled, the six items and T2 with the review path filled; with no spec file the reads has no spec', () => {
+test('hook B, R2 text, as one text: the refusal for a held step is the first line, T1 with its reads filled, the seven items and T2 with the review path filled; with no spec file the reads has no spec', () => {
   const whole = (r, reads, review) => [
     `Blocked by plan-dispatch.mjs: step 8a of ${planFile(r.w, ID8)} has 3 pieces for other sessions and no ${review}.`,
     R2_T1(reads),
@@ -1722,6 +1725,7 @@ test('hook B, R2 text, as one text: the refusal for a held step is the first lin
     '4. A row that stands for the work of several sessions.',
     '5. A line that stands because the template has a place for it and gives no act.',
     '6. A line of PLAN.md that says what to deliver or how it is checked, or a line of the spec that says who does what.',
+    '7. A line of the plan or the spec that rules out a way, sets a cap or fixes a form, when his messages do not set it.',
     'A finding names its case. Change the plan for the findings, then send this call again.',
     R2_T2(review),
   ].join('\n');
@@ -1779,7 +1783,7 @@ test('hook B: R1 and R2 read the plan alone: a spec file that is wrong in its te
   }
 });
 
-// ---- the making of PLAN.md: hook A, hook B, the command ---------------------------------------------------------------------
+// ---- the making of PLAN.md: hook B, the command; hook A makes none -----------------------------------------------------------
 
 test('hook A file making catch: a PLAN.md with no spec file beside it: hook A makes no spec file and writes no record; line 1 says so; the next run is the same', () => {
   const w = mkRoot();
@@ -2080,6 +2084,20 @@ test('hook A, line 1 with a later plan: PLAN-LATER.md in the plan folder ends li
   assert.deepEqual(r.ls, [line1(r.w, { specs: ['SPEC-1.md'], later: true })], 'a later plan of 10001 chars: line 1 alone, no counts line');
 });
 
+test('hook A at a notice of Claude Code or of an agent: the lines of the last notice are not given again, changed ones are; his message gets them each time', () => {
+  const w = mkRoot();
+  put(w, { 'PLAN.md': SAMPLE_PLAN });
+  const at = (prompt) => linesOf(runEntry(HOOK_A, { ...upsA(SID, w), prompt }, w));
+  const NOTICES = ['<task-notification>\n<task-id>a1</task-id>', '<agent-message from="a1">done</agent-message>', '[SYSTEM NOTIFICATION - NOT USER INPUT]\nx', 'Another Claude session sent a message:\n<teammate-message>x</teammate-message>'];
+  assert.deepEqual(at(NOTICES[0]), [line1(w)], 'the first one: the session has not had the lines');
+  for (const n of NOTICES) assert.deepEqual(at(n), [], n);
+  assert.deepEqual(at('go on'), [line1(w)], 'his message');
+  assert.deepEqual(at('go on'), [line1(w)], 'his next message, with the same lines');
+  put(w, { 'SPEC-1.md': SAMPLE_SPEC });
+  assert.deepEqual(at(NOTICES[0]), [line1(w, { specs: ['SPEC-1.md'] })], 'a spec came: the lines changed');
+  assert.deepEqual(at(NOTICES[1]), []);
+});
+
 test('hook A, line 1 with no later plan file: line 1 is as before and has no word of a later plan; the same folder with PLAN-LATER.md has the sentence (control)', () => {
   const w = mkRoot();
   put(w, { 'PLAN.md': SAMPLE_PLAN });
@@ -2127,15 +2145,15 @@ test('hook A, line 1 names no file in another letter case or of another name: pl
 });
 
 test('hook A, line 1 with no PLAN.md: a bare-uuid session with PLAN-LATER.md and no PLAN.md gets no byte, and a session whose plan was removed gets the line of the removal with no word of the later plan; with a PLAN.md the sentence is there (control)', () => {
-  // a bare-uuid session: hook A makes no plan for it
+  // a bare-uuid session
   const sub = mkRoot();
   put(sub, { 'PLAN-LATER.md': laterOf(500) }, SUB8);
   assert.equal(runEntry(HOOK_A, upsA(SUB, sub), sub).stdout, '', 'no PLAN.md');
   put(sub, { 'PLAN.md': SAMPLE_PLAN }, SUB8);
   assert.deepEqual(linesOf(runEntry(HOOK_A, upsA(SUB, sub), sub)), [`Plan of this session: ${planFile(sub, SUB8)}. No spec beside it. Later plan beside it: PLAN-LATER.md.`], 'control: with PLAN.md');
-  // a session the human talks to: hook A made the plan, then it was removed
+  // a session the human talks to: the command made the plan, then it was removed
   const w = mkRoot();
-  runEntry(HOOK_A, upsA(SID, w), w);
+  makeByCommand(w, SID);
   rmSync(planPath(w));
   put(w, { 'PLAN-LATER.md': laterOf(500) });
   assert.deepEqual(linesOf(runEntry(HOOK_A, upsA(SID, w), w)), [`This session has no plan file: the one made ${nodeClock(NOW)} was removed. For new work make it again: node "${MAKE}"`]);
@@ -2145,8 +2163,9 @@ test('hook A, line 1 with no PLAN.md: a bare-uuid session with PLAN-LATER.md and
 // The cases above call the function a hook script or the command runs, in this process. What only a process shows stays a process
 // case, and is in this suite: the JSON a script reads on stdin, what it prints on stdout and stderr, its exit code, the line of an
 // error in errors.log, and the arguments and environment variables of the command. Each case spawns the script (spawnEntry, spawnNode)
-// with no wait, and the cases of the suite run at the same time: each works in a folder and a state folder of its own. The case of hook A
-// that makes a plan is the one that checks the made file's time against Windows's: it sets no PLAN_FILE_CLOCK and starts powershell.exe.
+// with no wait, and the cases of the suite run at the same time: each works in a folder and a state folder of its own. The case of hook B
+// that makes a plan is the one that checks the made file's time with no PLAN_FILE_CLOCK: on Windows against Windows's, read with
+// powershell.exe; off Windows against node's.
 describe('the scripts run as processes', { concurrency: true }, () => {
   test('P4 catch: plan-write.mjs after a write of PLAN.md with a Who of 3 helpers prints the item with its file and line; the same write again prints it again; one `rows` record is written', async () => {
     const w = mkRoot();
@@ -2205,13 +2224,13 @@ describe('the scripts run as processes', { concurrency: true }, () => {
     assert.equal(reasonOf(wbf).split('\n')[1], R2_T1(`It reads ${planFile(wbf, ID8)} and the spec of the step, ${specFileOf(wbf, ID8, '8a')}, and writes ${join(planDir(wbf, ID8), 'review-step-8a.md')}.`), 'control: a file of that name is named');
   });
 
-  test('hook B file making catch, the made file: in an empty temp root hook B makes PLAN.md and a .gitignore, with the path of spec-template.md in its header; the made record has no specHash (the check of the file hook A made before this rule)', async () => {
+  test('hook B file making catch, the made file: in an empty temp root hook B makes PLAN.md and a .gitignore, with the path of spec-template.md in its header and the time of Windows (off Windows, of node); the made record has no specHash', async () => {
     const w = mkRoot();
-    const r = await spawnEntry(HOOK_B, { session_id: SID, hook_event_name: 'PreToolUse', tool_name: 'subagent', tool_input: { description: 'x', prompt: PLAIN }, cwd: w.cwd }, w);
+    const [r, windowsTime] = await Promise.all([spawnEntry(HOOK_B, { session_id: SID, hook_event_name: 'PreToolUse', tool_name: 'subagent', tool_input: { description: 'x', prompt: PLAIN }, cwd: w.cwd }, w, { windowsClock: true }), winLocal(NOW)]);
     assert.ok(JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason.includes(R1_WHY));
     const text = readFileSync(planFile(w, ID8), 'utf8');
-    assert.equal(text, filled(TEMPLATE, SID));
-    assert.ok(text.includes(`Holder: ${SID}, since ${nodeClock(NOW)}. The spec of step N is SPEC-N.md beside this file, written by ${SPEC_TEMPLATE_PATH}.`), text.split('\n')[2]);
+    assert.equal(text, filled(TEMPLATE, SID, windowsTime));
+    assert.ok(text.includes(`Holder: ${SID}, since ${windowsTime}. The spec of step N is SPEC-N.md beside this file, written by ${SPEC_TEMPLATE_PATH}.`), text.split('\n')[2]);
     assert.ok(!text.includes('{'), 'no field left');
     assert.deepEqual(readdirSync(planDir(w, ID8)).sort(), ['.gitignore', 'PLAN.md']);
     const made = records(w, SID);
@@ -2221,27 +2240,11 @@ describe('the scripts run as processes', { concurrency: true }, () => {
     assert.ok(made[0].hash && !('specHash' in made[0]));
   });
 
-  test('hook A file making catch, the made file: in an empty temp root, with no `plan\\hooks-on`, hook A makes PLAN.md and a .gitignore, with the path of spec-template.md in its header; line 1 ends `(made now)`; the made record has no specHash; the next run makes no file and no record', async () => {
+  test('hook A file making catch, no made file: in an empty temp root hook A prints no byte and makes no plan folder, no file and no record, for a session the human talks to and for a bare uuid', async () => {
     const w = mkRoot();
-    const [run, windowsTime] = await Promise.all([spawnEntry(HOOK_A, upsA(SID, w), w, { windowsClock: true }), winLocal(NOW)]);
-    const ls = linesOf(run);
-    assert.ok(ls.length >= 1, 'hook A printed no byte for a session the human talks to that has no plan');
-    const text = readFileSync(planFile(w, ID8), 'utf8');
-    assert.equal(text, filled(TEMPLATE, SID, windowsTime));
-    assert.ok(text.includes(`Holder: ${SID}, since ${windowsTime}. The spec of step N is SPEC-N.md beside this file, written by ${SPEC_TEMPLATE_PATH}.`), text.split('\n')[2]);
-    assert.ok(!text.includes('{'), 'no field left');
-    assert.equal(ls[0], `Plan of this session: ${planFile(w, ID8)} (made now). No spec beside it.`);
-    assert.deepEqual(readdirSync(planDir(w, ID8)).sort(), ['.gitignore', 'PLAN.md']);
-    const made = records(w, SID);
-    assert.equal(made.length, 1);
-    assert.deepEqual(Object.keys(made[0]).sort(), ['cwd', 'event', 'hash', 'local', 'time']);
-    assert.equal(made[0].event, 'made');
-    assert.ok(made[0].hash && !('specHash' in made[0]));
-    const again = linesOf(runEntry(HOOK_A, upsA(SID, w), w));
-    assert.equal(again[0], `Plan of this session: ${planFile(w, ID8)}. No spec beside it.`);
-    assert.equal(readFileSync(planFile(w, ID8), 'utf8'), text);
-    assert.equal(records(w, SID).length, 1, 'the next run writes no record');
-    // a subagent (bare uuid) with no folder: no plan made for it (R5)
+    assert.equal((await spawnEntry(HOOK_A, upsA(SID, w), w)).stdout, '');
+    assert.deepEqual(readdirSync(join(w.cwd, 'plan')), []);
+    assert.deepEqual(records(w, SID), []);
     const sub = mkRoot();
     assert.equal(runEntry(HOOK_A, upsA(SUB, sub), sub).stdout, '');
     assert.ok(!existsSync(planDir(sub, SUB8)), 'no plan folder made for a bare-uuid session');

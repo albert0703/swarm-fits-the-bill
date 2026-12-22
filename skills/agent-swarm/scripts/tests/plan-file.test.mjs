@@ -5,25 +5,25 @@
 // PLAN_FILE_NOW. What a hook decides is run in this process: `run` calls planFileAnswer or planDispatchAnswer of plan-lib.mjs, the
 // functions plan-file.mjs and plan-dispatch.mjs run, with the payload and the env a hook run has, and `runMake` calls makeOwnPlan,
 // which plan-make.mjs runs. The cases that need a process run one (`runProcess`, `runMakeProcess`, `viaShell`, `makeViaShell`,
-// with `spawnP`): stdin and stdout of a hook (T6, T27), a run through a shell, powershell.exe, which is part of Windows (T27, T28), the command's exit code and stderr
+// with `spawnP`): stdin and stdout of a hook (T6, T27), a run through a shell, which is powershell.exe on Windows and sh elsewhere (T27, T28), the command's exit code and stderr
 // (T30, T31), its --id argument (no switch d1), two runs at one moment (T29), a powershell.exe that fails or hangs (T49). The tests are in one suite that runs its
 // tests at the same time: a test that works in process runs to its end before the next one starts, and a test that runs a process
 // waits for it without holding the others.
-// The local time the hooks show is checked against Windows (powershell.exe), not against node, in T1, T28, T29 and T30. The other cases run with
+// The local time the hooks show is checked against Windows (powershell.exe), not against node, in T28, T29 and T30. Off Windows the
+// plugin takes node's time, and T29 and T30 check against nodeLocal there. The other cases run with
 // PLAN_FILE_CLOCK=node (plan-lib.mjs): the time is node's own, no powershell.exe is started, and the expected text is nodeLocal. T41 (the count of
-// starts) and T49 (powershell.exe that fails or hangs) set no PLAN_FILE_CLOCK. T1, T28, T29 and T30 give powershell.exe WINDOWS_MS (PLAN_FILE_CLOCK_MS)
+// starts) and T49 (powershell.exe that fails or hangs) set no PLAN_FILE_CLOCK. T28, T29 and T30 give powershell.exe WINDOWS_MS (PLAN_FILE_CLOCK_MS)
 // in place of the 3 seconds of a session, which it can pass while the suite's other processes run; T49 holds the 3 seconds.
+// Skipped off Windows, each with its reason: T28, T41 and T49 (Windows's clock), T40b and T65b (a folder that a process holds).
 // Changed for the spec file per step (the install spec of the plan hooks): the scripts make
 // PLAN.md alone, a spec file SPEC-<id>.md is written by the session, and line 1 of hook A names the spec files that stand.
 // Changed for the rule of spec M1 (no plan hook reads `<cwd>\plan\hooks-on`): the folders the
 // tests work in carry no `plan\hooks-on`, and the tests named `no switch` hold the rule itself: the file, and a line `except <id8>`
 // in it, change nothing.
-// Changed for spec R1 to R5 (hook A makes the plan at a session's first message, in the
-// folder the session works in, as the package's hook A does; a bare-uuid session gets no plan from hook A): T1 is back from the
-// package's tests; T2b, T4, T15, T17, T46, `no switch c1`, `c4` and `c5` hold the package's rule instead of the silence. A plan
-// a test needs that hook A did not make is made with the command (makeFor).
+// Hook A makes no plan at a message: T1, T4, T17, T46, `no switch c1`, `c4` and `c5` hold that. A plan a test needs is made
+// with the command (makeFor) or by hook B. T62 to T65 hold the removal of a `plan\` that the clean up emptied.
 // Changed for the plan folder's own `.gitignore` (the line `*`, which keeps the folder out of git's list of untracked files): the folder a
-// script makes holds PLAN.md and `.gitignore`, so T1, T4, T29, T30 and `no switch c1` list both; a plan a test seeds with seedPlan or
+// script makes holds PLAN.md and `.gitignore`, so T29 and T30 list both; a plan a test seeds with seedPlan or
 // writePlan is the folder of the install before this change, PLAN.md alone, and stays as it was. T16d, T16e, T16f and T16g
 // hold the clean up of the folder with the `.gitignore`, and T60 and T61 the making in a git repository.
 // Run: node --test tests\plan-file.test.mjs
@@ -32,7 +32,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync, realpathSync, openSync, closeSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync, realpathSync, openSync, closeSync, symlinkSync, lstatSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -114,8 +114,9 @@ const records = (w, sid) => {
 };
 
 const localCache = new Map();
-/** The local time of an ISO instant as Windows shows it: `yyyy-MM-dd HH:mm` (not node's own). */
+/** The local time of an ISO instant as the plugin shows it with no PLAN_FILE_CLOCK: Windows's, `yyyy-MM-dd HH:mm` (not node's own), read from powershell.exe; off Windows node's own (nodeLocal), for the plugin starts no powershell.exe there. */
 function winLocal(iso) {
+  if (process.platform !== 'win32') return nodeLocal(iso);
   if (!localCache.has(iso)) {
     const r = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
       `[DateTime]::Parse('${iso}', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)`
@@ -226,13 +227,24 @@ async function runProcess(hook, payload, w, { now = NOW, raw, bom = false, env }
   assert.equal(r.status, 0, `hook exited ${r.status}: ${r.stderr}`);
   return r;
 }
-/** `command` run by a shell (async): powershell.exe, which is part of Windows, so the tests need no program installed beside node. */
-const shellP = (command, opts) => spawnP('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command], opts);
+/** `command` run by a shell (async): powershell.exe on Windows, sh elsewhere; each is part of its system, so the tests need no program installed beside node. */
+const shellP = (command, opts) => (process.platform === 'win32'
+  ? spawnP('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command], opts)
+  : spawnP('sh', ['-c', command], opts));
 /** The same run through a shell (async): the shell runs node "<hook>", as in a hook's command line. */
 async function viaShell(hook, payload, w, { now = NOW } = {}) {
   const r = await shellP(`node "${hook}"`, { input: JSON.stringify(payload), env: envFor(w, { now }) });
   assert.equal(r.status, 0, `the run through the shell exited ${r.status}: ${r.stderr}`);
   return r;
+}
+/**
+ * A process whose working folder is `dir` (on Windows it then cannot be removed). It is given back once the child has written:
+ * at the `spawn` event Windows may not hold the folder yet.
+ */
+async function holding(dir) {
+  const holder = spawn(process.execPath, ['-e', "process.stdout.write('held'); process.stdin.resume()"], { cwd: dir, stdio: ['pipe', 'pipe', 'ignore'] });
+  await once(holder.stdout, 'data');
+  return holder;
 }
 /** The lines of hook A's additionalContext, or null when it printed no byte. */
 function linesOf(r) {
@@ -270,7 +282,7 @@ function runMake(w, id, { now = NOW, cwd = w.cwd, argv = [] } = {}) {
 function runMakeProcess(w, id, { now = NOW, cwd = w.cwd, windows = false } = {}) {
   return spawnP(process.execPath, [MAKE, ...idArgs(id)], { cwd, env: makeEnv(w, now, windows) });
 }
-/** The plan of the session `sid` made with the command, for a test that needs a plan hook A did not make; asserts exit 0. */
+/** The plan of the session `sid` made with the command, for a test that needs a plan; asserts exit 0. */
 function makeFor(w, sid, now = NOW) {
   const r = runMake(w, sid, { now });
   assert.equal(r.status, 0, r.stderr);
@@ -328,8 +340,8 @@ function seedPlan(w, sid, { ageHours = 25, recordCwd = w.cwd, change = false, ex
   return id8;
 }
 
-/** Hook A's first line: the plan named, `(made now)` after it when this run made it; then the spec files that stand, or `No spec beside it.` */
-const line1Of = (w, id8, { plan = false, specs = [] } = {}) => `Plan of this session: ${planFile(w, id8)}${plan ? ' (made now)' : ''}. ${specs.length === 0 ? 'No spec beside it.' : `Specs beside it: ${specs.join(', ')}.`}`;
+/** Hook A's first line: the plan named; then the spec files that stand, or `No spec beside it.` */
+const line1Of = (w, id8, { specs = [] } = {}) => `Plan of this session: ${planFile(w, id8)}. ${specs.length === 0 ? 'No spec beside it.' : `Specs beside it: ${specs.join(', ')}.`}`;
 /** Hook A prints no line that starts with this: the line of the install before this change, `When this message changes what the work must deliver, ...`, is gone. */
 const CHANGE_LINE_START = 'When this message changes';
 const noChangeLine = (ls, what = '') => assert.ok(!ls.some((l) => l.startsWith(CHANGE_LINE_START)), `${what}${ls.join('\n')}`);
@@ -348,6 +360,7 @@ const expectedR2 = (w, id8, sid, n, k, file, specName = null) => [
   '4. A row that stands for the work of several sessions.',
   '5. A line that stands because the template has a place for it and gives no act.',
   '6. A line of PLAN.md that says what to deliver or how it is checked, or a line of the spec that says who does what.',
+  '7. A line of the plan or the spec that rules out a way, sets a cap or fixes a form, when his messages do not set it.',
   'A finding names its case. Change the plan for the findings, then send this call again.',
   `He asked to pass the review: write his words and their seq into ${reviewPath(w, id8, n)}, then send this call again.`,
 ].join('\n');
@@ -357,29 +370,16 @@ const expectedR2 = (w, id8, sid, n, k, file, specName = null) => [
 // before any other test runs. A test that runs a process waits for it with `await`, and the others go on.
 describe('plan-file.mjs, plan-dispatch.mjs and plan-make.mjs', { concurrency: true }, () => {
 
-// ---- hook A: when it acts, what it makes ---------------------------------------------------------------------------
+// ---- hook A: when it acts; it makes no plan ------------------------------------------------------------------------
 
-// R1: at the next message of a session the human talks to that has no plan, hook A makes PLAN.md in the folder
-// the session works in. The folders of these tests carry no `plan\hooks-on`: R2 lets no file in the folder turn hook A on or off.
-test('T1: A, id session-<uuid>, no plan and no record: PLAN.md made beside a .gitignore, with the path of spec-template.md in its header; line 1 (made now, no spec beside it), a Not filled in line, no last line; a made record with no specHash', () => {
+// A message makes no plan: the command and hook B do. The folders of these tests carry no `plan\hooks-on`: R2 lets no file
+// in the folder turn hook A on or off.
+test('T1: A, id session-<uuid>, no plan and no record, in a folder with an empty plan\\: no byte; plan\\ stays and stays empty; no state folder', () => {
   const w = mkWork();
-  const ls = linesOf(run(HOOK_A, ups(SID, w), w, { windows: true }));  // reads Windows's time through powershell.exe
-  assert.notEqual(ls, null, 'hook A printed no byte for a session with no plan');
-  const file = planFile(w, ID8);
-  assert.ok(existsSync(file), 'PLAN.md is made');
-  const text = readFileSync(file, 'utf8');
-  assert.equal(text, filledTemplate(SID, winLocal(NOW)), 'PLAN.md is the template with the full id, the local time and the path of the spec template');
-  assert.ok(text.includes(`Holder: ${SID}, since ${winLocal(NOW)}. The spec of step N is SPEC-N.md beside this file, written by ${SPEC_TEMPLATE_PATH}.`));
-  assert.ok(!text.includes('\r'), 'LF line ends');
-  assert.deepEqual(planFolders(w), [ID8]);
-  assert.deepEqual(readdirSync(planDir(w, ID8)).sort(), ['.gitignore', 'PLAN.md'], 'no spec file is made');
-  assert.deepEqual(ls, [
-    line1Of(w, ID8, { plan: true }),
-    NOT_FILLED_PLAN,
-  ]);
-  noChangeLine(ls);
-  assert.deepEqual(records(w, SID), [{ event: 'made', time: NOW, local: winLocal(NOW), cwd: w.cwd, hash: sha(text) }]);
-  assert.deepEqual(stateFiles(w), [`${SID}.jsonl`]);
+  const r = run(HOOK_A, ups(SID, w), w);
+  assert.equal(r.stdout, '');
+  assert.deepEqual(readdirSync(join(w.cwd, 'plan')), []);
+  assert.ok(!existsSync(w.state), 'no record, so no state folder');
 });
 
 test('T2: A, the plan made by the command, then A again, file untouched: line 1 without made now; same bytes; one made record', () => {
@@ -393,15 +393,13 @@ test('T2: A, the plan made by the command, then A again, file untouched: line 1 
   assert.equal(records(w, SID).filter((r) => r.event === 'made').length, 1);
 });
 
-test('T2b: A makes the plan at the first message; the second and the third message: line 1 without made now and the Not filled in line; the file as made, byte for byte; one made record', () => {
+test('T2b: A on the plan the command made, at three messages: line 1 and the Not filled in line; the file as made, byte for byte; one made record', () => {
   const w = mkWork();
-  const first = linesOf(run(HOOK_A, ups(SID, w), w, { now: NOW }));
-  assert.notEqual(first, null, 'the first message: hook A printed no byte');
-  assert.equal(first[0], line1Of(w, ID8, { plan: true }));
+  makeFor(w, SID);
   const made = readFileSync(planFile(w, ID8));
-  for (const now of [NOW2, at(NOW, 2)]) {
+  for (const now of [NOW, NOW2, at(NOW, 2)]) {
     const ls = linesOf(run(HOOK_A, ups(SID, w), w, { now }));
-    assert.notEqual(ls, null, `a later message at ${now}: hook A printed no byte`);
+    assert.notEqual(ls, null, `a message at ${now}: hook A printed no byte`);
     assert.deepEqual(ls, [line1Of(w, ID8), NOT_FILLED_PLAN]);
     assert.ok(readFileSync(planFile(w, ID8)).equals(made), 'the file is as made');
     assert.deepEqual(records(w, SID).map((r) => r.event), ['made'], 'no second made record');
@@ -417,21 +415,13 @@ test('T3: A, bare-uuid id, no plan folder: no byte, no folder, no state file', (
   assert.deepEqual(stateFiles(w), []);
 });
 
-test('T4: A, a session the human talks to with no plan file and no record, no plan\\hooks-on, in a folder with an empty plan\\ and in a folder with no plan\\ at all: a byte, the folder plan\\<id8>\\ with PLAN.md, one state file with one made record', () => {
-  const w = mkWork();
-  const r = run(HOOK_A, ups(SID, w), w);
-  assert.notEqual(r.stdout, '', 'hook A printed no byte: the plan hook is silent for a session with no plan');
-  assert.deepEqual(planFolders(w), [ID8]);
-  assert.deepEqual(treeOf(join(w.cwd, 'plan')), [`${ID8}/.gitignore`, `${ID8}/PLAN.md`]);
-  assert.deepEqual(stateFiles(w), [`${SID}.jsonl`]);
-  assert.deepEqual(records(w, SID).map((x) => x.event), ['made']);
-  // a folder the session works in with no plan\ in it: the file does not need the folder to be prepared
-  const b = mkBare();
-  const rb = run(HOOK_A, ups(SID, b), b);
-  assert.notEqual(rb.stdout, '', 'a folder with no plan\\: no byte');
-  assert.deepEqual(treeOf(join(b.cwd, 'plan')), [`${ID8}/.gitignore`, `${ID8}/PLAN.md`], 'plan\\<id8>\\PLAN.md and .gitignore made in a folder that had no plan\\');
-  assert.deepEqual(stateFiles(b), [`${SID}.jsonl`]);
-  assert.equal(linesOf(rb)[0], line1Of(b, ID8, { plan: true }));
+test('T4: A, a session the human talks to with no plan file and no record, in a folder with no plan\\ at all, at three messages: no byte, no plan\\, no state folder', () => {
+  const w = mkBare();
+  for (const now of [NOW, NOW2, at(NOW, 2)]) {
+    assert.equal(run(HOOK_A, ups(SID, w), w, { now }).stdout, '', now);
+    assert.deepEqual(readdirSync(w.cwd), [], now);
+    assert.ok(!existsSync(w.state), now);
+  }
 });
 
 // T5 (hooks-on with `except <id8>`: no byte) is gone: the rule ends it; `no switch c1` to `c5` hold that the file and the line change nothing.
@@ -601,14 +591,13 @@ test('T14: A, the session removed its folder, state has made: line 1b, no folder
 
 // ---- hook A: clean up ----------------------------------------------------------------------------------------------
 
-test('T15: clean up, a folder of another session, untouched, made 25 hours before now: the folder is gone; a cleaned record; the plan of the session of the run is made in the same run', () => {
+test('T15: clean up, a folder of another session, untouched, made 25 hours before now: the folder is gone and the emptied plan\\ with it; a cleaned record; no byte, no plan and no record for the session of the run', () => {
   const w = mkWork();
   const id8 = seedPlan(w, OTHER, { ageHours: 25 });
-  run(HOOK_A, ups(SID, w), w);
+  assert.equal(run(HOOK_A, ups(SID, w), w).stdout, '');
   assert.ok(!existsSync(planDir(w, id8)), 'the folder of the other session is gone');
-  assert.ok(existsSync(planFile(w, ID8)), 'the plan of the session of the run is made');
-  assert.deepEqual(planFolders(w), [ID8], 'the plan of the session of the run is the one folder left');
-  assert.deepEqual(records(w, SID).map((r) => r.event), ['made']);
+  assert.ok(!existsSync(join(w.cwd, 'plan')), 'plan\\ is gone');
+  assert.deepEqual(records(w, SID), []);
   const recs = records(w, OTHER);
   assert.equal(recs.length, 2);
   assert.deepEqual(recs[1], { event: 'cleaned', time: NOW });
@@ -728,12 +717,12 @@ test('T16f: clean up, an untouched .gitignore and a changed PLAN.md, or a spec f
   }
 });
 
-test('T16g: a plan a hook made (PLAN.md and .gitignore, not seeded) and a plan of the install before this change (PLAN.md alone), both untouched for 25 hours, are removed by the clean up of another session, each with a cleaned record', () => {
+test('T16g: a plan hook B made (PLAN.md and .gitignore, not seeded) and a plan of the install before this change (PLAN.md alone), both untouched for 25 hours, are removed by the clean up of another session, each with a cleaned record, and the emptied plan\\ goes', () => {
   const w = mkWork();
   const old = 'session-3a4b5c6d-0000-4000-8000-00000000cafe';
   const oldId8 = seedPlan(w, old, { ageHours: 25 });
   assert.deepEqual(readdirSync(planDir(w, oldId8)), ['PLAN.md']);
-  run(HOOK_A, ups(OTHER, w), w, { now: at(NOW, -25) });
+  run(HOOK_B, pre(OTHER, w, { description: 'x', prompt: 'agent-swarm: implementer\nTask: x' }), w, { now: at(NOW, -25) });
   const otherId8 = OTHER.slice('session-'.length, 'session-'.length + 8);
   assert.deepEqual(readdirSync(planDir(w, otherId8)).sort(), ['.gitignore', 'PLAN.md'], 'the hook made both files');
   run(HOOK_A, ups(SID, w), w);
@@ -741,25 +730,127 @@ test('T16g: a plan a hook made (PLAN.md and .gitignore, not seeded) and a plan o
   assert.ok(!existsSync(planDir(w, oldId8)), 'the folder with PLAN.md alone is removed');
   assert.deepEqual(records(w, OTHER).map((r) => r.event), ['made', 'cleaned']);
   assert.deepEqual(records(w, old).map((r) => r.event), ['made', 'cleaned']);
-  assert.deepEqual(planFolders(w), [ID8], 'the plan of the session of the run is the one folder left');
+  assert.ok(!existsSync(join(w.cwd, 'plan')), 'two folders removed, none left: plan\\ is gone');
 });
 
-test('T17: A for a session whose last record is cleaned: the plan file is made again', () => {
+test('T62: clean up, a folder of another session made 24 hours before now: (a) the untouched template and its .gitignore: removed, and the empty plan\\ with it; (b) one line of PLAN.md filled in: stays; (c) the untouched PLAN.md with a SPEC-1.md beside it: stays', () => {
+  const gitignore = { '.gitignore': '*\n' };
+  const a = mkWork();
+  const aId = seedPlan(a, OTHER, { ageHours: 24, files: gitignore });
+  assert.equal(run(HOOK_A, ups(SID, a), a).stdout, '');
+  assert.ok(!existsSync(planDir(a, aId)), '(a) the folder is removed');
+  assert.deepEqual(readdirSync(a.cwd), [], '(a) the work folder holds nothing, plan\\ included');
+  assert.deepEqual(records(a, OTHER).map((r) => r.event), ['made', 'cleaned']);
+  assert.ok(!existsSync(join(a.state, 'errors.log')));
+  const b = mkWork();
+  const bId = seedPlan(b, OTHER, { ageHours: 24, files: gitignore });
+  const made = readFileSync(planFile(b, bId), 'utf8');
+  const filled = made.replace(/^# <.*>$/m, '# The checkout page asks for a postcode');
+  assert.notEqual(filled, made, 'the fixture: the title line is filled in');
+  writeFileSync(planFile(b, bId), filled);
+  run(HOOK_A, ups(SID, b), b);
+  assert.equal(readFileSync(planFile(b, bId), 'utf8'), filled, '(b) the filled plan stays');
+  const c = mkWork();
+  const cId = seedPlan(c, OTHER, { ageHours: 24, files: { ...gitignore, 'SPEC-1.md': '# a thing\n' } });
+  run(HOOK_A, ups(SID, c), c);
+  assert.deepEqual(readdirSync(planDir(c, cId)).sort(), ['.gitignore', 'PLAN.md', 'SPEC-1.md'], '(c) the folder with a spec stays');
+  for (const w of [b, c]) assert.deepEqual(records(w, OTHER).map((r) => r.event), ['made']);
+});
+
+test('T63: a plan\\ that the clean up removed nothing from stays, empty or not; one it removed a folder from stays while it holds a file or a folder', () => {
+  const empty = mkWork();
+  run(HOOK_A, ups(SID, empty), empty);
+  assert.deepEqual(readdirSync(join(empty.cwd, 'plan')), [], 'an empty plan\\, nothing removed: stays');
+  const file = mkWork();
+  seedPlan(file, OTHER, { ageHours: 25 });
+  writeFileSync(join(file.cwd, 'plan', 'notes.md'), 'mine\n');
+  run(HOOK_A, ups(SID, file), file);
+  assert.deepEqual(readdirSync(join(file.cwd, 'plan')), ['notes.md'], 'the folder is removed, the file of the user and plan\\ stay');
+  assert.ok(!existsSync(join(file.state, 'errors.log')), 'a plan\\ that holds something is no error');
+  const young = mkWork();
+  seedPlan(young, OTHER, { ageHours: 25 });
+  const kept = seedPlan(young, 'session-aaaa1111-0000-4000-8000-00000000cafe', { ageHours: 23 });
+  run(HOOK_A, ups(SID, young), young);
+  assert.deepEqual(readdirSync(join(young.cwd, 'plan')), [kept], 'the young folder keeps plan\\');
+  assert.ok(!existsSync(join(young.state, 'errors.log')));
+});
+
+// On Windows rmdir removes a junction although its target holds files, so a plan\ that is a link is left as it is.
+test('T64: a plan\\ that is a link to a folder elsewhere: the clean up removes the old plan folder in it and leaves the link, also when the target is then empty', () => {
+  for (const extra of [null, 'notes.md']) {
+    const w = mkBare();
+    const target = join(w.root, 'elsewhere');
+    mkdirSync(target);
+    symlinkSync(target, join(w.cwd, 'plan'), 'junction');
+    const id8 = seedPlan(w, OTHER, { ageHours: 25 });
+    if (extra !== null) writeFileSync(join(target, extra), 'mine\n');
+    run(HOOK_A, ups(SID, w), w);
+    assert.ok(!existsSync(join(target, id8)), `the folder is removed: ${extra}`);
+    assert.ok(lstatSync(join(w.cwd, 'plan')).isSymbolicLink(), `the link stays: ${extra}`);
+    assert.deepEqual(readdirSync(target), extra === null ? [] : [extra], `the target stays: ${extra}`);
+    assert.ok(!existsSync(join(w.state, 'errors.log')), `no error: ${extra}`);
+  }
+});
+
+test('T65: the removal of the emptied plan\\ fails, gone before the rmdir: no line in errors.log', async () => {
+  // Gone between the look and the rmdir, as when two runs clean at one moment: a --require file makes rmdirSync remove it first.
+  const w = mkWork();
+  seedPlan(w, OTHER, { ageHours: 25 });
+  const swap = join(w.root, 'rmdir-twice.cjs');
+  writeFileSync(swap, [
+    "const fs = require('node:fs');",
+    'const real = fs.rmdirSync;',
+    "fs.rmdirSync = (path) => { real(path); require('node:fs').writeFileSync(__filename + '.ran', ''); real(path); };",
+    "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const r = await spawnP(process.execPath, ['--require', swap, HOOK_A], { input: JSON.stringify(ups(SID, w)), env: envFor(w) });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(existsSync(`${swap}.ran`), 'control: the swapped rmdirSync ran');
+  assert.ok(!existsSync(join(w.cwd, 'plan')));
+  assert.ok(!existsSync(join(w.state, 'errors.log')), 'a plan\\ that is gone is no error');
+});
+
+test('T65b: the removal of the emptied plan\\ fails, held by a process: the lines are still printed and errors.log has one line', { skip: process.platform !== 'win32' && 'Windows only: there a process holds its working folder against removal' }, async () => {
+  // On Windows a process whose working folder it is holds it.
+  const w2 = mkWork();
+  makeFor(w2, SID, at(NOW, -1));
+  const own = planDir(w2, ID8);
+  const elsewhere = { ...w2, cwd: join(w2.root, 'held') };
+  mkdirSync(join(elsewhere.cwd, 'plan'), { recursive: true });
+  seedPlan(elsewhere, OTHER, { ageHours: 25 });
+  const holder = await holding(join(elsewhere.cwd, 'plan'));
+  let ls;
+  try {
+    // The session's plan is in w2.cwd and the run works in the held folder: the lines name that plan.
+    ls = linesOf(run(HOOK_A, ups(SID, elsewhere), elsewhere));
+  } finally {
+    holder.kill();
+    await once(holder, 'close');
+  }
+  assert.deepEqual(ls, [`Plan of this session: ${join(own, 'PLAN.md')}. No spec beside it.`, NOT_FILLED_PLAN]);
+  assert.ok(existsSync(join(elsewhere.cwd, 'plan')), 'the held plan\\ stays');
+  const log = readFileSync(join(w2.state, 'errors.log'), 'utf8').trim().split('\n');
+  assert.equal(log.length, 1);
+  assert.match(log[0], /plan-file\.mjs session-1a2b3c4d\S* clean up of .*plan:.*\((EBUSY|EPERM|EACCES)\)/);
+});
+
+test('T17: a session whose last record is cleaned: A gives no byte and makes no plan; B makes it again', () => {
   const w = mkWork();
   mkdirSync(w.state, { recursive: true });
   writeFileSync(join(w.state, `${SID}.jsonl`), [
     { event: 'made', time: at(NOW, -30), local: SEED_LOCAL, cwd: w.cwd, hash: sha('x') }, { event: 'cleaned', time: at(NOW, -5) },
   ].map((r) => `${JSON.stringify(r)}\n`).join(''));
-  const ls = linesOf(run(HOOK_A, ups(SID, w), w));
-  assert.notEqual(ls, null, 'hook A printed no byte for a session whose plan was cleaned up');
-  assert.equal(ls[0], line1Of(w, ID8, { plan: true }));
+  assert.equal(run(HOOK_A, ups(SID, w), w).stdout, '');
+  assert.deepEqual(planFolders(w), []);
+  assert.deepEqual(records(w, SID).map((x) => x.event), ['made', 'cleaned']);
+  run(HOOK_B, pre(SID, w, { description: 'x', prompt: 'agent-swarm: implementer\nTask: x' }), w);
   assert.equal(readFileSync(planFile(w, ID8), 'utf8'), filledTemplate(SID, nodeLocal(NOW)));
   assert.deepEqual(records(w, SID).map((x) => x.event), ['made', 'cleaned', 'made']);
 });
 
 // ---- a run through a shell, the time, two runs at once ----------------------------------------------------------
 
-test('T27: A, one run, and B, one run, through a shell (powershell.exe): the same stdout as the direct run; exit 0', async () => {
+test('T27: A, one run, and B, one run, through a shell (powershell.exe on Windows, sh elsewhere): the same stdout as the direct run; exit 0', async () => {
   // Hook A: the plan made by the command, the same folder and clock for both runs.
   const w = mkWork();
   makeFor(w, SID);
@@ -777,7 +868,7 @@ test('T27: A, one run, and B, one run, through a shell (powershell.exe): the sam
   assert.equal(shellB.stdout, directB.stdout);
 });
 
-test('T28: the time (section 9): the command through a shell with no PLAN_FILE_NOW: the Holder time is within one minute of Get-Date', async () => {
+test('T28: the time (section 9): the command through a shell with no PLAN_FILE_NOW: the Holder time is within one minute of Get-Date', { skip: process.platform !== 'win32' && 'Windows only: it checks Windows\'s clock, read with Get-Date' }, async () => {
   // Cause: node's local time is one hour off Windows's on a PC whose zone node reads another way (see plan-lib.mjs, header).
   const getDate = async () => {
     const r = await shellP('Get-Date -Format "yyyy-MM-dd HH:mm"');
@@ -839,10 +930,9 @@ async function mkRepo() {
   return w;
 }
 
-test('T60: in a fresh git repository `git status --porcelain` is empty after plan-make.mjs, after hook A and after hook B (a repository each), and the folder holds PLAN.md and .gitignore; control: PLAN.md alone, as the install before this change made it, is listed as untracked', { skip: !HAVE_GIT && 'git is not installed' }, async () => {
+test('T60: in a fresh git repository `git status --porcelain` is empty after plan-make.mjs and after hook B (a repository each), and the folder holds PLAN.md and .gitignore; control: PLAN.md alone, as the install before this change made it, is listed as untracked', { skip: !HAVE_GIT && 'git is not installed' }, async () => {
   const makers = {
     'plan-make.mjs': (w) => makeFor(w, SID),
-    'hook A': (w) => run(HOOK_A, ups(SID, w), w),
     'hook B': (w) => run(HOOK_B, pre(SID, w, { description: 'x', prompt: 'agent-swarm: implementer\nTask: x' }), w),
   };
   await Promise.all(Object.entries(makers).map(async ([name, make]) => {
@@ -857,7 +947,7 @@ test('T60: in a fresh git repository `git status --porcelain` is empty after pla
   assert.equal((await git(old.cwd, 'status', '--porcelain')).trim(), '?? plan/', 'control: a plan folder with PLAN.md alone is untracked');
 });
 
-test('T61: a .gitignore of the user in plan\\ and one at the top of the repository keep their bytes when hook A makes a plan; plan\\ gets no .gitignore of ours, the plan folder gets one with the line `*`; git status is empty', { skip: !HAVE_GIT && 'git is not installed' }, async () => {
+test('T61: a .gitignore of the user in plan\\ and one at the top of the repository keep their bytes when the command makes a plan; plan\\ gets no .gitignore of ours, the plan folder gets one with the line `*`; git status is empty', { skip: !HAVE_GIT && 'git is not installed' }, async () => {
   const w = await mkRepo();
   const top = 'node_modules\n';
   const inPlan = 'keep-me\r\nthis\n';
@@ -866,7 +956,7 @@ test('T61: a .gitignore of the user in plan\\ and one at the top of the reposito
   writeFileSync(join(w.cwd, 'plan', '.gitignore'), inPlan);
   await git(w.cwd, 'add', '-A');
   await git(w.cwd, 'commit', '-q', '-m', 'ignore files');
-  run(HOOK_A, ups(SID, w), w);
+  makeFor(w, SID);
   assert.equal(readFileSync(join(w.cwd, '.gitignore'), 'utf8'), top, 'the .gitignore at the top of the repository');
   assert.equal(readFileSync(join(w.cwd, 'plan', '.gitignore'), 'utf8'), inPlan, 'the .gitignore of the user in plan\\');
   assert.deepEqual(readdirSync(join(w.cwd, 'plan')).sort(), ['.gitignore', ID8], 'plan\\ holds the user\'s file and the plan folder');
@@ -1018,12 +1108,14 @@ test('T39: clean up leaves a folder whose state has made then map (the file was 
   assert.deepEqual(records(w2, OTHER).map((r) => r.event), ['made', 'map', 'cleaned']);
 });
 
-test('T40: an error inside the clean up (a state file that cannot be read; a folder that cannot be removed): line 1 and the Not filled in line still printed; a line in errors.log', async () => {
-  const lines125 = (w) => [
-    line1Of(w, ID8),
-    NOT_FILLED_PLAN,
-  ];
-  // (a) The state file of a folder is a directory: reading it fails (EISDIR). A second folder, after it, is still cleaned.
+/** The lines of hook A in T40 and T40b: the session's plan is named and is not filled in. */
+const lines125 = (w) => [
+  line1Of(w, ID8),
+  NOT_FILLED_PLAN,
+];
+
+test('T40: an error inside the clean up (a state file that cannot be read): line 1 and the Not filled in line still printed; a line in errors.log', async () => {
+  // The state file of a folder is a directory: reading it fails (EISDIR). A second folder, after it, is still cleaned.
   const w = mkWork();
   const THIRD = 'session-aaaa1111-0000-4000-8000-00000000cafe';
   makeFor(w, SID);
@@ -1037,14 +1129,15 @@ test('T40: an error inside the clean up (a state file that cannot be read; a fol
   const log = readFileSync(join(w.state, 'errors.log'), 'utf8').trim().split('\n');
   assert.equal(log.length, 1);
   assert.match(log[0], /^\d{4}-\d\d-\d\dT[\d:.]+Z plan-file\.mjs session-1a2b3c4d\S* clean up of .*9c8d7e6f.*EISDIR/);
-  // (b) A folder that cannot be removed: on Windows a process whose working folder it is holds it.
-  if (process.platform !== 'win32') return;
+});
+
+test('T40b: an error inside the clean up (a folder that cannot be removed): line 1 and the Not filled in line still printed; a line in errors.log', { skip: process.platform !== 'win32' && 'Windows only: there a process holds its working folder against removal' }, async () => {
+  // A folder that cannot be removed: on Windows a process whose working folder it is holds it.
   const w2 = mkWork();
   makeFor(w2, SID);
   const held = seedPlan(w2, OTHER, { ageHours: 25 });
-  const holder = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { cwd: planDir(w2, held), stdio: ['pipe', 'ignore', 'ignore'] });
+  const holder = await holding(planDir(w2, held));
   try {
-    await once(holder, 'spawn');
     assert.deepEqual(linesOf(run(HOOK_A, ups(SID, w2), w2)), lines125(w2));
   } finally {
     holder.kill();
@@ -1056,7 +1149,7 @@ test('T40: an error inside the clean up (a state file that cannot be read; a fol
   assert.match(log2[0], /plan-file\.mjs session-1a2b3c4d\S* clean up of .*9c8d7e6f.*\((EBUSY|EPERM|EACCES)\)/);
 });
 
-test('T41: A on a plan made by an earlier run, with no new record to write, starts no second process; the run that made it started one; no last-changed line', () => {
+test('T41: A on a plan made by an earlier run, with no new record to write, starts no second process; the run that made it started one; no last-changed line', { skip: process.platform !== 'win32' && 'Windows only: it counts the starts of powershell.exe, which reads Windows\'s clock' }, () => {
   // The count is the library's own counter of its starts of powershell.exe (powershellStarts), so the run is made in
   // this process: the hook's function with the env of a hook run. (A PATH with node's folder alone does not stop the
   // start: the library names powershell.exe by the full path under SystemRoot, and node itself will not start
@@ -1131,31 +1224,23 @@ test('T45: the command at folder P makes the plan; then A and B with cwd Q, a fo
   assert.deepEqual(records(w, SID).map((r) => r.event), ['made'], 'still one made record');
 });
 
-test('T46: the plan made at P, then P (or the plan folder of P) removed, then A with cwd Q: the plan is made in Q, a second made record of Q, the next message finds it; in a run with no A, B with cwd Q makes the plan in Q', () => {
+test('T46: the plan made at P, then P (or the plan folder of P) removed: A with cwd Q gives no byte and makes nothing; B with cwd Q makes the plan in Q, a second made record of Q, and the next message finds it', () => {
   for (const [name, remove] of [['P removed', (w) => rmSync(w.cwd, { recursive: true, force: true })],
     ['the plan folder of P removed', (w) => rmSync(planDir(w, ID8), { recursive: true, force: true })]]) {
     const w = mkWork();
     const wq = movedTo(w);
     makeFor(w, SID, NOW);
     remove(w);
-    const ls = linesOf(run(HOOK_A, ups(SID, wq), wq, { now: NOW2 }));
-    assert.notEqual(ls, null, `hook A printed no byte in Q: ${name}`);
-    assert.deepEqual(ls.slice(0, 1), [line1Of(wq, ID8, { plan: true })], name);
-    assert.ok(!ls.some((l) => l.startsWith('This session has no plan file')), `${name}: ${ls.join('\n')}`);
+    assert.equal(run(HOOK_A, ups(SID, wq), wq, { now: NOW2 }).stdout, '', name);
+    assert.ok(!existsSync(join(wq.cwd, 'plan')), `no folder in Q: ${name}`);
+    assert.deepEqual(records(w, SID).map((x) => [x.event, x.cwd]), [['made', w.cwd]], `no record written: ${name}`);
+    const payload = pre(SID, wq, { description: 'x', prompt: 'agent-swarm: implementer\nTask: x' });
+    assert.equal(denyOf(run(HOOK_B, payload, wq, { now: NOW2 })), R1_TEMPLATE(wq, ID8), name);
     assert.equal(readFileSync(planFile(wq, ID8), 'utf8'), filledTemplate(SID, nodeLocal(NOW2)), name);
     assert.deepEqual(records(w, SID).map((x) => [x.event, x.cwd]), [['made', w.cwd], ['made', wq.cwd]], name);
     // the next message at Q finds the plan in Q: no third record
     assert.equal(linesOf(run(HOOK_A, ups(SID, wq), wq, { now: at(NOW2, 1) }))[0], line1Of(wq, ID8), name);
     assert.deepEqual(records(w, SID).map((x) => [x.event, x.cwd]), [['made', w.cwd], ['made', wq.cwd]], `no third record: ${name}`);
-    // the same start with no A run: B with cwd Q makes the plan in Q and refuses with R1
-    const w2 = mkWork();
-    const wq2 = movedTo(w2);
-    makeFor(w2, SID, NOW);
-    remove(w2);
-    const payload = pre(SID, wq2, { description: 'x', prompt: 'agent-swarm: implementer\nTask: x' });
-    assert.equal(denyOf(run(HOOK_B, payload, wq2, { now: NOW2 })), R1_TEMPLATE(wq2, ID8), name);
-    assert.equal(readFileSync(planFile(wq2, ID8), 'utf8'), filledTemplate(SID, nodeLocal(NOW2)), name);
-    assert.deepEqual(records(w2, SID).map((x) => [x.event, x.cwd]), [['made', w2.cwd], ['made', wq2.cwd]], name);
   }
 });
 
@@ -1193,7 +1278,7 @@ test('T48: a state file whose last line is cut (no line end), then a run that ap
   assert.deepEqual(stateLines(w2, OTHER).map((r) => r?.event ?? null), ['made', null, 'cleaned'], 'the cleaned record is a line of its own');
 });
 
-test('T49: hook B making a plan while powershell.exe fails, and while it runs 20 s: the Holder line ends its time with (clock of node); the run takes under 5 s; a line in errors.log; the command does the same with no line in errors.log', async () => {
+test('T49: hook B making a plan while powershell.exe fails, and while it runs 20 s: the Holder line ends its time with (clock of node); the run does not wait those 20 s; a line in errors.log; the command does the same with no line in errors.log', { skip: process.platform !== 'win32' && 'Windows only: it checks what is written when Windows\'s clock cannot be read through powershell.exe' }, async () => {
   // powershell.exe is swapped, in the hook's process, by a --require file in the test's folder: node does not start
   // with SystemRoot moved, so the program the library starts is swapped, not the environment. The file also writes how long the run took
   // (from its start to its exit, `<file>.ms`): the test process may be busy with another test when the child ends, so its own clock is not read.
@@ -1223,7 +1308,7 @@ test('T49: hook B making a plan while powershell.exe fails, and while it runs 20
       env: envFor(w, { env: swapEnv(mode), windows: true }) });
     const ms = Number(readFileSync(`${swap}.ms`, 'utf8'));
     assert.equal(r.status, 0, `${mode}: ${r.stderr}`);
-    assert.ok(ms < 5000, `${mode}: the run took ${ms} ms`);
+    assert.ok(ms < 15000, `${mode}: the run took ${ms} ms`);   // 3 s by itself; a busy machine took 5.8 s
     const text = readFileSync(planFile(w, ID8), 'utf8');
     assert.ok(text.includes(`Holder: ${SID}, since ${nodeText} (clock of node).`), `${mode}: ${text.split('\n')[2]}`);
     assert.equal(records(w, SID)[0].local, `${nodeText} (clock of node)`, mode);
@@ -1240,7 +1325,7 @@ test('T49: hook B making a plan while powershell.exe fails, and while it runs 20
       env: { ...makeEnv(w2, NOW, true), ...swapEnv(mode) } });
     const ms2 = Number(readFileSync(`${swap2}.ms`, 'utf8'));
     assert.equal(c.status, 0, `${mode}, command: ${c.stderr}`);
-    assert.ok(ms2 < 5000, `${mode}, command: the run took ${ms2} ms`);
+    assert.ok(ms2 < 15000, `${mode}, command: the run took ${ms2} ms`);
     assert.ok(readFileSync(planFile(w2, ID8), 'utf8').includes(`Holder: ${SID}, since ${nodeText} (clock of node).`), `${mode}, command`);
     assert.equal(records(w2, SID)[0].local, `${nodeText} (clock of node)`, `${mode}, command`);
     assert.equal(c.stdout, `Plan of this session: ${planFile(w2, ID8)} (made now).\n`, `${mode}, command`);
@@ -1284,30 +1369,24 @@ test('T51: clean up, the record\'s cwd written with forward slashes and in anoth
 
 // ---- the rule of spec M1: no plan hook reads `plan\hooks-on`; the command prints no line about the hooks ----------------------
 // Each test below puts the file in each of its states (SWITCH_STATES) and expects the same answer in all of them: the answer hook A
-// gives in a folder with no such file, which is the package's (hook A makes the plan of a session that has none, spec R1, R2).
+// gives in a folder with no such file (it makes no plan).
 
 const STATE_NAMES = Object.keys(SWITCH_STATES);
 const SOME_STATES = ['no file', 'an empty file', 'except <id8>'];
 const TOP_STATES = ['no file', 'an empty file'];
-test('no switch c1: A makes the plan: a session the human talks to with no plan file and no record gets PLAN.md made, line 1 with made now and the Not filled in line, one made record, with `plan\\hooks-on` in each of its states (the `except <id8>` ones too), and in a folder with no `plan\\`', () => {
+test('no switch c1: A makes no plan: a session the human talks to with no plan file and no record gets no byte, no plan folder and no state folder, with `plan\\hooks-on` in each of its states (the `except <id8>` ones too), and in a folder with no `plan\\`', () => {
   for (const state of STATE_NAMES) {
     const w = mkWork();
     setSwitch(w, state, ID8);
-    const r = run(HOOK_A, ups(SID, w), w);
-    assert.notEqual(r.stdout, '', `no byte: ${state}`);
-    assert.deepEqual(linesOf(r), [line1Of(w, ID8, { plan: true }), NOT_FILLED_PLAN], state);
-    assert.deepEqual(planFolders(w), [ID8], `the plan folder is made: ${state}`);
-    assert.deepEqual(treeOf(join(w.cwd, 'plan')), [`${ID8}/.gitignore`, `${ID8}/PLAN.md`], `PLAN.md and .gitignore are made: ${state}`);
-    assert.equal(readFileSync(planFile(w, ID8), 'utf8'), filledTemplate(SID, nodeLocal(NOW)), state);
-    assert.deepEqual(stateFiles(w), [`${SID}.jsonl`], `the state file: ${state}`);
-    assert.deepEqual(records(w, SID).map((x) => [x.event, x.cwd]), [['made', w.cwd]], `one made record: ${state}`);
-    assert.ok(!existsSync(join(w.state, 'errors.log')), state);
+    assert.equal(run(HOOK_A, ups(SID, w), w).stdout, '', `a byte: ${state}`);
+    assert.deepEqual(treeOf(join(w.cwd, 'plan')), [], `no file made: ${state}`);
+    assert.deepEqual(planFolders(w), [], `no plan folder: ${state}`);
+    assert.ok(!existsSync(w.state), `no state folder: ${state}`);
   }
   const b = mkBare();
-  const r = run(HOOK_A, ups(SID, b), b);
-  assert.deepEqual(linesOf(r), [line1Of(b, ID8, { plan: true }), NOT_FILLED_PLAN], 'a folder with no plan\\');
-  assert.deepEqual(treeOf(join(b.cwd, 'plan')), [`${ID8}/.gitignore`, `${ID8}/PLAN.md`], 'plan\\<id8>\\PLAN.md and .gitignore made in a folder that had no plan\\');
-  assert.deepEqual(stateFiles(b), [`${SID}.jsonl`]);
+  assert.equal(run(HOOK_A, ups(SID, b), b).stdout, '', 'a folder with no plan\\');
+  assert.deepEqual(readdirSync(b.cwd), [], 'no plan\\ made');
+  assert.ok(!existsSync(b.state));
 });
 
 test('no switch c2: A, the plan file of the session exists: the lines it prints today, with `plan\\hooks-on` in each of its states: line 1 with no made now, the Not filled in line, the spec files, line 4; no file made and no record written; a bare-uuid session and a plan made by the command too', () => {
@@ -1369,7 +1448,7 @@ test('no switch c3: A, a session the human talks to, its plan file gone, its las
   }
 });
 
-test('no switch c4: A, no plan file: a session the human talks to gets the plan made unless the last made or cleaned record is a made in this folder; (i) no record, (ii) the last record is cleaned, (iii) the made record is of a folder that is gone, (iv) the made record is of another folder that stands: PLAN.md made here, one made record appended; (v) a bare-uuid session whose last record is made: no byte, no file, no record written; control: a made record of this folder gets the line; with `plan\\hooks-on` in each of its states', () => {
+test('no switch c4: A, no plan file: no byte, no file and no record written; (i) no record, (ii) the last record is cleaned, (iii) the made record is of a folder that is gone, (iv) the made record is of another folder that stands, (v) a bare-uuid session whose last record is made; control: a made record of this folder gets the line; with `plan\\hooks-on` in each of its states', () => {
   const seed = (w, sid, recs) => {
     mkdirSync(w.state, { recursive: true });
     writeFileSync(join(w.state, `${sid}.jsonl`), recs.map((r) => `${JSON.stringify(r)}\n`).join(''));
@@ -1377,15 +1456,15 @@ test('no switch c4: A, no plan file: a session the human talks to gets the plan 
   const madeAt = (cwd, hoursBefore = 3) => ({ event: 'made', time: at(NOW, -hoursBefore), local: SEED_LOCAL, cwd, hash: sha('x') });
   for (const state of STATE_NAMES) {
     const cases = {
-      'no record': () => ({ sid: SID, id8: ID8, recs: [], makes: true }),
-      'the last record is cleaned': (w) => ({ sid: SID, id8: ID8, recs: [madeAt(w.cwd, 30), { event: 'cleaned', time: at(NOW, -5) }], makes: true }),
-      'the made record is of a folder that is gone': () => ({ sid: SID, id8: ID8, recs: [madeAt('C:\\somewhere\\else')], makes: true }),
+      'no record': () => ({ sid: SID, id8: ID8, recs: [] }),
+      'the last record is cleaned': (w) => ({ sid: SID, id8: ID8, recs: [madeAt(w.cwd, 30), { event: 'cleaned', time: at(NOW, -5) }] }),
+      'the made record is of a folder that is gone': () => ({ sid: SID, id8: ID8, recs: [madeAt('C:\\somewhere\\else')] }),
       'the made record is of another folder that stands': (w) => {
         const p = join(w.root, 'other work');
         mkdirSync(join(p, 'plan'), { recursive: true });
-        return { sid: SID, id8: ID8, recs: [madeAt(p)], makes: true };
+        return { sid: SID, id8: ID8, recs: [madeAt(p)] };
       },
-      'a bare-uuid session whose last record is made in this folder': (w) => ({ sid: SUB, id8: SUB8, recs: [madeAt(w.cwd)], makes: false }),
+      'a bare-uuid session whose last record is made in this folder': (w) => ({ sid: SUB, id8: SUB8, recs: [madeAt(w.cwd)] }),
     };
     for (const [name, make] of Object.entries(cases)) {
       const w = mkWork();
@@ -1395,20 +1474,11 @@ test('no switch c4: A, no plan file: a session the human talks to gets the plan 
       const before = existsSync(w.state) ? readdirSync(w.state).sort() : [];
       const sizes = before.map((n) => readFileSync(join(w.state, n), 'utf8'));
       const r = run(HOOK_A, ups(c.sid, w), w);
-      if (c.makes) {
-        assert.deepEqual(linesOf(r), [line1Of(w, ID8, { plan: true }), NOT_FILLED_PLAN], `${state}: ${name}`);
-        assert.deepEqual(planFolders(w), [ID8], `the plan folder is made: ${state}: ${name}`);
-        assert.equal(readFileSync(planFile(w, ID8), 'utf8'), filledTemplate(SID, nodeLocal(NOW)), `${state}: ${name}`);
-        const recs = records(w, SID);
-        assert.deepEqual(recs.slice(0, c.recs.length), c.recs, `the records before are as they were: ${state}: ${name}`);
-        assert.deepEqual(recs.slice(c.recs.length).map((x) => [x.event, x.cwd]), [['made', w.cwd]], `one made record appended: ${state}: ${name}`);
-      } else {
-        assert.equal(r.stdout, '', `${state}: ${name}`);
-        assert.deepEqual(planFolders(w), [], `no folder made: ${state}: ${name}`);
-        const after = existsSync(w.state) ? readdirSync(w.state).sort() : [];
-        assert.deepEqual(after, before, `no state file made: ${state}: ${name}`);
-        assert.deepEqual(after.map((n) => readFileSync(join(w.state, n), 'utf8')), sizes, `no record written: ${state}: ${name}`);
-      }
+      assert.equal(r.stdout, '', `${state}: ${name}`);
+      assert.deepEqual(planFolders(w), [], `no folder made: ${state}: ${name}`);
+      const after = existsSync(w.state) ? readdirSync(w.state).sort() : [];
+      assert.deepEqual(after, before, `no state file made: ${state}: ${name}`);
+      assert.deepEqual(after.map((n) => readFileSync(join(w.state, n), 'utf8')), sizes, `no record written: ${state}: ${name}`);
     }
     // Control: the same lookup with a made record of this folder finds the line and makes no file.
     const w = mkWork();
@@ -1419,29 +1489,27 @@ test('no switch c4: A, no plan file: a session the human talks to gets the plan 
   }
 });
 
-test('no switch c5: the clean up of other sessions\' untouched plan folders runs as the package\'s does in a folder that has plan\\, for a session with no plan of its own: the folder 25 hours old goes with a cleaned record, the one 23 hours old stays; the plan of the session of the run is made in the same run (line 1 with made now, one made record); with `plan\\hooks-on` in each of its states; in a folder with no plan\\ the plan is made', () => {
+test('no switch c5: the clean up of other sessions\' untouched plan folders runs for a session with no plan of its own: the folder 25 hours old goes with a cleaned record, the one 23 hours old stays; the session of the run gets no byte, no plan and no record; with `plan\\hooks-on` in each of its states; in a folder with no plan\\ none is made', () => {
   const THIRD = 'session-aaaa1111-0000-4000-8000-00000000cafe';
   for (const state of STATE_NAMES) {
     const w = mkWork();
     setSwitch(w, state, ID8);
     const old = seedPlan(w, OTHER, { ageHours: 25 });
     const young = seedPlan(w, THIRD, { ageHours: 23 });
-    const r = run(HOOK_A, ups(SID, w), w);
-    assert.deepEqual(linesOf(r), [line1Of(w, ID8, { plan: true }), NOT_FILLED_PLAN], `${state}: the lines of the plan made now`);
+    assert.equal(run(HOOK_A, ups(SID, w), w).stdout, '', `no byte: ${state}`);
     assert.ok(!existsSync(planDir(w, old)), `the 25 hour folder is gone: ${state}`);
     assert.ok(existsSync(planFile(w, young)), `the 23 hour folder stays: ${state}`);
     const recs = records(w, OTHER);
     assert.equal(recs.length, 2, state);
     assert.deepEqual(recs[1], { event: 'cleaned', time: NOW }, state);
     assert.ok(!records(w, THIRD).some((x) => x.event === 'cleaned'), `no cleaned record for the 23 hour folder: ${state}`);
-    assert.ok(existsSync(planFile(w, ID8)), `the plan of the session of the run is made: ${state}`);
-    assert.deepEqual(records(w, SID).map((x) => x.event), ['made'], `one made record for the session of the run: ${state}`);
+    assert.deepEqual(planFolders(w), [young], `no plan for the session of the run: ${state}`);
+    assert.deepEqual(records(w, SID), [], `no record for the session of the run: ${state}`);
     assert.ok(!existsSync(join(w.state, 'errors.log')), state);
   }
   const b = mkBare();
-  const r = run(HOOK_A, ups(SID, b), b);
-  assert.equal(linesOf(r)[0], line1Of(b, ID8, { plan: true }));
-  assert.ok(existsSync(planFile(b, ID8)), 'a folder with no plan\\ gets the plan');
+  assert.equal(run(HOOK_A, ups(SID, b), b).stdout, '');
+  assert.deepEqual(readdirSync(b.cwd), [], 'a folder with no plan\\ stays with none');
 });
 
 test('no switch d1: the command prints the one line of the plan and no line about the hooks being off: first run (made now), second run (it was there), nothing on stderr; with `plan\\hooks-on` in each of its states, in a folder with no `plan\\`, and with the id from --id', async () => {

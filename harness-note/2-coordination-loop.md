@@ -98,10 +98,10 @@ A job built to the wrong intention is the dearest redo: 5M tokens become 10M. So
 
 What holds it in the skill:
 
-- **A pick goes to the human, and work does not.** By 4.3 of `SKILL.md`, a direction or a preference the human has not given is asked before the pieces that depend on it. By 16.4, what main puts to him is a pick he makes, and a split, more agents or more reading is a piece.
+- **A pick goes to the human, and work does not.** By 4.3 of `SKILL.md`, a direction or a preference the human has not given is asked before the pieces that depend on it. By 16.3, what main puts to him is a pick he makes, and a split, more agents or more reading is a piece.
 - **The human is one of five marks.** By 13.2, main marks an item of a RETURN's lists, such as a piece or the human's; time, cost and "later" are no reasons to drop an item.
 - **The facts first.** By 2.1, the reading that the pieces need is the first pieces of the plan, sent before the rest is planned.
-- **A product he will judge goes to him first.** By 16.3 he previews it before a further pass of writers or reviewers.
+- **A product he will judge goes to him first.** By 16.2 he previews it before a further pass of writers or reviewers.
 - **A called session does not pick for him.** A lead sends a direction up (4.9). A reviewer marks a finding that rests on a fact the human holds `for the human`, with the readings and no pick (`references\reviewer.md`). A lead's RETURN puts a question so that it reads alone, with the options and what an option changes (`references\lead.md`).
 - **A problem does not stop the job.** By section 11, when a called session reports a possible problem that the human's words do not settle, main tells him in its next reply and answers the session `go on` or `stop`.
 

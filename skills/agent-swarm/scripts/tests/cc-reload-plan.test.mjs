@@ -3,7 +3,8 @@
 // `cc-hook.mjs moments` prints CC_MOMENTS whose line 4 no longer says "or you compacted during the task" (text 2).
 //   B1a-B1f  `reload`, main, a filled plan: the whole of text 1 with the plan's path and the names of the spec files
 //   B2a-B2b  `reload`, main, a filled plan and no spec file beside it: the whole of text 1 with its second sentence of that case
-//   B3a-B3f  `reload`, main, no plan, or the blank plan of the plugin: no byte, and no file is made anywhere under the case's folder
+//   B3a-B3c, B3e, B3f  `reload`, main, no plan, or the blank plan of the plugin: no byte, and no file is made anywhere under the case's folder
+//   E1-E4    `reload`, main, a filled plan: after text 1 comes the end of SKILL.md, which Claude Code cuts from a long skill at a compaction
 //   B4a-B4c  `reload`, an agent of the plugin whose log is not there: the output of the code before the change (the strings below, from a
 //            run of the plugin as it was) and, after it, CC_PROMPT_LOST with the log's path (SPEC-1.md M4: the compaction step)
 //   B5a-B5b  `moments` (R4): no "compacted", line 4 is text 2, the rest of the text is as before (the block is still printed after a compaction)
@@ -21,7 +22,7 @@
 //   - a case that checks which plan and which spec files `reload` finds for the payload (B1c, B1d, B1e, B2b, B3b-B3f) calls `reloadPlan` of
 //     plan-lib.mjs in this process, the function `cc-hook.mjs reload` runs for main, with the payload as cc-hook.mjs's `translate` gives it
 //     to it (`session-<id>` added). The text built from that result is the one the process cases above check;
-//   - the blank plan of a case is made by `planFileAnswer` (what the UserPromptSubmit row runs) or `makeOwnPlan` (what plan-make.mjs runs),
+//   - the blank plan of a case is made by `makeOwnPlan` (what plan-make.mjs runs),
 //     called in this process, with PLAN_FILE_CLOCK=node (no powershell.exe start for the local time of the `made` record).
 // A call in this process sets the environment and the working folder of the case and puts them back before it returns (inCase), so no
 // other case sees them.
@@ -30,11 +31,11 @@ import { describe, test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeOwnPlan, planFileAnswer, reloadPlan, takeNotes } from '../plan-lib.mjs';
+import { makeOwnPlan, reloadPlan, takeNotes } from '../plan-lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = resolve(HERE, '..');
@@ -45,6 +46,10 @@ const FRONT = join(SCRIPTS, 'cc-hook.mjs');
 const TEXT_1 = 'agent-swarm: this compaction did not put your plan and its specs back. Before your next act, read <plan> and, beside it, <specs>. Where the summary above differs from them, they hold.';
 // With no spec file beside the plan (spec line 15) the second sentence is "Before your next act, read <plan>; no spec stands beside it."
 const TEXT_1_NO_SPEC = 'agent-swarm: this compaction did not put your plan and its specs back. Before your next act, read <plan>; no spec stands beside it. Where the summary above differs from them, they hold.';
+// The line in front of the end of SKILL.md, and the text in its place when that end does not fit a hook's 10,000 characters.
+const SKILL_END = "agent-swarm: after a compaction Claude Code puts back the first 5,000 tokens of a skill, and the text of the skill agent-swarm can lose its end that way. Its last sections, word for word:";
+const SKILL_END_LONG = "agent-swarm: after a compaction Claude Code puts back the first 5,000 tokens of a skill, so the text of the skill agent-swarm lost its end. Before your next act, read <skill> from line <line> on.";
+const SKILL_KEPT = 20_000; // the characters Claude Code left of the skill in the logged cases, the line with its folder counted
 // Line 4 of CC_MOMENTS today (spec line 17) and after the change (spec line 18).
 const MOMENTS_LINE_BEFORE = '- Work you kept needs a call you did not list, or you compacted during the task.';
 const MOMENTS_LINE_AFTER = '- Work you kept needs a call you did not list.';
@@ -106,14 +111,14 @@ function envOf(c) {
   };
 }
 /** `node cc-hook.mjs <arg>` with the payload on stdin, started in `c.hookCwd`, as a process that runs while the other cases run. */
-function run(c, arg, payload) {
+function run(c, arg, payload, front = FRONT) {
   return new Promise((done) => {
     let stdout = '';
     let stderr = '';
     let error;
     let settled = false;
     const finish = (status) => { if (settled) return; settled = true; clearTimeout(timer); done({ status, stdout, stderr, error }); };
-    const child = spawn(process.execPath, [FRONT, arg], { env: envOf(c), cwd: c.hookCwd, windowsHide: true });
+    const child = spawn(process.execPath, [front, arg], { env: envOf(c), cwd: c.hookCwd, windowsHide: true });
     const timer = setTimeout(() => child.kill(), 60000);
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
@@ -185,12 +190,6 @@ function writePlan(c, { id8 = ID8, text = FILLED_PLAN, specs = [], base = c.proj
 function writeNoSpecs(c, id8 = ID8) {
   for (const name of ['.gitignore', 'notes.md', 'review-step-4.md', 'investigator-notes.md', 'SPEC-3.txt', 'old-SPEC-5.md']) writeFileSync(join(c.planDir(id8), name), `# ${name}: not a spec file\n`);
 }
-/** The blank plan of the plugin, made by the UserPromptSubmit row (`cc-hook.mjs plan-file.mjs` runs `planFileAnswer`) for session SID in `c.proj`. */
-function makeBlankByRow(c) {
-  const payload = { session_id: SID, transcript_path: c.transcript, cwd: c.proj, hook_event_name: 'UserPromptSubmit', prompt: 'hello' };
-  inCase(c, () => planFileAnswer(translated(payload)));
-  assertBlank(c);
-}
 /** The blank plan of the plugin, made by `plan-make.mjs --id <SID>` run in `c.proj` (the script runs `makeOwnPlan` with the folder it is started in). */
 function makeBlankByCommand(c) {
   const r = inCase(c, () => makeOwnPlan(envOf(c), c.proj, ['--id', SID]));
@@ -217,6 +216,15 @@ function contextOf(r, label) {
   assert.deepEqual(Object.keys(out.hookSpecificOutput).sort(), ['additionalContext', 'hookEventName'], `${label}: keys of hookSpecificOutput`);
   assert.equal(out.hookSpecificOutput.hookEventName, 'SessionStart', `${label}: hookEventName`);
   return out.hookSpecificOutput.additionalContext;
+}
+/** The text about the plan alone: what `reload` prints for main before the end of the skill. */
+const planPart = (context) => context.split(`\n\n${SKILL_END}`)[0];
+/** A copy of the scripts in a folder of its own, with `text` as the SKILL.md beside them; its cc-hook.mjs. */
+function frontWith(c, text) {
+  const scripts = join(c.root, 'plugin', 'scripts');
+  cpSync(SCRIPTS, scripts, { recursive: true, filter: (from) => !/[\\/]tests$/.test(from) });
+  writeFileSync(join(c.root, 'plugin', 'SKILL.md'), text);
+  return join(scripts, 'cc-hook.mjs');
 }
 function assertNoByte(r, label) {
   assert.equal(r.status, 0, `${label}: exit ${r.status}: ${r.stderr}`);
@@ -270,7 +278,7 @@ describe('cc-hook.mjs reload and moments, the cases at the same time', { concurr
     const c = mkCase();
     writePlan(c, { specs: ['SPEC-7.md', 'SPEC-2.md'] });
     writeNoSpecs(c);
-    const context = contextOf(await run(c, 'reload', sessionStart(c)), 'B1a');
+    const context = planPart(contextOf(await run(c, 'reload', sessionStart(c)), 'B1a'));
     assertOneOf(context, text1Variants(c.planPath(), ['SPEC-2.md', 'SPEC-7.md']), 'B1a');
   });
 
@@ -280,8 +288,8 @@ describe('cc-hook.mjs reload and moments, the cases at the same time', { concurr
     const three = mkCase();
     writePlan(three, { specs: ['SPEC-9.md', 'SPEC-10.md', 'SPEC-2.md'] });
     const [oneRun, threeRun] = await Promise.all([run(one, 'reload', sessionStart(one)), run(three, 'reload', sessionStart(three))]);
-    assertOneOf(contextOf(oneRun, 'B1b one spec'), text1Variants(one.planPath(), ['SPEC-3.md']), 'B1b one spec');
-    assertOneOf(contextOf(threeRun, 'B1b three specs'), text1Variants(three.planPath(), ['SPEC-2.md', 'SPEC-9.md', 'SPEC-10.md']), 'B1b three specs');
+    assertOneOf(planPart(contextOf(oneRun, 'B1b one spec')), text1Variants(one.planPath(), ['SPEC-3.md']), 'B1b one spec');
+    assertOneOf(planPart(contextOf(threeRun, 'B1b three specs')), text1Variants(three.planPath(), ['SPEC-2.md', 'SPEC-9.md', 'SPEC-10.md']), 'B1b three specs');
   });
 
   test('B1c reload, main: the plan and the specs are those of the payload\'s session when other sessions\' plans stand before and after it in plan\\ (the own one made first, so the newest folder is another)', () => {
@@ -301,7 +309,7 @@ describe('cc-hook.mjs reload and moments, the cases at the same time', { concurr
 
   test('B1e reload, main (M2): a plan whose title line is filled in and whose other template lines are not counts as filled: text 1 with its path and its spec file', () => {
     const c = mkCase();
-    makeBlankByRow(c);
+    makeBlankByCommand(c);
     fillTitle(c);
     writeFileSync(join(c.planDir(), 'SPEC-3.md'), '# SPEC-3.md: a spec\n');
     assertFound(reloadOf(c), c, ['SPEC-3.md'], 'B1e');
@@ -310,11 +318,56 @@ describe('cc-hook.mjs reload and moments, the cases at the same time', { concurr
   test('B1f reload, main: text 1 says no word of the skill, of a load or of the 5,000 tokens (R1, R3), and says that the plan and the spec hold over the summary (R5)', async () => {
     const c = mkCase();
     writePlan(c, { specs: ['SPEC-2.md', 'SPEC-7.md'] });
-    const context = contextOf(await run(c, 'reload', sessionStart(c)), 'B1f');
+    const context = planPart(contextOf(await run(c, 'reload', sessionStart(c)), 'B1f'));
     const prose = context.split(c.planPath()).join('<plan>'); // the path of the case is not part of the words
     for (const word of [/skill/i, /\bload/i, /5,000/, /tokens/, /re-?execut/i]) assert.doesNotMatch(prose, word, `B1f: the text matches ${word}: ${JSON.stringify(context)}`);
     assert.ok(context.endsWith('Where the summary above differs from them, they hold.'), `B1f: the last sentence: ${JSON.stringify(context)}`);
     assert.ok(context.includes(c.planPath()), 'B1f: the plan\'s path');
+  });
+
+  // ============================== E: main, a filled plan, the end of SKILL.md ========================================================
+
+  test('E1 reload, main: after text 1 come the last sections of SKILL.md, word for word from a heading on, and they hold what a cut at 20,000 characters drops', async () => {
+    const c = mkCase();
+    writePlan(c, { specs: ['SPEC-2.md'] });
+    const context = contextOf(await run(c, 'reload', sessionStart(c)), 'E1');
+    const skill = readFileSync(join(SCRIPTS, '..', 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n').trimEnd();
+    const end = context.split(`${SKILL_END}\n\n`)[1];
+    if (skill.length <= 19_000) return assert.equal(end, undefined, 'E1: a skill that is not cut needs no end');
+    assert.match(end ?? '', /^## \d+\. /, 'E1: it begins at a section');
+    assert.ok(skill.replaceAll('${CLAUDE_SKILL_DIR}', join(SCRIPTS, '..').replace(/\\/g, '/')).endsWith(end), 'E1: word for word');
+    assert.ok(skill.length - end.length <= SKILL_KEPT - 1000, `E1: it begins at ${skill.length - end.length}, before the cut`);
+    assert.ok(context.length <= 10_000, `E1: ${context.length} characters`);
+  });
+
+  test('E2 reload, main, a SKILL.md of 18,900 characters, and none: text 1 alone', async () => {
+    const c = mkCase();
+    writePlan(c);
+    const front = frontWith(c, `# A\n\n## 1. One\n${'x'.repeat(18_885)}`);
+    assert.equal(contextOf(await run(c, 'reload', sessionStart(c), front), 'E2 short'), text1NoSpec(c.planPath()));
+    rmSync(join(c.root, 'plugin', 'SKILL.md'));
+    assert.equal(contextOf(await run(c, 'reload', sessionStart(c), front), 'E2 none'), text1NoSpec(c.planPath()));
+  });
+
+  test('E3 reload, main, a SKILL.md whose end does not fit 10,000 characters: the file and the line of the section to read from', async () => {
+    const c = mkCase();
+    writePlan(c);
+    const front = frontWith(c, `# A\n\n## 1. One\n${'x\n'.repeat(9_000)}## 2. Two\n${'y'.repeat(12_000)}\n`);
+    const context = contextOf(await run(c, 'reload', sessionStart(c), front), 'E3');
+    const skill = join(c.root, 'plugin', 'SKILL.md');
+    assert.equal(context, `${text1NoSpec(c.planPath())}\n\n${SKILL_END_LONG.replace('<skill>', () => skill).replace('<line>', '9004')}`);
+    assert.equal(readFileSync(skill, 'utf8').split('\n')[9003], '## 2. Two');
+  });
+
+  test('E4 reload, main, a PLAN.md of 10,000 characters with six specs and a SKILL.md of 22,500: the plan is named, not printed, and the end of the skill stands whole', async () => {
+    const c = mkCase();
+    writePlan(c, { text: `${FILLED_PLAN}\n${'- A line of the plan. [12]\n'.repeat(400)}`, specs: [1, 2, 3, 4, 5, 6].map((n) => `SPEC-${n}.md`) });
+    assert.ok(readFileSync(c.planPath(), 'utf8').length > 9_900);
+    const sections = Array.from({ length: 16 }, (_, i) => `## ${i + 1}. Section\n${'Do the act of this line. '.repeat(55)}\n`).join('\n');
+    const skill = `# A\n\n${sections}`.padEnd(22_500, 'z');
+    const context = contextOf(await run(c, 'reload', sessionStart(c), frontWith(c, skill)), 'E4');
+    assert.ok(context.includes(c.planPath()) && context.includes('SPEC-6.md') && !context.includes('A line of the plan.'), 'E4: the plan and its specs are named');
+    assert.ok(context.length <= 10_000 && context.endsWith(skill.slice(19_000)), `E4: ${context.length} characters`);
   });
 
   // ============================== B2: main, a filled plan, no spec file beside it ====================================================
@@ -323,7 +376,7 @@ describe('cc-hook.mjs reload and moments, the cases at the same time', { concurr
     const c = mkCase();
     writePlan(c);
     writeNoSpecs(c);
-    const context = contextOf(await run(c, 'reload', sessionStart(c)), 'B2a');
+    const context = planPart(contextOf(await run(c, 'reload', sessionStart(c)), 'B2a'));
     assert.equal(context, text1NoSpec(c.planPath()), 'B2a');
   });
 
@@ -357,12 +410,6 @@ describe('cc-hook.mjs reload and moments, the cases at the same time', { concurr
     assertSilentThenControl(c, 'B3c', { beforeControl: () => writePlan(c, { specs: ['SPEC-2.md'] }) });
   });
 
-  test('B3d reload, main, the blank plan the UserPromptSubmit row made: no byte, the plan file and everything else stay as they were; control: the same plan with its title line filled in makes the payload print', () => {
-    const c = mkCase();
-    makeBlankByRow(c);
-    assertSilentThenControl(c, 'B3d', { beforeControl: () => fillTitle(c) });
-  });
-
   test('B3e reload, main, the blank plan that plan-make.mjs made: no byte, nothing is made or changed; control: the same plan with its title line filled in makes the payload print', () => {
     const c = mkCase();
     makeBlankByCommand(c);
@@ -377,11 +424,11 @@ describe('cc-hook.mjs reload and moments, the cases at the same time', { concurr
 
   // ============================== B4: an agent of the plugin: the output of the code before ==========================================
 
-  /** Where the plan of the session stands when an agent compacts: a filled plan with two specs, no plan folder, the blank plan of the row. */
+  /** Where the plan of the session stands when an agent compacts: a filled plan with two specs, no plan folder, the blank plan of the plugin. */
   const PLAN_STATES = {
     'a filled plan and two spec files beside it': (c) => writePlan(c, { specs: ['SPEC-2.md', 'SPEC-7.md'] }),
     'no plan folder': () => {},
-    'the blank plan': (c) => makeBlankByRow(c),
+    'the blank plan': (c) => makeBlankByCommand(c),
   };
   /** The record and the `.parent` file of an agent in the plugin data folder, as the timer of the plugin makes them. */
   function writeParent(c, type) {

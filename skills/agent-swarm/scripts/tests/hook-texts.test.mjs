@@ -38,7 +38,7 @@ const CLOSE_BELOW_SENTENCE = ` Agents of yours still run: <below>. An item one o
 const CLOSE_TEXT = `Agent timer: this run has gone <close> minutes and closes now. Start no new item. Leave the file you are in so that it can be read. Then send your caller (SendMessage to <parent>) the message whose first line begins RETURN timeout: the items done, with their files; the items left; the shares the rest is cut into; the agents of yours that still run, with their pieces.${CLOSE_BELOW_SENTENCE} Then end your turn. What is left comes back as smaller pieces.`;
 const CLOSE_TEXT_MAIN = `Agent timer: this run has gone <close> minutes and closes now. Start no new item. Leave the file you are in so that it can be read. Then end your turn with the final text whose first line begins RETURN timeout: the items done, with their files; the items left; the shares the rest is cut into; the agents of yours that still run, with their pieces.${CLOSE_BELOW_SENTENCE} What is left comes back as smaller pieces.`;
 const CALLER_LINE = `Your caller's agent id: <caller>.`;
-const STOP_SEND_TEXT = `Agent timer: your final text reaches main, not your caller <parent>. Your work is done: send <parent> your RETURN with SendMessage, then end your turn. You wait for <parent>'s answer to a message you sent: end your turn again.`;
+const STOP_SEND_TEXT = `Agent timer: your final text reaches main, not your caller <parent>. When your work is done, send <parent> your RETURN with SendMessage, then end your turn. When you wait for a command of yours in the background, or for <parent>'s answer to a message, end your turn again.`;
 const STOPPED_TEXT = `Agent timer: <child>, which you stopped, is an agent of <parent>. Tell <parent> with SendMessage.`;
 const MARKS_TEXT = `The timer's check comes at <think> minutes of an agent's run, and its close at <close> minutes. The user changes the two with the settings check_minutes and close_minutes (TUNING.md). The newest line of this kind is the one that holds.`;
 const CC_RELOAD = `agent-swarm: this compaction did not put your plan and its specs back. Before your next act, read <plan> and, beside it, <specs>. Where the summary above differs from them, they hold.`;
@@ -67,13 +67,16 @@ const CLAUDE_CODE_WORDS = {
   THINK_TEXT, CLOSE_BELOW_SENTENCE, CLOSE_TEXT, CLOSE_TEXT_MAIN, CALLER_LINE, STOP_SEND_TEXT, STOPPED_TEXT, MARKS_TEXT,
 };
 const CLAUDE_CODE_KEYS = ['THINK_TEXT', 'CLOSE_BELOW_SENTENCE', 'CLOSE_TEXT', 'CLOSE_TEXT_MAIN', 'CALLER_LINE', 'STOP_SEND_TEXT', 'STOPPED_TEXT', 'MARKS_TEXT'];
+const CC_SKILL_END = "agent-swarm: after a compaction Claude Code puts back the first 5,000 tokens of a skill, and the text of the skill agent-swarm can lose its end that way. Its last sections, word for word:";
+const CC_SKILL_END_LONG = "agent-swarm: after a compaction Claude Code puts back the first 5,000 tokens of a skill, so the text of the skill agent-swarm lost its end. Before your next act, read <skill> from line <line> on.";
 const SPEC1_NAMES = ['CC_SUMMARY', 'CC_SUMMARY_AGENT', 'CC_PROMPT_BACK', 'CC_PROMPT_LOST']; // the four texts of SPEC-1.md
-const EXPORT_NAMES = ['CC_MOMENTS', 'CC_RELOAD', 'CC_RELOAD_NO_SPEC', 'CC_RELOAD_AGENT', ...SPEC1_NAMES, 'CLAUDE_CODE', 'MIN', 'fill', 'fmtMin'];
+const EXPORT_NAMES = ['CC_MOMENTS', 'CC_RELOAD', 'CC_RELOAD_NO_SPEC', 'CC_SKILL_END', 'CC_SKILL_END_LONG', 'CC_RELOAD_AGENT', ...SPEC1_NAMES, 'CLAUDE_CODE', 'MIN', 'fill', 'fmtMin'];
 
 // Every text a Claude Code session reads: the 8 keys, the moments, the three reloads and the four texts of SPEC-1.md.
 const claudeCodeTexts = (mod) => [
   ...Object.entries(mod.CLAUDE_CODE).map(([key, text]) => [`CLAUDE_CODE.${key}`, text]),
   ['CC_MOMENTS', mod.CC_MOMENTS], ['CC_RELOAD', mod.CC_RELOAD], ['CC_RELOAD_NO_SPEC', mod.CC_RELOAD_NO_SPEC], ['CC_RELOAD_AGENT', mod.CC_RELOAD_AGENT],
+  ['CC_SKILL_END', mod.CC_SKILL_END], ['CC_SKILL_END_LONG', mod.CC_SKILL_END_LONG],
   ...SPEC1_NAMES.map((name) => { assert.equal(typeof mod[name], 'string', `${name} is no text`); return [name, mod[name]]; }),
 ];
 
@@ -193,6 +196,9 @@ test('H6d CC_RELOAD and CC_RELOAD_NO_SPEC equal their words in the spec of the t
   const { CC_RELOAD: text, CC_RELOAD_NO_SPEC: noSpec } = await load();
   assert.equal(text, CC_RELOAD);
   assert.equal(noSpec, CC_RELOAD_NO_SPEC);
+  const { CC_SKILL_END: end, CC_SKILL_END_LONG: long } = await load();
+  assert.equal(end, CC_SKILL_END);
+  assert.equal(long, CC_SKILL_END_LONG);
 });
 
 test('H6e CC_RELOAD_AGENT equals its words in shared part 1 (:309)', async () => {
@@ -250,7 +256,7 @@ test('H7a foreignHits gives [] on each Claude Code text: the 8 keys (MARKS_TEXT 
   assert.ok(interrupt.some((hit) => hit.names.includes('interrupt_agent')), `control: no hit of interrupt_agent in ${JSON.stringify(interrupt)}`);
   const mod = await load();
   const texts = claudeCodeTexts(mod);
-  assert.equal(texts.length, 16);
+  assert.equal(texts.length, 18);
   assert.ok(texts.some(([name]) => name === 'CLAUDE_CODE.MARKS_TEXT'), 'MARKS_TEXT is among the texts looked at');
   const found = texts.map(([name, text]) => ({ name, hits: foreignHits(text) })).filter((x) => x.hits.length > 0);
   assert.deepEqual(found, []);

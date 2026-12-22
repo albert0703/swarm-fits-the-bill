@@ -1,13 +1,15 @@
 // hook-texts.mjs - the texts of the agent timer for Claude Code, in one file (the hooks design shared part 1; spec R3, R8).
 //
 //   MIN, fmtMin(ms), fill(text, vars)   a minute in ms; ms as the minutes a text shows; `<think>`, `<close>`,
-//                                       `<parent>`, `<child>`, `<below>`, `<caller>`, `<plan>`, `<specs>` and `<log>` of a text filled from `vars`
+//                                       `<parent>`, `<child>`, `<below>`, `<caller>`, `<plan>`, `<specs>`, `<log>`, `<skill>` and `<line>` of a text filled from `vars`
 //                                       (a key absent from `vars` leaves its `<key>` as it stands)
 //   CLAUDE_CODE   the timer texts a Claude Code session reads: no <system-reminder> tag, no start notice
 //   CC_MOMENTS   the text of the SessionStart row `moments` for main in Claude Code
 //   CC_RELOAD     the text after a compaction of main in Claude Code: it asks main to read its plan (`<plan>`) and the spec files
 //                 beside it (`<specs>`), filled by `fill`
 //   CC_RELOAD_NO_SPEC  the same for a plan with no spec file beside it (`<plan>` alone)
+//   CC_SKILL_END  the line in front of the end of SKILL.md, put back after a compaction of main, since Claude Code keeps a skill's first 5,000 tokens
+//   CC_SKILL_END_LONG  the text in its place when that end is longer than a hook may print; `<skill>` is the file, `<line>` its first line to read
 //   CC_RELOAD_AGENT  the text after a compaction of an agent whose agent file preloads the skill
 //   CC_PROMPT_BACK  the line in front of a called agent's prompt, put back after a compaction
 //   CC_PROMPT_LOST  the text in its place when the prompt could not be put back; `<log>` is the agent's log
@@ -23,7 +25,7 @@ export const fmtMin = (ms) => {
   const m = ms / MIN;
   return String(Number.isInteger(m) ? m : Math.round(m * 100) / 100);
 };
-export const fill = (text, vars) => text.replace(/<(think|close|parent|child|below|caller|plan|specs|log)>/g, (whole, key) => (key in vars ? String(vars[key]) : whole));
+export const fill = (text, vars) => text.replace(/<(think|close|parent|child|below|caller|plan|specs|log|skill|line)>/g, (whole, key) => (key in vars ? String(vars[key]) : whole));
 
 // ---- Claude Code --------------------------------------------------------------------------------------------------------
 
@@ -38,7 +40,7 @@ export const CLAUDE_CODE = Object.freeze({
   // For an agent whose `.parent` is `main`: the RETURN is the final text of the turn.
   CLOSE_TEXT_MAIN: `Agent timer: this run has gone <close> minutes and closes now. Start no new item. Leave the file you are in so that it can be read. Then end your turn with the final text whose first line begins RETURN timeout: the items done, with their files; the items left; the shares the rest is cut into; the agents of yours that still run, with their pieces.${CC_CLOSE_BELOW_SENTENCE} What is left comes back as smaller pieces.`,
   CALLER_LINE: "Your caller's agent id: <caller>.",
-  STOP_SEND_TEXT: "Agent timer: your final text reaches main, not your caller <parent>. Your work is done: send <parent> your RETURN with SendMessage, then end your turn. You wait for <parent>'s answer to a message you sent: end your turn again.",
+  STOP_SEND_TEXT: "Agent timer: your final text reaches main, not your caller <parent>. When your work is done, send <parent> your RETURN with SendMessage, then end your turn. When you wait for a command of yours in the background, or for <parent>'s answer to a message, end your turn again.",
   STOPPED_TEXT: 'Agent timer: <child>, which you stopped, is an agent of <parent>. Tell <parent> with SendMessage.',
   // The line at the end of the `moments` text of main and of the start text of a called agent: the minutes of the timer's check
   // and close, filled from the user's settings by `fill(MARKS_TEXT, { think: fmtMin(marks.thinkMs), close: fmtMin(marks.closeMs) })`.
@@ -62,6 +64,10 @@ export const CC_MOMENTS = [
 export const CC_RELOAD = 'agent-swarm: this compaction did not put your plan and its specs back. Before your next act, read <plan> and, beside it, <specs>. Where the summary above differs from them, they hold.';
 
 export const CC_RELOAD_NO_SPEC = 'agent-swarm: this compaction did not put your plan and its specs back. Before your next act, read <plan>; no spec stands beside it. Where the summary above differs from them, they hold.';
+
+export const CC_SKILL_END = 'agent-swarm: after a compaction Claude Code puts back the first 5,000 tokens of a skill, and the text of the skill agent-swarm can lose its end that way. Its last sections, word for word:';
+
+export const CC_SKILL_END_LONG = 'agent-swarm: after a compaction Claude Code puts back the first 5,000 tokens of a skill, so the text of the skill agent-swarm lost its end. Before your next act, read <skill> from line <line> on.';
 
 export const CC_RELOAD_AGENT = 'agent-swarm: this compaction dropped the text of the skill agent-swarm that your agent file loaded at your start. Load it again with the Skill tool (agent-swarm:agent-swarm) before your next act.';
 
