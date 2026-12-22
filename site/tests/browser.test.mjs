@@ -1,5 +1,5 @@
 // The bars of the page's spec that need a browser: P1 (the calculation), P2 (the replay of a log), P3 (the log
-// stays), P4 (the picture), P6 (opened from a folder) and P7 (the keyboard). They drive an installed Edge, Chrome
+// stays), P6 (opened from a folder) and P7 (the keyboard). They drive an installed Edge, Chrome
 // or Chromium (cdp.mjs) and are skipped, with a line that says so, when none is found.
 //   SITE_LOGS  paths of main logs of real sessions for P2, separated by `;`
 //   SITE_DIR   a folder to test in place of site/
@@ -11,9 +11,12 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { DESIGNS } from '../../calc-core.mjs';
 import { PRICES } from '../src/replay-core.mjs';          // the price table only: the counting below is this file's own
 import { findBrowser, launch, sleep } from './cdp.mjs';
+
+// The page's rounding of tokens and dollars for the eye. parts.mjs asks the browser for the theme when it is loaded.
+globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {} });
+const { tokens, usd } = await import('../src/parts.mjs');
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const SITE = process.env.SITE_DIR ? resolve(process.env.SITE_DIR) : join(ROOT, 'site');
@@ -21,7 +24,7 @@ const PAGE = pathToFileURL(join(SITE, 'index.html')).href;
 const SKIP = findBrowser() ? false : 'no Edge, Chrome or Chromium found (set SITE_BROWSER to its path)';
 if (SKIP) console.log(`browser tests skipped: ${SKIP}`);
 
-// What two of the data-total values count, where page-interface.md says "totals of the log shown".
+// What two of the counts of countLogs() are over.
 // 'all': over the files given, the main log and its agents' logs. 'main': the main log alone.
 const COMPACTIONS_OF = 'all';
 const AGENT_CALLS_OF = 'all';
@@ -210,13 +213,30 @@ async function frameGaps(browser) {
   })()`);
 }
 
-const readTotals = (browser) => browser.evaluate(
-  `Object.fromEntries([...document.querySelectorAll('[data-total]')].map((e) => [e.dataset.total, e.getAttribute('data-value')]))`);
+/**
+ * What the player shows of the log's totals at the last reply of the replay: the tokens sent and their cost, rounded for
+ * the eye, the replies of the main session and the agents.
+ */
+const readShown = (browser) => browser.evaluate(`(() => {
+  const head = document.querySelector('#playhead');
+  head.value = head.max;
+  head.dispatchEvent(new Event('input', { bubbles: true }));
+  const text = (selector) => document.querySelector(selector).textContent;
+  return { sent: text('#c-sent'), cost: text('#c-cost'), replies: Number(head.max) + 1,
+    agents: document.querySelector('#key-agents').hidden ? 0 : Number(/[\\d,]+/.exec(text('#key-agents'))[0].replace(/,/g, '')) };
+})()`);
 
-function compareTotals(shown, expected) {
+/** What readShown() should give for these files, the main log first. */
+const shownFor = (paths) => {
+  const all = countLogs(paths);
+  return { sent: tokens(all.sent), cost: usd(all.cost), replies: countLogs(paths.slice(0, 1)).calls,
+    agents: paths.slice(1).filter((path) => countLogs([path]).calls).length };
+};
+
+function compareShown(shown, expected) {
   return Object.entries(expected)
-    .filter(([name, value]) => (name === 'cost' ? !near(shown[name], value) : shown[name] === undefined || shown[name] === '' || Number(shown[name]) !== value))
-    .map(([name, value]) => `data-total="${name}": the page has ${shown[name]}, the files hold ${value}`);
+    .filter(([name, value]) => shown[name] !== value)
+    .map(([name, value]) => `${name}: the page shows ${shown[name]}, the files hold ${value}`);
 }
 
 const missingShown = (browser) => browser.evaluate(`(() => {
@@ -225,15 +245,16 @@ const missingShown = (browser) => browser.evaluate(`(() => {
 })()`);
 
 /**
- * Loads the files, then checks the totals. The gaps between frames are printed, and checked when SITE_LOGS is set: they are a
- * measure of a quiet PC, and a machine that runs other tests beside this one breaks them with a page that is right.
+ * Loads the files, then checks what the player shows of their totals. The gaps between frames are printed, and checked when
+ * SITE_LOGS is set: they are a measure of a quiet PC, and a machine that runs other tests beside this one breaks them with
+ * a page that is right.
  */
 async function replayOf(label, paths, expected) {
   await onPage(async (browser) => {
     await load(browser, paths);
     const gaps = await frameGaps(browser);
     console.log(`P2 ${label}: ${paths.length} files read in ${gaps.took} ms; longest frame gap ${gaps.during} ms while reading, ${gaps.after} ms in the 2 s after`);
-    await eventually(async () => compareTotals(await readTotals(browser), expected));
+    await eventually(async () => compareShown(await readShown(browser), expected));
     if (!REAL_LOGS.length) return;
     assert.ok(gaps.during <= 1000, `a gap of ${gaps.during} ms between two frames while the log was read (at most 1000)`);
     assert.ok(gaps.after <= 100, `a gap of ${gaps.after} ms between two frames after the log was read (at most 100)`);
@@ -271,7 +292,7 @@ function calculate(pay, size) {
   return JSON.parse(run.stdout);
 }
 
-test('P1: the bill and the questions equal calculate.mjs', { skip: SKIP, timeout: 300_000 }, async () => {
+test('P1: the bill equals calculate.mjs', { skip: SKIP, timeout: 300_000 }, async () => {
   await onPage(async (browser) => {
     assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll('#bill [data-setup]')].map((e) => [e.dataset.setup, e.dataset.field])`),
       BILL_FIELDS.flatMap((field) => BILL_SETUPS.map((setup) => [setup, field])), 'the cells of the bill, row by row');
@@ -279,22 +300,18 @@ test('P1: the bill and the questions equal calculate.mjs', { skip: SKIP, timeout
       const at = await applySetting(browser, setting);
       const size = 10 ** at.size;
       const script = calculate(at.pay, size);
-      const expected = [
-        ...BILL_SETUPS.flatMap((id) => BILL_FIELDS.map((key) => [cell(id, key), script.setups[id][key]])),
-        ...script.questions.map((q) => [`[data-question="${q.id}"]`, q.risk, q.answer]),
-      ];
+      const expected = BILL_SETUPS.flatMap((id) => BILL_FIELDS.map((key) => [cell(id, key), script.setups[id][key]]));
       await eventually(async () => {
         const shown = await browser.evaluate(`${JSON.stringify(expected.map(([selector]) => selector))}.map((selector) => {
           const e = document.querySelector(selector);
-          return e ? [e.getAttribute('data-value'), e.getAttribute('data-answer'), e.textContent] : null;
+          return e ? [e.getAttribute('data-value'), e.textContent] : null;
         })`);
-        return expected.flatMap(([selector, value, answer], i) => {
+        return expected.flatMap(([selector, value], i) => {
           const where = `at pay ${at.pay}, size ${size}M: ${selector}`;
           if (!shown[i]) return [`${where} is not on the page`];
           const wrong = [];
           if (!near(shown[i][0], value)) wrong.push(`${where} has data-value ${shown[i][0]}, expected ${value}`);
-          if (answer !== undefined && shown[i][1] !== answer) wrong.push(`${where} has data-answer ${shown[i][1]}, expected ${answer}`);
-          if (/data-field="(time|humanLoad)"/.test(selector) && !/^[\d,.]+ h$/.test(shown[i][2])) wrong.push(`${where} reads "${shown[i][2]}", expected hours`);
+          if (/data-field="(time|humanLoad)"/.test(selector) && !/^[\d,.]+ h$/.test(shown[i][1])) wrong.push(`${where} reads "${shown[i][1]}", expected hours`);
           return wrong;
         });
       });
@@ -302,19 +319,14 @@ test('P1: the bill and the questions equal calculate.mjs', { skip: SKIP, timeout
   });
 });
 
-test('P1: the five designs show the README\'s figures with no switch, after the player, and the bill\'s columns differ',
-  { skip: SKIP, timeout: 300_000 }, async () => {
-    await onPage(async (browser) => {
-      assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll('#designs [data-design]')].map((e) => [e.dataset.design, e.querySelector('[data-figure]')?.textContent ?? null])`),
-        DESIGNS.map((d) => [d.id, d.figure]), 'the five designs, in their order, each with its figure');
-      assert.equal(await browser.evaluate('document.querySelectorAll("#designs input, input[data-design]").length'), 0, 'switches of designs');
-      assert.equal(await browser.evaluate('Boolean(document.querySelector("#replay").compareDocumentPosition(document.querySelector("#designs")) & Node.DOCUMENT_POSITION_FOLLOWING)'), true, '#designs stands after #replay');
-      for (const field of ['humanLoad', 'time', 'accuracy', 'tokensUsd']) {
-        const [was, now] = [await dataValue(browser, cell('noskill', field)), await dataValue(browser, cell('skill', field))];
-        assert.notEqual(was, now, `${field}: this skill shows what no skill shows`);
-      }
-    });
+test('P1: the bill\'s two columns differ', { skip: SKIP, timeout: 300_000 }, async () => {
+  await onPage(async (browser) => {
+    for (const field of ['humanLoad', 'time', 'accuracy', 'tokensUsd']) {
+      const [was, now] = [await dataValue(browser, cell('noskill', field)), await dataValue(browser, cell('skill', field))];
+      assert.notEqual(was, now, `${field}: this skill shows what no skill shows`);
+    }
   });
+});
 
 // ---- P2 ----
 
@@ -328,7 +340,7 @@ function withAgentLogs(mainLog) {
   return [mainLog, ...walk(join(mainLog.replace(/\.jsonl$/, ''), 'subagents'))];
 }
 
-test('P2: the replay of a log: totals, missing agents, cost and frame gaps', { skip: SKIP, timeout: 900_000 }, async (t) => {
+test('P2: the replay of a log: totals, missing agents, a compaction and frame gaps', { skip: SKIP, timeout: 900_000 }, async (t) => {
   await t.test('a small session and its two agents', async (t) => {
     const paths = smallSession(t);
     // By hand, over the 8 replies that count: m1 to m4 and two of each agent.
@@ -348,12 +360,23 @@ test('P2: the replay of a log: totals, missing agents, cost and frame gaps', { s
     const counted = countLogs(paths);
     assert.ok(Math.abs(counted.cost - byHand.cost) < 1e-12, `the count of this file gives ${counted.cost}, by hand ${byHand.cost}`);
     assert.deepEqual({ ...counted, cost: 0 }, { ...byHand, cost: 0 }, 'the count of this file against the numbers by hand');
-    await replayOf('small session', paths, byHand);
+    // m1 to m4 are the replies of the main session.
+    await replayOf('small session', paths, { sent: tokens(byHand.sent), cost: usd(byHand.cost), replies: 4, agents: 2 });
     await onPage(async (browser) => {
       await load(browser, paths);
       await eventually(async () => {
         const shown = await missingShown(browser);
         return shown === null || Number(shown) === 0 ? [] : [`#missing shows ${shown} with both agents' logs given`];
+      });
+      // The compaction stands before m3, which sent 6 + 9000 + 12000 tokens.
+      await eventually(async () => {
+        const says = await browser.evaluate(`(() => {
+          const head = document.querySelector('#playhead');
+          head.value = 2;
+          head.dispatchEvent(new Event('input', { bubbles: true }));
+          return document.querySelector('#ticker').textContent;
+        })()`);
+        return says.startsWith('A compaction: the context fell to 21k. Reply 3 of 4') ? [] : [`the ticker at the reply after the compaction reads "${says}"`];
       });
     });
   });
@@ -373,7 +396,7 @@ test('P2: the replay of a log: totals, missing agents, cost and frame gaps', { s
     await t.test(`real session ${i + 1} of ${REAL_LOGS.length}`, async () => {
       assert.ok(existsSync(main), 'SITE_LOGS names a file that is not there');
       const paths = withAgentLogs(main);
-      await replayOf(`${basename(main).slice(0, 8)} (${paths.length - 1} agents' logs)`, paths, countLogs(paths));
+      await replayOf(`${basename(main).slice(0, 8)} (${paths.length - 1} agents' logs)`, paths, shownFor(paths));
     });
   }
   if (!REAL_LOGS.length) {
@@ -404,110 +427,41 @@ async function serve(t) {
   return { url: `http://127.0.0.1:${server.address().port}/index.html`, hits };
 }
 
-test('P3: the log stays in the browser: no request from the choice of the file to the saved picture', { skip: SKIP, timeout: 300_000 }, async (t) => {
+test('P3: the log stays in the browser: no request from the choice of the file, or its drop, to the end of its replay', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const { url, hits } = await serve(t);
   const paths = smallSession(t);
+  const files = paths.map((path) => [basename(path), readFileSync(path, 'utf8')]);
   await onPage(async (browser) => {
     await sleep(500);                                        // what the page loads by itself is over
-    const mark = { requests: browser.requests.length, hits: hits.length, downloads: browser.downloads.length };
+    const mark = { requests: browser.requests.length, hits: hits.length };
+    const toTheEnd = async () => {                           // the replay from its first reply to its last
+      await browser.evaluate(`(() => {
+        const head = document.querySelector('#playhead');
+        if (!head) throw new Error('no element #playhead');
+        for (const at of [head.min || 0, head.max]) {
+          head.value = at;
+          for (const type of ['input', 'change']) head.dispatchEvent(new Event(type, { bubbles: true }));
+        }
+      })()`);
+      await browser.waitFor('document.querySelector(\'#replay[data-ended="true"]\') !== null', { timeout: 60_000 });
+    };
     await load(browser, paths);
-    await browser.evaluate(`(() => {                        // the replay from its first reply to its last
-      const head = document.querySelector('#playhead');
-      if (!head) throw new Error('no element #playhead');
-      for (const at of [head.min || 0, head.max]) {
-        head.value = at;
-        for (const type of ['input', 'change']) head.dispatchEvent(new Event(type, { bubbles: true }));
-      }
+    await toTheEnd();
+    await browser.evaluate(`(() => {                         // the sample comes back, then the same files are dropped
+      document.querySelector('#back').click();
+      const drop = new DataTransfer();
+      for (const [name, text] of ${JSON.stringify(files)}) drop.items.add(new File([text], name));
+      dispatchEvent(new DragEvent('drop', { dataTransfer: drop, bubbles: true, cancelable: true }));
     })()`);
-    await browser.waitFor('document.querySelector(\'#replay[data-ended="true"]\') !== null', { timeout: 60_000 });
-    await browser.evaluate(`(() => {
-      const save = document.querySelector('#save');
-      if (!save) throw new Error('no element #save');
-      save.scrollIntoView();
-      save.click();
-    })()`);
-    const until = Date.now() + 10_000;
-    while (browser.downloads.length === mark.downloads && Date.now() < until) await sleep(100);
-    assert.ok(browser.downloads.length > mark.downloads, 'a click on #save saved no file');
+    await browser.waitFor('!document.body.hasAttribute("data-loading") && document.querySelector("#log-name").textContent.endsWith("with 2 agents")', { timeout: 60_000 })
+      .catch(() => assert.fail('the dropped log was not played'));
+    await toTheEnd();
     await sleep(1000);                                       // for a request sent late
     const left = browser.requests.slice(mark.requests).filter((request) => !/^(blob|data):/.test(request.url));
     assert.deepEqual(left.map((request) => `${request.method} ${request.url.slice(0, 200)}`), [], 'requests after the log was chosen');
     assert.deepEqual(hits.slice(mark.hits), [], 'what the server got after the log was chosen');
     assert.deepEqual(browser.popups, [], 'windows the page opened');
   }, { url });
-});
-
-// ---- P4 ----
-
-// Every marker starts with zqx, which no word of the page's own does.
-function markedSession(t) {
-  const rest = { cwd: '/zqxfolder', gitBranch: 'zqxbranch', uuid: 'zqxuuid' };
-  const side = { ...rest, isSidechain: true, agentId: 'azqxagent' };
-  const model = 'claude-opus-5-6-zqxmodel';
-  const tool = (id, name, input) => ({ type: 'tool_use', id, name, input });
-  const main = [human('zqxmsg please do the zqxmsg', rest)];
-  const uses = [
-    tool('u1', 'ZqxTool', { file_path: '/zqxfolder/zqxfile.ts' }),
-    tool('u2', 'Read', { file_path: '/zqxfolder/zqxread.md' }),
-    tool('u3', 'Bash', { command: 'zqxcommand --zqxflag', description: 'zqxdescription' }),
-    agentStart('u4', 'zqxtype', 'zqxagentdescription'),
-  ];
-  let context = 40000;
-  for (let i = 0; i < 24; i++) {
-    const use = uses[i % uses.length];
-    main.push(reply(`m${i}`, [2, 14000, 0, context - 14002, 900], { model, content: [{ type: 'text', text: 'zqxreply' }, use], ...rest }));
-    if (use.name === 'Agent') main.push(agentStarted(use.id, 'azqxagent', rest));
-    else main.push({ type: 'user', timestamp: stamp(), ...rest, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: use.id, content: 'zqxresult' }] }, toolUseResult: { stdout: 'zqxresult' } });
-    if (i === 20) {                                          // a compaction, after contexts over 250k
-      main.push(boundary(rest), { type: 'user', timestamp: stamp(), isCompactSummary: true, ...rest, message: { role: 'user', content: 'zqxsummary' } });
-      context = 40000;
-    } else context += 14900;
-  }
-  return writeSession(t, 'zqxsessionid', main, {                // the session id is the main log's name
-    'agent-azqxagent': [human('zqxdispatch', side), reply('g1', [2, 30000, 0, 0, 500], { model: 'zqxunknownmodel-9', ...side }),
-      reply('g2', [2, 900, 0, 30000, 400], { model, content: [uses[0]], ...side })],
-  });
-}
-
-// Keeps the strings drawn on a canvas, and where a new drawing of a canvas starts (a new width, or a rectangle over all of it).
-const RECORD_CANVAS = `(() => {
-  const drawn = window.__drawn = [];
-  const wrap = (proto, name, before) => {
-    const original = proto[name];
-    proto[name] = function (...args) { before.apply(this, args); return original.apply(this, args); };
-  };
-  for (const context of [window.CanvasRenderingContext2D, window.OffscreenCanvasRenderingContext2D]) {
-    if (!context) continue;
-    for (const name of ['fillText', 'strokeText']) wrap(context.prototype, name, function (text) { drawn.push({ canvas: this.canvas, text: String(text) }); });
-    for (const name of ['fillRect', 'clearRect']) wrap(context.prototype, name, function (x, y, w, h) {
-      if (x <= 0 && y <= 0 && w >= this.canvas.width && h >= this.canvas.height) drawn.push({ canvas: this.canvas, start: true });
-    });
-  }
-  const width = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width');
-  Object.defineProperty(HTMLCanvasElement.prototype, 'width', { ...width, set(value) { drawn.push({ canvas: this, start: true }); width.set.call(this, value); } });
-})();`;
-
-test('P4: the picture holds no word of the log', { skip: SKIP, timeout: 300_000 }, async (t) => {
-  const paths = markedSession(t);
-  const expected = countLogs(paths);
-  await onPage(async (browser) => {
-    const before = await browser.evaluate('window.__drawn.length');
-    await load(browser, paths);
-    await eventually(async () => compareTotals(await readTotals(browser), { calls: expected.calls }));   // the log was read
-    await browser.evaluate(`document.querySelector('#receipt')?.scrollIntoView()`);
-    await browser.waitFor(`window.__drawn.slice(${before}).some((d) => d.canvas.id === 'receipt' && !d.start)`, { timeout: 60_000 })
-      .catch(() => assert.fail('no string was drawn on #receipt after the log was read'));
-    await sleep(500);
-    const picture = await browser.evaluate(`(() => {
-      const mine = window.__drawn.filter((d) => d.canvas === document.querySelector('#receipt'));
-      let last = [], fresh = false;
-      for (const d of mine) { if (d.start) fresh = true; else { if (fresh) { last = []; fresh = false; } last.push(d.text); } }
-      return { all: mine.filter((d) => !d.start).map((d) => d.text), last, said: [...window.Swarm.receiptText()] };
-    })()`);
-    assert.deepEqual(picture.all.filter((text) => /zqx/i.test(text)), [], 'strings of the log on the picture');
-    assert.ok(picture.last.length >= 5, `only ${picture.last.length} strings on the picture`);
-    assert.deepEqual(picture.said, picture.last, 'Swarm.receiptText() against the strings drawn on #receipt');
-  }, { before: RECORD_CANVAS });
 });
 
 // ---- P6 ----
@@ -557,7 +511,7 @@ test('P7: Tab, the arrows and Space reach and change pay, the size of the job, P
     await moveByKeys(browser, '#size');
     await eventually(async () => (await dataValue(browser, cell('skill', 'tokensUsd')) === paid ? ['the tokens stay after #size moved'] : []));
 
-    assert.deepEqual(await browser.evaluate('["#hold", "#limit"].map((s) => document.querySelector(s).getClientRects().length)'), [0, 0], 'the held replay and its limit are not shown');
+    assert.equal(await browser.evaluate('document.querySelector("#hold").getClientRects().length'), 0, 'the held replay is not shown');
     const button = () => browser.evaluate('document.querySelector("#play").textContent');
     await tabTo(browser, '#play');
     await browser.press('Space');

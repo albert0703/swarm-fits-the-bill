@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = new URL('./', import.meta.url);
 // In the order they need one another.
-export const MODULES = ['../calc-core.mjs', '../log-core.mjs', './src/parts.mjs', './src/replay-core.mjs', './src/sample.mjs', './src/receipt.mjs'];
+export const MODULES = ['../calc-core.mjs', '../log-core.mjs', './src/parts.mjs', './src/replay-core.mjs', './src/sample.mjs'];
 
 const nameOf = (path) => path.split('/').pop();
 

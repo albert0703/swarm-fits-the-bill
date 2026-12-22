@@ -84,12 +84,6 @@ input[type="range"]::-webkit-slider-runnable-track { height: 4px; background: va
 input[type="range"]::-moz-range-track { height: 4px; background: var(--ink); border-radius: 2px; }
 input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 30px; margin-top: -13px; border-radius: 4px; background: var(--new); border: 3px solid var(--paper); box-shadow: 0 0 0 1px var(--ink); }
 input[type="range"]::-moz-range-thumb { width: 14px; height: 24px; border-radius: 4px; background: var(--new); border: 3px solid var(--paper); box-shadow: 0 0 0 1px var(--ink); }
-.pick { display: inline-flex; border: 1px solid var(--ink); border-radius: 4px; overflow: hidden; background: var(--paper); }
-.pick label { padding: 9px 16px; cursor: pointer; font-weight: 600; font-size: 15px; border-left: 1px solid var(--rule); }
-.pick label:first-of-type { border-left: 0; }
-.pick input { position: absolute; opacity: 0; pointer-events: none; }
-.pick label:has(input:checked) { background: var(--ink); color: var(--paper); }
-.pick label:has(input:focus-visible) { outline: 3px solid var(--new); outline-offset: -3px; }
 
 /* A sheet of till paper, torn at its foot */
 .paper { background: var(--paper); box-shadow: var(--shadow); }
@@ -123,13 +117,11 @@ footer { margin-top: clamp(72px, 10vw, 130px); padding: 34px 0 60px; border-top:
   .top { gap: 4px 18px; padding: 12px 0; }
   .top nav { gap: 0 18px; }
   .top nav a { padding: 9px 0; }
-  .top nav a[href$="#context"] { display: none; }
   .receipt { padding: 22px 16px 36px; font-size: 13.5px; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; animation: none !important; } }
 @media (forced-colors: active) {
   input[type="range"]::-webkit-slider-thumb { background: Highlight; } input[type="range"]::-webkit-slider-runnable-track { background: CanvasText; }
   input[type="range"]::-moz-range-thumb { background: Highlight; } input[type="range"]::-moz-range-track { background: CanvasText; }
-  .pick label:has(input:checked) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
 }
-@media print { .top, button, .pick { display: none !important; } }
+@media print { .top, button { display: none !important; } }

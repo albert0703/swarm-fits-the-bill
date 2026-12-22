@@ -40,7 +40,7 @@ export function el(tag, attrs = {}, ...children) {
   return e;
 }
 
-const LINKS = [['#bill', 'The bill'], ['#log', 'Your log'], ['#context', 'Context']];   // in the page's order
+const LINKS = [['#bill', 'The bill'], ['#log', 'Your log']];   // in the page's order
 
 // Fills <header id="top">: the page's name, its parts, GitHub and the button for the theme.
 export function header() {

@@ -125,11 +125,8 @@ export function hold(a, limit) {
     saved: a.totals.sent ? 1 - sent / a.totals.sent : 0, savedCost: a.totals.cost ? 1 - cost / a.totals.cost : 0 };
 }
 
-// Cost and tokens at each limit from 100k to 500k. The lowest is no advice: errors and files read again are not in it.
+// The limits from 100k to 500k in steps of 10k.
 export const LIMITS = Array.from({ length: 41 }, (_, i) => 100000 + i * 10000);
-export function curve(a) {
-  return { points: LIMITS.map((limit) => { const h = hold(a, limit); return { limit, cost: h.cost, sent: h.sent }; }) };
-}
 
 // What one reply of the main session pays to send its history again, at the price of a read from the cache: the second
 // reply, the first that has a history, and the reply with the longest context. Null for a session of one reply.
@@ -137,24 +134,6 @@ export function historyPrice(a) {
   const of = (r) => ({ context: r.context, usd: r.again * r.rate.read / 1e6 });
   if (a.main.length < 2) return { first: null, longest: null };
   return { first: of(a.main[1]), longest: of(a.main.reduce((m, r) => (r.context > m.context ? r : m), a.main[1])) };
-}
-
-// What the tools brought in and how often it was sent after that, the most tokens first. A file read again counts in its row.
-export function carried(list, top = 5) {
-  const rows = new Map();
-  let end = list.length;
-  for (let i = list.length - 1; i > 0; i--) {
-    if (list[i].starts) { end = i; continue; }
-    const by = list[i - 1], brought = Math.max(0, list[i].fresh - by.output);
-    if (!by.tools.length || !brought) continue;
-    const { name, target = '' } = by.tools[0], more = by.tools.length - 1;
-    const key = more || !target ? `reply ${i}` : `${name} ${target}`;
-    const row = rows.get(key) ?? { tool: name, target, more, tokens: 0, reads: 0, total: 0, cost: 0 };
-    row.index = i - 1; row.tokens += brought; row.reads++; row.total += brought * (end - i);
-    row.cost += (brought * list[i].rate.write + brought * (end - i - 1) * list[i].rate.read) / 1e6;
-    rows.set(key, row);
-  }
-  return [...rows.values()].sort((a, b) => b.total - a.total).slice(0, top);
 }
 
 const median = (list) => { const s = [...list].sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : null; };
@@ -201,6 +180,5 @@ export function analyse(session, agents = []) {
     agentCallCount: calls.length, missing: Math.max(0, (named || (agents.length ? 0 : calls.length)) - agents.length),
     humanMessages: session.humanMessages?.length ?? 0, sittings: sittings(session.humanMessages ?? []),
     models: names.filter(Boolean), unpriced: names.includes(null),
-    carried: carried(main),
   };
 }
