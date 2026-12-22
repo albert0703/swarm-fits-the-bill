@@ -424,10 +424,15 @@ function drawEtc(R, a, w) {
 function drawHow(R, a, w) {
   const figures = R.state === 'ok' || R.state === 'unpriced';
   // The line under Play counts the agents started. Where that is not the count of calls, the sentence says how many of
-  // the calls left a log among those given: the agents started, less those whose log is missing.
+  // the calls started an agent. Where a log names the agents it started and some of their logs are not among those
+  // given, it also says of how many the page was given the log. A log that names none gets no such clause: which of
+  // its calls started an agent is not known.
   const started = H.marks.agents.length;
-  const logged = a.agentCallCount === started ? '' : `; ${count(started - a.missing)} of the ${count(a.agentCallCount)} calls left a log the page was given`;
-  const calls = !a.agentCallCount ? 'it called no agent' : `${count(a.ownAgentCalls)} of its ${many(a.agentCallCount, 'agent call')} ${a.ownAgentCalls === 1 ? 'is' : 'are'} this skill's${logged}`;
+  const began = a.agentCallCount === started ? '' : `; ${count(started)} of the ${count(a.agentCallCount)} calls started an agent`;
+  const given = started - a.missing;
+  const lacking = H.marks.named && a.missing
+    ? `; the page was given the log of ${given ? count(given) : 'none'} of the agents started, and ${given ? 'the tokens of the rest' : 'their tokens'} are not counted` : '';
+  const calls = !a.agentCallCount ? 'it called no agent' : `${count(a.ownAgentCalls)} of its ${many(a.agentCallCount, 'agent call')} ${a.ownAgentCalls === 1 ? 'is' : 'are'} this skill's${began}${lacking}`;
   if (!figures) $('r-how-text').replaceChildren('The job in it: ', ...jobSays(R, w), `; ${calls}.`);
   else {
     // The smallest job the calculation ran with the person there, or away.
@@ -496,7 +501,7 @@ function meter(a, logs) {
     at.set(t, minute);
   });
   const of = (t) => at.get(t) ?? Infinity;
-  return { replies: [a.main, ...a.agents].flat().map((r) => ({ at: of(r.t), usd: r.cost })), agents: (named.length ? named : calls).map((c) => of(c.t)), typed: a.typed.map(of) };
+  return { replies: [a.main, ...a.agents].flat().map((r) => ({ at: of(r.t), usd: r.cost })), agents: (named.length ? named : calls).map((c) => of(c.t)), named: named.length, typed: a.typed.map(of) };
 }
 
 // The session's counts at a minute of its clock.
