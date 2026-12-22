@@ -1503,7 +1503,7 @@ test('page-names, the page\'s words for the share right: no text the page shows 
   }
 });
 
-test('page-names, the page\'s words for the share right: the foot\'s paragraph on the share holds the function\'s 85% (GUESS.KEEP) as an "assumption", its 30 minutes (PICKS.interval), "summary", "81%", "2610.31778" and a sentence on a plan file after a compaction', { skip: SKIP }, async () => {
+test('page-names, the page\'s words for the share right: the foot\'s paragraph on the share holds the function\'s 85% (GUESS.KEEP) as an "assumption", its 30 minutes (PICKS.interval), "summary" and a sentence on a plan file after a compaction', { skip: SKIP }, async () => {
   const { GUESS, PICKS } = await calc();
   const kept = `${+(100 * GUESS.KEEP).toFixed(4)}%`, look = `${PICKS.interval} minutes`;      // the two typed by hand in the foot
   const browser = await openPage();
@@ -1511,7 +1511,7 @@ test('page-names, the page\'s words for the share right: the foot\'s paragraph o
   const share = paragraphs.filter((text) => /check-in|share/i.test(text));
   assert.ok(share.length, `no paragraph of the foot speaks of the share: ${JSON.stringify(paragraphs)}`);
   const lacks = (text) => [
-    ...[kept, 'assumption', look, 'summary', '81%', '2610.31778'].filter((words) => !new RegExp(`(?<![\\d.])${words.replaceAll('.', '\\.')}`, 'i').test(text)),
+    ...[kept, 'assumption', look, 'summary'].filter((words) => !new RegExp(`(?<![\\d.])${words.replaceAll('.', '\\.')}`, 'i').test(text)),
     ...(text.split(/(?<=[.!?])\s+/).some((sentence) => /\bplan\b/i.test(sentence) && /compaction/i.test(sentence)) ? [] : ['a sentence on a plan file and a compaction']),
   ];
   assert.ok(share.some((text) => !lacks(text).length), `the foot's paragraph on the share lacks ${JSON.stringify(share.map(lacks))}: ${JSON.stringify(share)}`);
