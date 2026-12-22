@@ -1429,6 +1429,93 @@ describe('the content of a log\'s job (contentOf)', () => {
   });
 });
 
+// page-names.md section 1, "contentOf's two lists": a start comes off a log at most as large as the log holds it.
+// starts holds one first context a session that has a reply, afters one a first reply after a compaction. With a list
+// the tokens taken off are the sum of min(its size, x) over it, in place of count x size; each list is optional. The
+// sizes are read from the module: START_TOKENS for starts, AFTER_COMPACTION_TOKENS for afters.
+describe('contentOf with its lists starts and afters', () => {
+  const base = { fresh: 1000000, sessions: 3, compactions: 4 };
+  // the content is `tokens` in millions
+  const near = (got, tokens, what) => assert.ok(Math.abs(got - tokens / 1e6) < 1e-12, `${what}: ${got} for ${tokens / 1e6}`);
+  // a list, the count it stands for, its size, and what the other count still takes off the base
+  const LISTS = [
+    ['starts', 'sessions', () => S.START_TOKENS, () => base.compactions * S.AFTER_COMPACTION_TOKENS],
+    ['afters', 'compactions', () => S.AFTER_COMPACTION_TOKENS, () => base.sessions * S.START_TOKENS],
+  ];
+  for (const [name, count, size, rest] of LISTS) {
+    const call = (values) => need('contentOf')({ ...base, [name]: values });
+    // the control of each throwing case: the same call takes a lawful list, 0 among its values
+    const taken = () => assert.equal(typeof call([1000, 0]), 'number');
+
+    // Wrong build: a value over the size taken off whole; a list as long as the count thrown out.
+    test(`${name}: values that all reach the size give the result of the call without the list`, () => {
+      const at = size();
+      const values = Array.from({ length: base[count] }, (_, i) => [at, at + 1, 10 * at][i % 3]);
+      near(call(values), need('contentOf')(base) * 1e6, JSON.stringify(values));
+    });
+
+    // Wrong build: the size taken off whatever the list holds; the smaller of the two sums, not of each pair.
+    test(`${name}: one value under the size takes that value off in place of the size`, () => {
+      const at = size();
+      const values = Array.from({ length: base[count] }, () => 10 * at);
+      values[1] = 20000;
+      near(call(values), base.fresh - ((base[count] - 1) * at + 20000) - rest(), JSON.stringify(values));
+    });
+
+    // Wrong build: a place the list does not fill counted at the size; an empty list read as no list.
+    test(`${name}: a list shorter than ${count} takes off the sum over the list alone, an empty list nothing`, () => {
+      near(call([20000]), base.fresh - 20000 - rest(), '[20000]');
+      near(call([]), base.fresh - rest(), '[]');
+    });
+
+    test(`${name}: a list that is no array throws RangeError`, () => {
+      taken();
+      for (const values of [1000, '1000', { 0: 1000, length: 1 }, {}, true]) {
+        assert.throws(() => call(values), RangeError, `${name}: ${JSON.stringify(values)}`);
+      }
+    });
+
+    // Wrong build: the first value alone looked at; a string or null taken as a number.
+    test(`${name}: a list that holds a value that is no finite number throws RangeError`, () => {
+      taken();
+      for (const bad of [NaN, Infinity, '1000', null, undefined]) {
+        assert.throws(() => call([1000, bad]), RangeError, `${name}: [1000, ${typeof bad} ${String(bad)}]`);
+      }
+    });
+
+    test(`${name}: a list that holds a value under 0 throws RangeError, and a value of 0 takes nothing off`, () => {
+      near(call([0]), base.fresh - rest(), '[0]');
+      for (const values of [[1000, -1], [-0.5]]) assert.throws(() => call(values), RangeError, `${name}: ${JSON.stringify(values)}`);
+    });
+
+    // Wrong build: the length held against the other count, or against none.
+    test(`${name}: a list longer than ${count} throws RangeError`, () => {
+      const of = (n, length) => need('contentOf')({ fresh: 1000000, sessions: 5, compactions: 5, [count]: n, [name]: Array(length).fill(1000) });
+      assert.equal(typeof of(2, 2), 'number');
+      assert.throws(() => of(2, 3), RangeError, `${count} 2, 3 values`);
+      const least = count === 'sessions' ? 1 : 0;
+      assert.throws(() => of(least, least + 1), RangeError, `${count} ${least}, ${least + 1} values`);
+    });
+  }
+
+  // By hand, with the sizes 37292 and 27904. fresh 1,000,000; 3 sessions, the third with no reply; 2 compactions.
+  // starts [100000, 30000]: 100,000 is over 37,292 and takes 37,292 off; 30,000 takes itself: 67,292.
+  // afters [20000, 30000]: 20,000 takes itself; 30,000 is over 27,904 and takes 27,904 off: 47,904.
+  // content = (1,000,000 - 67,292 - 47,904) / 1,000,000 = 0.884804.
+  test('both lists in one call: each takes off its own values, none over its own size', () => {
+    const got = need('contentOf')({ fresh: 1000000, sessions: 3, compactions: 2, starts: [100000, 30000], afters: [20000, 30000] });
+    near(got, 1000000 - (S.START_TOKENS + 30000) - (20000 + S.AFTER_COMPACTION_TOKENS), 'both lists');
+  });
+
+  // 2 sessions, 1 compaction, starts [20000, 0], afters [10000]: 30,000 tokens come off, and 102,488 without the lists.
+  // Wrong build: null decided on count x size; `< 0` for `<= 0`.
+  test('with both lists the content is null where the difference is 0 or less, and a number one token above', () => {
+    const at = (fresh) => need('contentOf')({ fresh, sessions: 2, compactions: 1, starts: [20000, 0], afters: [10000] });
+    for (const fresh of [30000, 29999, 0]) assert.equal(at(fresh), null, `${fresh}`);
+    near(at(30001), 1, '30001');
+  });
+});
+
 // shared.md:778: the rule's scope is a column with usd over 0, a clock over its waits, own under 1, f from 0 to
 // 0.999033 and n from 0 up; a column outside is refused. Since the ledger's fifth pass `refuse` looks at usd, the clock
 // and own too, and `bill` hands them in. Wrong build: a column outside the scope billed.
