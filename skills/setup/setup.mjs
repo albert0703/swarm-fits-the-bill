@@ -19,7 +19,9 @@
 // The copies and state.json, which says per file whether it was there, its hash before and its hash after, lie in ~/.agent-swarm/setup.
 // A second --apply starts from the copy when the file is as the setup left it, else from the file with the setup's own part taken
 // out, so the copy stays the file without the setup. --undo puts the copy back, byte for byte, when the file is as the setup left it;
-// a file the user or Claude Code changed since keeps that change, and the setup's own part alone goes out of it.
+// a file the user or Claude Code changed since keeps that change, and the setup's own part alone goes out of it. A file that is
+// not UTF-8 is refused, since its other bytes would not come back from a read and a write. When a copy is gone, its file is not
+// deleted: CLAUDE.md loses the lines between the marks, settings.json stays.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
@@ -35,8 +37,8 @@ const DOCTOR = join(ROOT, 'skills', 'agent-swarm', 'scripts', 'doctor.mjs');
 // Claude Code compacts before the window it is given is full. In the logs of the author's PC, 300 automatic compactions under a
 // window of 300k came at a median of 268k, and 5 under the usual 400k at 368k. Its docs name 367k for 400k and 967k for 1M.
 const COMPACT_BEFORE = 33_000;
-const COMPACT_MOST = 300_000; // a window up to here is a small one already
 const COMPACT_KEY = 'autoCompactWindow';
+const COMPACT_VARIABLE = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW';
 const START = '<!-- agent-swarm: /agent-swarm:setup put the lines from here to the end mark; /agent-swarm:setup undo takes them out. The plugin is gone? Then delete them by hand -->';
 const END = '<!-- agent-swarm: end -->';
 
@@ -47,6 +49,8 @@ const KEEP = join(HOME, '.agent-swarm', 'setup'); // the copies and state.json
 const STATE = join(KEEP, 'state.json');
 
 class Stop extends Error {} // a message for the user; no stack
+
+const done = []; // a line per file this run has changed or put back; a run that stops at a later file prints them too
 
 const hash = (bytes) => (bytes === null ? null : createHash('sha256').update(bytes).digest('hex'));
 const read = (file) => {
@@ -109,27 +113,44 @@ function withoutRules(text, written) {
 /** The size a session has when it compacts under a window, to the nearest 10k. */
 const compactsAt = (window) => k(Math.round((window - COMPACT_BEFORE) / 10_000) * 10_000);
 
+const said = (value) => (typeof value === 'number' ? k(value) : value);
+
+/** The sizes that win over the key at the top of settings.json: each model's own, and the variable's. */
+function otherSizes(json) {
+  const models = Object.entries(isObject(json.modelSettings) ? json.modelSettings : {})
+    .map(([model, own]) => [model, isObject(own) ? own[COMPACT_KEY] : undefined])
+    .filter(([, value]) => value !== undefined);
+  return { models, variable: process.env[COMPACT_VARIABLE] ?? (isObject(json.env) ? json.env[COMPACT_VARIABLE] : undefined) };
+}
+
+/** What the user has set, in words: the key at the top, a model's own size, the variable. */
+function sizesNow(json) {
+  const { models, variable } = otherSizes(json);
+  const set = [
+    ...(json[COMPACT_KEY] === undefined ? [] : [said(json[COMPACT_KEY])]),
+    ...models.map(([model, value]) => `${model} has ${said(value)} of its own`),
+    ...(variable === undefined ? [] : [`the variable ${COMPACT_VARIABLE} is ${variable}`]),
+  ];
+  return set.length === 0 ? 'no size set' : set.join('; ');
+}
+
 /**
  * A size is written only when --compact names one in this run, and settings.json holds another value now; `keep` says why the
  * file stays. So a value the user set after an earlier setup stays at a later one that names no size.
  */
-function compactPlan(options, now) {
+function compactPlan(options, json) {
   const value = options.compact ?? 'none';
-  if (value === 'none') return { keep: `left as it is (${typeof now === 'number' ? k(now) : (now ?? 'no size set')}). To set it: --compact and a size, or /autocompact and a size for each model you use` };
-  return now === value ? { keep: `it is set to ${k(value)} already, which compacts near ${compactsAt(value)}` } : { value };
+  if (value === 'none') return { keep: `left as it is (${sizesNow(json)}). To set it: --compact and a size, or /autocompact and a size for each model you use` };
+  return json[COMPACT_KEY] === value ? { keep: `it is set to ${k(value)} already, which compacts near ${compactsAt(value)}` } : { value };
 }
 
-/** What wins over the size picked: the models with a value of their own, the variable, auto-compact turned off. */
+/** What wins over the size picked: a model with another size of its own, the variable, auto-compact turned off. */
 function compactNotes(base, size) {
   const json = parseSettings(base);
-  const notes = [];
-  for (const [model, own] of Object.entries(isObject(json.modelSettings) ? json.modelSettings : {})) {
-    const value = isObject(own) ? own[COMPACT_KEY] : undefined;
-    if (value === undefined || (typeof value === 'number' && value <= COMPACT_MOST)) continue;
-    notes.push(`${model} has a value of its own, ${typeof value === 'number' ? k(value) : value}, and keeps it. To change it, run /autocompact ${k(size)} while you use that model.`);
-  }
-  const variable = process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ?? (isObject(json.env) ? json.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW : undefined);
-  if (variable !== undefined) notes.push(`The variable CLAUDE_CODE_AUTO_COMPACT_WINDOW is set to ${variable}, and Claude Code takes it over this value. To use ${k(size)}, set it to ${size} or take it out.`);
+  const { models, variable } = otherSizes(json);
+  const notes = models.filter(([, value]) => value !== size)
+    .map(([model, value]) => `${model} has a value of its own, ${said(value)}, and keeps it. To change it, run /autocompact ${k(size)} while you use that model.`);
+  if (variable !== undefined) notes.push(`The variable ${COMPACT_VARIABLE} is set to ${variable}, and Claude Code takes it over this value. To use ${k(size)}, set it to ${size} or take it out.`);
   if (json.autoCompactEnabled === false) notes.push('Auto-compact is turned off in your settings, so the size has no effect. Turn it on in /config.');
   return notes;
 }
@@ -137,8 +158,9 @@ function compactNotes(base, size) {
 /** The parts to change, in the order they are shown: { file, what, notes, write(base) } or { file, keep }. `base` is the file without the setup. */
 function partsOf(options) {
   const settingsBase = textOf(baseOf(SETTINGS)); // before the parse below, so that a UTF-16 file gets the line that names it
-  const nowAt = parseSettings(textOf(read(SETTINGS)))[COMPACT_KEY];
-  const compact = compactPlan(options, nowAt);
+  const now = parseSettings(textOf(read(SETTINGS)));
+  const nowAt = now[COMPACT_KEY];
+  const compact = compactPlan(options, now);
   const rulesBase = textOf(baseOf(CLAUDE_MD));
   const rules = options.rules ?? readState().files[CLAUDE_MD]?.value ?? 'short';
   const lines = rules === 'none' ? 0 : rulesText(rules).split('\n').length;
@@ -149,7 +171,7 @@ function partsOf(options) {
       file: SETTINGS,
       notes: typeof options.compact === 'number' ? compactNotes(settingsBase, options.compact) : [],
       keep: compact.keep,
-      what: compact.value === undefined ? undefined : `near ${compactsAt(compact.value)} tokens, by setting its window to ${k(compact.value)}, for each model with no value of its own (before: ${typeof nowAt === 'number' ? k(nowAt) : (nowAt ?? 'no value')}). A smaller context costs less per call and is read more exactly.`,
+      what: compact.value === undefined ? undefined : `near ${compactsAt(compact.value)} tokens, by setting its window to ${k(compact.value)}, for each model with no value of its own (before: ${nowAt === undefined ? 'no size at the top' : said(nowAt)}). A smaller context costs less per call and is read more exactly.`,
       write: (base) => writeFileSync(SETTINGS, settingsWith(base, compact.value)),
     },
     {
@@ -184,12 +206,14 @@ function makeFolder(folder, state) {
   mkdirSync(folder, { recursive: true });
 }
 
-/** The file with the setup's own part taken out; for a file the user or Claude Code changed after the setup. */
+/** The file with the setup's own part taken out; for a file changed after the setup, or one whose copy is gone. */
 function stripped(file, bytes, record) {
   if (file === CLAUDE_MD) return Buffer.from(withoutRules(textOf(bytes), record.lines));
-  const before = record.existed ? textOf(read(join(KEEP, record.copy))) : '';
+  const before = record.existed ? read(join(KEEP, record.copy)) : null;
+  if (record.after === null) return bytes; // every write of it was refused: there is nothing of the setup's in it
+  if (record.existed && before === null) return bytes; // the copy is gone, and with it the value of before
   if (parseSettings(textOf(bytes))[COMPACT_KEY] !== record.value) return bytes; // the user set another value since: it is theirs
-  return Buffer.from(settingsWith(textOf(bytes), parseSettings(before)[COMPACT_KEY]));
+  return Buffer.from(settingsWith(textOf(bytes), parseSettings(textOf(before))[COMPACT_KEY]));
 }
 
 const isEmptyNow = (bytes) => ['', '{}'].includes(textOf(bytes).trim());
@@ -198,23 +222,28 @@ const isEmptyNow = (bytes) => ['', '{}'].includes(textOf(bytes).trim());
 function baseOf(file) {
   const bytes = read(file);
   if (bytes?.[0] === 0xff && bytes[1] === 0xfe) throw new Stop(`${file} is saved as UTF-16. Save it as UTF-8 (in Notepad: Save as, Encoding), then run the setup again.`);
+  if (bytes !== null && !Buffer.from(textOf(bytes)).equals(bytes)) throw new Stop(`${file} is not saved as UTF-8, and a write would lose letters of it, so it stays as it is. Save it as UTF-8 (in Notepad: Save as, Encoding), then run this again.`);
   const record = readState().files[file];
   if (record === undefined || bytes === null || hash(bytes) === record.before) return bytes;
-  if (hash(bytes) === record.after) return record.existed ? read(join(KEEP, record.copy)) : null;
+  if (hash(bytes) === record.after) {
+    if (!record.existed) return null;
+    const copy = read(join(KEEP, record.copy));
+    if (copy !== null) return copy; // a copy that is gone: the setup's part is taken out, as for a file changed since
+  }
   const rest = stripped(file, bytes, record);
   return !record.existed && isEmptyNow(rest) ? null : rest;
 }
 
 // ---- show, apply, undo ----------------------------------------------------------------------------------------------
 
-function show(parts, done) {
+function show(parts, applied) {
   const out = [];
   parts.forEach((part, i) => {
     out.push(`${i + 1}. ${part.title}: ${part.keep ?? part.what}`, `   ${part.file}`, ...part.notes.map((n) => `   Note: ${n}`));
   });
   if (parts.every((p) => p.keep !== undefined)) return [...out, '', 'So there is nothing to change.'];
-  out.push('', done ? `The files as they were lie in ${KEEP}. To put them back: /agent-swarm:setup undo. Do that before you remove the plugin, since the undo is a part of it.`
-    : `Nothing is changed yet. A copy of these files is kept, and /agent-swarm:setup undo puts them back.`);
+  out.push('', applied ? `A copy of each file that was there lies in ${KEEP}. To put your files back: /agent-swarm:setup undo. Do that before you remove the plugin, since the undo is a part of it.`
+    : `Nothing is changed yet. A copy of each file that is there is kept first, and /agent-swarm:setup undo puts your files back.`);
   return out;
 }
 
@@ -239,25 +268,32 @@ function apply(parts) {
     if (file === SETTINGS) record.value = parseSettings(textOf(bytes))[COMPACT_KEY];
     if (file === CLAUDE_MD) Object.assign(record, { value: part.value, lines: rulesText(part.value).split('\n') });
     writeState(state);
+    done.push(`${file}: changed already. /agent-swarm:setup undo puts it back.`);
   }
 }
 
 function undo() {
   const state = readState();
   const files = Object.entries(state.files);
-  if (files.length === 0) return ['There is nothing to undo: the setup changed no file, or its undo ran already.', ...ownLines()];
-  const out = [];
+  if (files.length === 0) return [`There is nothing to undo: ${KEEP} holds no record of a change by the setup.`, ...ownLines()];
   for (const [file, record] of files) {
     const bytes = read(file);
     const asLeft = hash(bytes) === record.after;
-    if (hash(bytes) === record.before) out.push(`${file}: it was as before the setup already.`);
+    const copy = record.existed ? join(KEEP, record.copy) : null;
+    const gone = copy !== null && !existsSync(copy) ? `the copy from before the setup is missing (${copy})` : null;
+    if (hash(bytes) === record.before) done.push(`${file}: it was as before the setup already.`);
     else if (bytes === null) {
-      if (record.existed) writeFileSync(file, read(join(KEEP, record.copy)));
-      out.push(`${file}: it was gone; ${record.existed ? 'the copy from before the setup is back' : 'it was not there before the setup'}.`);
+      const back = copy !== null && gone === null && record.after !== null; // a file the setup did not write is not made again
+      if (back) writeFileSync(file, read(copy));
+      done.push(`${file}: it was gone; ${back ? 'the copy from before the setup is back' : (gone ?? (copy === null ? 'it was not there before the setup' : 'the setup did not write it'))}.`);
     } else {
       const base = baseOf(file);
-      if (base === null) rmSync(file); else writeFileSync(file, base);
-      out.push(`${file}: ${base === null ? 'taken away; it was not there before the setup' : (asLeft ? 'as it was before the setup, byte for byte' : "the setup's part is out; what was changed there since stays")}.`);
+      if (base !== null && base.equals(bytes)) done.push(`${file}: it stays as it is; ${gone ?? "there is nothing of the setup's in it to take out"}.`);
+      else {
+        if (base === null) rmSync(file); else writeFileSync(file, base);
+        const what = base === null ? 'taken away; it was not there before the setup' : (asLeft && gone === null ? 'as it was before the setup, byte for byte' : "the setup's part is out; what was changed there since stays");
+        done.push(`${file}: ${what}${gone === null ? '' : `; ${gone}`}.`);
+      }
     }
     delete state.files[file];
     writeState(state);
@@ -266,12 +302,14 @@ function undo() {
   for (const folder of [...state.made].sort((a, b) => b.length - a.length)) {
     if (existsSync(folder) && readdirSync(folder).length === 0) rmdirSync(folder);
   }
-  return [...out, ...ownLines()];
+  return [...done, ...ownLines()];
 }
 
-/** A line for the user whose CLAUDE.md names the skill in words the setup did not write: with the plugin gone, a session still looks for it. */
+/** A line for the user whose CLAUDE.md still names the skill after the undo: with the plugin gone, a session still looks for it. */
 function ownLines() {
-  if (!textOf(read(CLAUDE_MD)).includes('agent-swarm:agent-swarm')) return [];
+  const text = textOf(read(CLAUDE_MD));
+  if (text.includes(START)) return [`${CLAUDE_MD} still holds lines between the setup's two agent-swarm marks, and this undo left them there. If you remove the plugin, take them out by hand, marks and all.`];
+  if (!text.includes('agent-swarm:agent-swarm')) return [];
   return [`${CLAUDE_MD} still names the skill agent-swarm, in lines the setup did not write. If you remove the plugin, take them out by hand.`];
 }
 
@@ -318,6 +356,7 @@ function main() {
 try {
   process.stdout.write(`${main().join('\n')}\n`);
 } catch (e) {
+  if (done.length > 0) process.stdout.write(`${done.join('\n')}\n`);
   const refused = ['EACCES', 'EPERM', 'EROFS', 'EBUSY'].includes(e.code);
   process.stderr.write(e instanceof Stop ? `${e.message}\n`
     : (refused ? `${e.path} cannot be written (${e.code}). Close the programs that use it, check that it is not read-only, then run this again.\n` : `setup.mjs: ${e.stack}\n`));
