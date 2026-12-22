@@ -72,7 +72,13 @@ It needs [Claude Code](https://code.claude.com/docs/en/setup), [Node.js](https:/
 
 ```
 /plugin marketplace add albert0703/affordable-agent-swarm
+```
+
+```
 /plugin install agent-swarm@affordable-agent-swarm
+```
+
+```
 /agent-swarm:setup
 ```
 
