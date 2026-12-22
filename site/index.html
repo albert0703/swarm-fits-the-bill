@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Context is the price: replay your own Claude Code session</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A reply sends the whole session again. See what a big agent job trades between tokens, hours, your time and accuracy, then drop in a Claude Code log of your own and see what shorter sessions would have sent. The log stays in your browser.">
+<!-- connect-src 'none': the browser refuses a request from this page. A log you open has no way out through it. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file: data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta property="og:title" content="Context is the price">
+<meta property="og:description" content="A reply sends the whole session again. Replay your own Claude Code session and see what it sent.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://albert0703.github.io/affordable-agent-swarm/site/">
+<meta property="og:image" content="https://albert0703.github.io/affordable-agent-swarm/site/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Context is the price: each bar is one reply, and it sends the whole session again">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23fdfefb'/%3E%3Cpath d='M2 14V11h2v3zM5 14V9h2v5zM8 14V6h2v8zM11 14V2h3v12z' fill='%23151916'/%3E%3Cpath d='M11 2h3v2h-3z' fill='%23ec3f16'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<a class="skip" href="#main">To the page</a>
+<header id="top"></header>
+<main id="main">
+
+<section id="context" class="hero" aria-labelledby="h-context">
+  <div class="stage">
+    <canvas id="hero" role="img" aria-label="A session drawn as bars, one per reply. A bar is as tall as the context the reply sent; its lit tip is what was new."></canvas>
+    <div class="tag" id="hero-tag" aria-hidden="true"><b id="hero-times"></b><span id="hero-of"></span><i id="hero-right"></i></div>
+    <div class="wrap words">
+      <h1 id="h-context">Context is<br>the price.</h1>
+      <p class="lead">A bar is a reply: it sends the whole session again <i class="chip"></i> to add a <span class="nb">little <i class="chip new"></i>.</span> Twice as long: four times the tokens, more errors. agent-swarm splits the job into sessions of 250k and spends the savings on checks.</p>
+      <p class="start"><a class="button primary" href="#log">Replay your own session</a><span class="note">By agent-swarm, a Claude Code plugin that balances token price, time, your own effort and accuracy.</span></p>
+    </div>
+  </div>
+  <div class="wrap"><label class="drag" for="length">Drag the end of the session</label></div>
+  <div class="rail">
+    <input type="range" id="length" min="40" max="512" step="4" value="512">
+    <div class="marks" id="hero-marks" aria-hidden="true"></div>
+  </div>
+  <div class="wrap">
+    <div class="under">
+      <p id="hero-says" class="lead" aria-live="polite"></p>
+      <fieldset class="split"><legend>The same work, in</legend>
+        <div class="pick" id="split">
+          <label><input type="radio" name="split" value="1" checked>1 session</label>
+          <label><input type="radio" name="split" value="2">2</label>
+          <label><input type="radio" name="split" value="4">4</label>
+        </div>
+      </fieldset>
+    </div>
+    <p class="note" id="hero-note"></p>
+    <div class="two next"><h2 class="wide">Won't the next model fix this?</h2>
+      <p class="lead">Not soon. The memory and the compute behind a long context grow only steadily, and no provider gives a model unlimited time to keep a long context right. So agent-swarm works inside the limit: it sets a session at 250k tokens and divides the job to fit.</p></div>
+  </div>
+</section>
+
+<section id="bill" aria-labelledby="h-bill">
+  <div class="wrap">
+    <div class="head">
+      <h2 id="h-bill">Set your pay.<br>See the trade.</h2>
+      <p class="lead">A job costs you tokens, hours, your own time, and what comes out wrong. They trade against one another. Here is a big job of someone on one or two Max plans, done two ways: as you do it today, in long sessions you steer one after another, and with agent-swarm's five designs, the switches below. The page runs the code behind <a href="https://github.com/albert0703/affordable-agent-swarm/blob/main/CALCULATION.md">CALCULATION.md</a>.</p>
+    </div>
+    <div class="till">
+      <form class="order" id="order" autocomplete="off">
+        <div class="field"><label for="pay">Your pay</label><output id="pay-out" for="pay"></output>
+          <input type="range" id="pay" min="10" max="200" step="1"></div>
+        <div class="field"><label for="size">The job</label><output id="size-out" for="size"></output>
+          <input type="range" id="size" min="1" max="4" step="any"><small id="size-more"></small></div>
+        <div class="field"><span class="label" id="mix-label">The models</span><output id="mix-out"></output>
+          <div class="mix" role="group" aria-labelledby="mix-label">
+            <div class="mixbar" aria-hidden="true"><i id="mix-opus">Opus</i><i id="mix-fable">Fable</i><i id="mix-sonnet">Sonnet</i></div>
+            <input type="range" id="mix-a" min="0" max="100" step="any" aria-label="Where Opus ends and Fable begins, percent">
+            <input type="range" id="mix-b" min="0" max="100" step="any" aria-label="Where Fable ends and Sonnet begins, percent">
+          </div></div>
+        <fieldset class="designs"><legend>The five designs of agent-swarm. Take one out.</legend>
+          <div class="web"><div id="designs"></div><svg id="links" aria-hidden="true"></svg></div>
+          <p class="loss" id="loss" aria-live="polite"></p>
+        </fieldset>
+      </form>
+      <div class="slip">
+        <div class="receipt" id="slip">
+          <p class="sign title">The bill</p>
+          <p class="at">Dollars at API list price and your pay. A Max plan bills another way; the tokens are the same.</p>
+          <table>
+            <thead><tr><td></td><th scope="col">Today</th><th scope="col" id="slip-with">With designs</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Tokens</th><td data-plain="tokens"></td><td data-result="tokens"></td></tr>
+              <tr><th scope="row">Tokens until the result is as right <small>as with all five, by finding and fixing faults</small></th><td data-plain="tokensAsRight"></td><td data-result="tokensAsRight"></td></tr>
+              <tr><th scope="row">Start to end</th><td data-plain="time"></td><td data-result="time"></td></tr>
+              <tr><th scope="row">Your time</th><td data-plain="humanLoad"></td><td data-result="humanLoad"></td></tr>
+              <tr><th scope="row">Accuracy <small>the share that is right in the result</small></th><td data-plain="accuracy"></td><td data-result="accuracy"></td></tr>
+            </tbody>
+            <tbody>
+              <tr><th scope="row">Tokens, USD <small>the first row, at API list price</small></th><td data-plain="tokensUsd"></td><td data-result="tokensUsd"></td></tr>
+              <tr><th scope="row">Your time, USD</th><td data-plain="humanUsd"></td><td data-result="humanUsd"></td></tr>
+            </tbody>
+            <tbody>
+              <tr><th scope="row">Both, USD</th><td data-plain="bill"></td><td data-result="bill"></td></tr>
+            </tbody>
+          </table>
+          <div aria-live="polite"><p class="verdict sign" id="verdict"></p><p class="verdict-more" id="verdict-more"></p></div>
+          <div class="pair" id="pair" aria-hidden="true"></div>
+          <p class="pairkey" aria-hidden="true"><i class="was"></i>today <i></i>with the designs <i class="you"></i>your time. Shorter is better.</p>
+          <p class="at">This comes from the equation, not from two runs side by side, and the values of today are partly guesses. <a href="https://github.com/albert0703/affordable-agent-swarm/blob/main/CALCULATION.md#how-a-number-was-picked">Which ones</a></p>
+        </div>
+        <p class="copyrow"><button type="button" id="copy-link">Copy a link to this bill</button></p>
+      </div>
+    </div>
+
+    <div class="two">
+      <div>
+        <h3>An agent has a question. Should it ask you?</h3>
+        <p class="note" id="ask-note"></p>
+        <table class="ask"><thead><tr><th scope="col">The question is about</th><th scope="col">A wrong guess risks</th><th scope="col">So</th></tr></thead><tbody id="questions"></tbody></table>
+      </div>
+      <div>
+        <h3>The same job under four setups</h3>
+        <p class="note">agent-swarm is counted in the logs of its own jobs. Today, with no skill, is counted where the author's logs hold such sessions, and guessed where they do not. The other two are guesses: a light skill leaves the routing to you; a heavy one reviews every stage, for fewer faults than agent-swarm and more tokens, hours and time of yours.</p>
+        <table class="setups"><thead><tr><td></td><th scope="col">Tokens, USD</th><th scope="col">Start to end</th><th scope="col">Your time</th><th scope="col">Right</th></tr></thead><tbody id="setups"></tbody></table>
+        <p class="note">100% right: a reviewer finds no more. It is not a promise that nothing is wrong.</p>
+      </div>
+    </div>
+    <details class="how"><summary>What each design moves, and why</summary><div id="whys"></div></details>
+  </div>
+</section>
+
+<section id="log" aria-labelledby="h-log">
+  <div class="wrap">
+    <div class="head">
+      <h2 id="h-log">Now one of yours.</h2>
+      <div>
+        <p class="lead">Drop a Claude Code session anywhere on this page. You see what it sent, and what shorter sessions would have sent. It is read here, in your browser, and the page is locked against sending anything out.</p>
+        <p class="phone">On a phone? Your sessions are on the computer that runs Claude Code: open this page there. What follows is a made-up session.</p>
+        <p class="give">
+          <input class="sr" type="file" id="log-folder" webkitdirectory multiple><label class="button primary" for="log-folder">Open a folder</label>
+          <input class="sr" type="file" id="log-file" accept=".jsonl" multiple><label class="button" for="log-file">Open files</label>
+          <button type="button" id="back" hidden>Back to the made-up one</button>
+        </p>
+        <p class="note">Sessions are in <code>~/.claude/projects/</code>, a folder per project (Windows: <code>%USERPROFILE%\.claude\projects</code>; in a Mac's file dialog, Cmd+Shift+. shows it). A session is a file <code>&lt;id&gt;.jsonl</code> with a folder <code>&lt;id&gt;</code> beside it that holds its agents. Open the project's folder and both are counted. Or let one command find them: <code>npx --yes github:albert0703/affordable-agent-swarm</code> in a terminal shows the same for your last 7 days.</p>
+      </div>
+    </div>
+    <div class="bar-top">
+      <p class="which"><b id="log-name"></b> <span id="log-badge" class="badge" hidden>made up, nobody ran it</span></p>
+      <label id="session-pick" hidden>Session <select id="sessions"></select></label>
+    </div>
+    <p id="log-error" role="alert"></p>
+    <p id="missing" class="missing" hidden></p>
+
+    <div class="answer paper">
+      <div class="bills">
+        <div><span class="note">This session sent</span><b class="sign" id="b-now"></b><small id="b-now-more"></small></div>
+        <div><span class="note" id="b-held-label"></span><b class="sign" data-held="sent"></b><small id="b-held-more"></small></div>
+        <p class="lead" id="b-says" aria-live="polite"></p>
+        <p class="note" id="b-little" hidden></p>
+        <p class="note" id="b-plan">On a Max plan the dollars are no money back. What runs out there is the plan's limit, and this page does not know how that limit weighs the tokens.</p>
+      </div>
+      <div class="curve">
+        <canvas id="curve" role="img" aria-label="The tokens this session would have sent, and its dollars, by the limit of a session"></canvas>
+        <input type="range" id="limit" min="100" max="500" step="10" value="250" aria-label="The limit of a session, in thousand tokens">
+        <div class="ends"><span>100k</span><span>Drag the limit of a session</span><span>500k</span></div>
+        <p class="note">The lowest point is not the best limit. In the memory test a model gets more wrong the longer its context is, and far under 250k sessions read the same files again. The curve shows neither of the two; agent-swarm sets 250k because of both.</p>
+      </div>
+      <details class="work" open><summary>How it is worked out</summary><ol id="b-how"></ol></details>
+    </div>
+
+    <div class="two changed">
+      <h3 class="wide">What a log does not show</h3>
+      <div>
+        <p class="lead">A log shows one way to do the job. It does not show which work a long session got wrong and did again, which was built on a wrong reading of you, or what your own time was worth.</p>
+        <p id="log-again" hidden></p>
+        <p>The five designs go after that as one structure: the job is divided into sessions that each fit 250k and route their own work, the plan stays in files so that a compaction carries only what is new and another session can take over, and the direction is settled with you before work is built on it.</p>
+        <p class="note">What that is worth on a job you set: <a href="#bill">the bill above</a>.</p>
+      </div>
+    </div>
+
+    <h3 class="wide proof">Play it back</h3>
+    <div class="replay paper" id="replay">
+      <div class="counters" aria-hidden="true">
+        <div class="big"><b id="c-sent"></b><span id="c-sent-label">tokens sent so far</span></div>
+        <div><b id="c-again"></b><span>of them history, sent again</span></div>
+        <div><b id="c-context"></b><span>context now</span></div>
+        <div><b id="c-cost"></b><span>at list price</span></div>
+        <div><b id="c-time"></b><span>since the start</span></div>
+        <label class="check"><input type="checkbox" id="hold"> <span id="hold-label"></span></label>
+      </div>
+      <div class="plot"><canvas id="chart" role="img" aria-label="The session as bars, one per reply, as tall as its context"></canvas><div class="tip" id="tip" hidden></div></div>
+      <canvas id="agents" role="img" aria-label="The agents of the session, each as its own group of bars"></canvas>
+      <div class="play"><button type="button" id="play">Play</button>
+        <input type="range" id="playhead" min="0" max="1" step="1" value="0" aria-label="Reply of the session"></div>
+      <p id="ticker" class="num"></p>
+      <ul class="key"><li><i></i>history, sent again</li><li><i class="new"></i>new in this reply</li><li><i class="tear"></i><span id="key-cut">a compaction</span></li><li id="key-agents">below: its agents, at the same scale</li></ul>
+    </div>
+
+    <div class="two">
+      <div>
+        <h3>What was sent, at list price</h3>
+        <div class="seg" id="seg" aria-hidden="true"></div>
+        <table class="money"><thead class="sr"><tr><th>Kind</th><th>Tokens</th><th>USD</th></tr></thead><tbody id="money"></tbody></table>
+        <p class="note" id="money-note"></p>
+      </div>
+      <div>
+        <h3>What went out again and again</h3>
+        <ol class="carried" id="carried"></ol>
+        <p class="note">What a tool brought in stays in the context until a compaction, and goes out with the replies in between. The main session alone.</p>
+      </div>
+    </div>
+    <details class="how"><summary>The numbers of this session in full</summary><table class="full"><tbody id="totals"></tbody></table></details>
+  </div>
+</section>
+
+<section id="share" aria-labelledby="h-share">
+  <div class="wrap share">
+    <canvas id="receipt" width="1080" height="1440" role="img" aria-label="A receipt of the session, as a picture"></canvas>
+    <div>
+      <h2 id="h-share">Take the receipt.</h2>
+      <p class="lead">The picture holds numbers. It holds no prompt, no file name, no path and no word of the log.</p>
+      <p class="give"><button type="button" class="primary" id="save">Save the picture</button> <button type="button" id="copy">Copy it</button> <button type="button" id="send" hidden>Share it</button></p>
+      <p class="note" id="share-says" role="status"></p>
+    </div>
+  </div>
+</section>
+
+<section id="install" aria-labelledby="h-install">
+  <div class="wrap head">
+    <h2 id="h-install">Your tokens,<br>your attention.<br>Neither is free.</h2>
+    <div>
+      <p class="lead">agent-swarm is a Claude Code plugin. It divides a job into sessions that each fit 250k, checks the direction before work is built on it, and brings you the decisions that are yours. It needs Claude Code, Node.js 22 or newer and Git.</p>
+      <ol class="steps">
+        <li>In a terminal:
+      <pre id="commands"><span>claude plugin marketplace add albert0703/affordable-agent-swarm
+</span><span>claude plugin install agent-swarm@affordable-agent-swarm</span></pre></li>
+        <li>Start Claude Code and type <code>/agent-swarm:setup</code>. It sets the 250k limit and tells a session when to load agent-swarm. You see the changes and say yes first.</li>
+      </ol>
+      <p class="give"><button type="button" class="primary" id="copy-commands">Copy the commands</button> <a class="button" href="https://github.com/albert0703/affordable-agent-swarm">Read the README</a></p>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer><div class="wrap">
+  <p>List prices: <a href="https://platform.claude.com/docs/en/about-claude/pricing">Anthropic's price list</a>, read 2026-12-22. A Claude plan bills in another way; the tokens are the same. Fast mode, inference in one country and web searches cost extra and are not counted. The memory test of the first screen is the benchmark MRCR, which asks a model for one passage out of a long chat, run on Claude Opus 5: <a href="https://contextarena.ai/">Context Arena</a>, as reported in <a href="https://gabrielmoraru.com/opus-5-1m-context-window/">Opus 5 and the 1M Promise</a>. The accuracy on the bill is another number: the share that is right in the result, with the faults that nobody found counted as wrong. The test goes into it in one place: a session over 300k is taken to err more, by the test's table.</p>
+</div></footer>
+<div id="drop" hidden><p class="sign">Drop the session</p></div>
+<script src="site.js"></script>
+<!-- sessions -->
+<script src="page.js"></script>
+</body>
+</html>

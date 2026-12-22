@@ -33,35 +33,71 @@ const PROMPT = 'Your pay, USD an hour [40]: ';
 const BAD_LINE = 'A number above 0, please.';
 const SETUP_IDS = ['noskill', 'light', 'heavy', 'skill'];
 const SETUP_NAMES = ['No skill', 'Light skill', 'Heavy skill', 'This skill'];
-const SETUP_KEYS = ['work', 'reviews', 'redo', 'tokens', 'tokensUsd', 'humanMinutes', 'humanUsd', 'bill', 'ratio', 'runMinutes'];
+const SETUP_KEYS = ['work', 'reviews', 'redo', 'tokens', 'tokensUsd', 'humanMinutes', 'humanUsd', 'bill', 'ratio', 'runMinutes', 'time', 'humanLoad', 'accuracy', 'redoRate', 'tokensAsRight'];
 
 // ---- model begin: the formula --------------------------------------------------------------------------------------------
 
-const DAY = 48;
-const DAY_TOKENS = 388.87;
-const REDO_SIZE = { A: 2.476 / 7, B: 3.99 / 4, C: 21.6 / 4, D: 66.7 };
-const T = (DAY_TOKENS - 2.476 - 3.99 - 21.6 - 66.7) / DAY;
-const ANSWER_MIN = 98.9 / 30; // a: FOCUS / INTERACTIONS
-const SESSION = 8.13;
-const SESSION_MIN = 19.9;
-const AT_ONCE = 2.74;
-const AGENT_SHARE = 0.771;
-const Q = 76 / 64;
-const REPLIES = 63.4;
-const TEXT = 20;
-const SWITCH = 5; // the default of --switch, minutes of one switch of context of the user
+const JOB_TOKENS = 2456.05;
+const AGENTS = 212;
+const PIECES = 142;
+const REVIEWS = 70;
+const WORK_TOKENS = JOB_TOKENS - REVIEWS * 8.51;     // the jobs' tokens less their reviews
+const REVIEW_SIZE = 8.51 / (WORK_TOKENS / PIECES);   // a review against a piece with its share of the main session
+const REDO_SIZE = { A: 552.62 / 78, B: 52.64 / 9, C: 348.42 / 15, D: 136.76 / 6 };
+const EARLY = 20.25 / 10;                            // a wrong reading of the user found before agents built on it
+const ALL_D = 16;
+const ANSWER_MIN = 186.6 / 64; // a: FOCUS / INTERACTIONS
+const SESSION = 10.10;
+const SESSION_MIN = 20.4;
+const AT_ONCE = 7.53;
+const AGENT_SHARE = 0.872;
+const PER_AGENT = JOB_TOKENS / AGENTS;               // an agent session with its share of the main session
+const REPLIES = 59.9;
+const TEXT = 38;
+const CONTEXT = 171;
+const RUN = JOB_TOKENS / 74.69;                      // tokens run per token of content
+const OWN = 1 - 0.112 - 0.034 - 0.004 - 0.020;       // the share of the content that is the work's own
+const AGAIN = (0.112 + 0.034 + 0.004) / OWN;
+const PLAN = 0.020 / OWN;
+const SWITCH = 7.5; // the default of --switch, minutes of one switch of context of the user
 const WAIT = 0.25;
-const PRICE = 0.6 * 0.684590 + 0.2 * 1.180094 + 0.2 * 0.342295;
-const DEFAULTS = {
-  noskill: { reviews: 0, reviewSize: 1, text: 20, A: 4, B: 4, C: 7, D: 3, interactions: 0.1, perSitting: 1 },
-  light: { reviews: 0.1, reviewSize: 1, text: 25, A: 5.5, B: 6, C: 5.5, D: 1.5, interactions: 0.5, perSitting: 2 },
-  heavy: { reviews: 2, reviewSize: 1, text: 30, A: 10, B: 6, C: 1, D: 1, interactions: 0.28, perSitting: 7.5 },
-  skill: { reviews: 12 / 64, reviewSize: 1, text: 20, A: 7, B: 4, C: 4, D: 1, interactions: 30 / 48, perSitting: 7.5 },
+// USD per million tokens: Opus, Fable, Sonnet at the jobs' mix, and the part of it that is history read from the cache
+const mix = (o, f, x, sonnet) => 0.115 * f + sonnet * x + (1 - 0.115 - sonnet) * o;
+const PRICE = mix(0.5735, 1.8543, 0.2755, 0.105);
+/** A compaction reads the history once more and writes 4k tokens: million tokens of that, per million tokens the content is run. */
+const summaryShare = (s) => s.compactions * (s.full + 4) / 1000 / RUN;
+/** USD per million tokens run: the history at the cache's price, the content at the rest, the summaries, and what a session starts again with after one. */
+const usdPerToken = (s, history) => {
+  const read = mix(0.1909, 0.1811, 0.0952, s.sonnet);
+  const usd = RUN * (history + summaryShare(s)) * read + RUN * (mix(0.5735, 1.8543, 0.2755, s.sonnet) - read)
+    + s.compactions * 0.004 * (mix(20, 40, 10, s.sonnet) - read) + (s.compactions - 162 / 74.69) * 0.077 * (mix(5, 10, 2.5, s.sonnet) - read);
+  return usd / (RUN * (history + summaryShare(s)));
 };
+const REDONE = (1 + REVIEWS / PIECES * REVIEW_SIZE) / (1 - (552.62 + 52.64 + 348.42 + 136.76 + 20.25) / WORK_TOKENS - 1.04 / JOB_TOKENS); // a token of redone work, with its reviews and its own redo
+const NO_REVIEW = PIECES / (PIECES - REVIEWS);       // all the pieces, per piece that had no review in the jobs
+const SKILL = {
+  reviews: REVIEWS / PIECES, reviewSize: REVIEW_SIZE, text: 38, again: AGAIN, plan: PLAN, context: 171, full: 261, compactions: 162 / 74.69, drift: 1.04 / 162,
+  atOnce: 7.53, sonnet: 0.105, A: 78, B: 9, C: 15, D: 6, errs: 1, interactions: 7 / 212, steering: 4 / 212, questions: 53 / 212, perSitting: 64 / 6,
+};
+const DEFAULTS = {
+  noskill: {
+    reviews: 0, reviewSize: REVIEW_SIZE, text: 38, again: 0.063 / 0.937, plan: 0, context: 215, full: 367, compactions: 44 / 17.46, drift: 0.45 * 0.275,
+    atOnce: 1, sonnet: 0, A: 5 * NO_REVIEW, B: 0, C: 15 * NO_REVIEW, D: 16, errs: 1.018, interactions: 2 * PER_AGENT / (638.9 / 24), steering: 0, questions: 0, perSitting: 2,
+  },
+  light: {
+    ...SKILL, reviews: 0.1, text: 43, plan: 0, drift: 0.45 * 0.275, atOnce: 1, sonnet: 0,
+    A: 5 * NO_REVIEW * 0.9 + 73 * 0.1 * PIECES / REVIEWS, B: 13.5, C: 15 * NO_REVIEW * 0.9, D: 11, interactions: 0.5, steering: 0, questions: 0, perSitting: 2,
+  },
+  heavy: { ...SKILL, reviews: 2, text: 48, drift: 0.45 * 0.275, sonnet: 0, A: 73 * PIECES / REVIEWS, B: 13.5, C: 15 / 4, D: 6 },
+  skill: SKILL,
+};
+const MADE = 73 * PIECES / REVIEWS;                  // the faults of all the pieces, had each of them met a reviewer
+const SAMPLE = { details: 94, wrong: 31, choices: 16 }; // 12 agents of the 142 that did a piece
 const LEVELS = [
-  { id: 'detail', p: 0 / 4, size: 1.35, late: 9.6, human: false },
-  { id: 'choice', p: 2 / 12, size: 10.8, late: 37.1, human: false },
-  { id: 'direction', p: 2 / 13, size: 66.7, late: 255.4, human: true },
+  // the minutes until a detail is found are not lost: no other work was built on it
+  { id: 'detail', p: SAMPLE.wrong / SAMPLE.details, size: 552.62 / (SAMPLE.wrong / 12 * PIECES), late: 0, human: false },
+  { id: 'choice', p: 15 / Math.round(SAMPLE.choices / 12 * PIECES), size: 348.42 / 15, late: 54.5, human: false },
+  { id: 'direction', p: 9 / 33, size: 136.76 / 6, late: 137.4, human: true },
 ];
 
 /** W in millions of tokens, pay in USD an hour, price in USD per million tokens, sw in minutes (--switch), set = { 'noskill.D': 2 }.
@@ -73,35 +109,50 @@ function model({ W = 1000, pay = 40, price = PRICE, sw = SWITCH, set = {}, flaw 
     const [id, factor] = key.split('.');
     sets[id][factor] = v;
   }
-  const n = W / T;
   const capped = (size) => (flaw.noCaps ? size : Math.min(size, W));
   const setups = {};
   for (const id of SETUP_IDS) {
     const s = sets[id];
-    const lx = 1 + (s.text - TEXT) * REPLIES / (SESSION * 1000);
-    const work = W / Q * lx;
-    const reviews = W * s.reviews * s.reviewSize / Q * lx;
-    const redo = n * s.A / DAY * capped(REDO_SIZE.A) + n * s.B / DAY * capped(REDO_SIZE.B)
-      + n * s.C / DAY * capped(REDO_SIZE.C) + n * s.D / DAY * capped(66.7);
-    const tokens = work + reviews + redo;
-    const runMinutes = tokens * AGENT_SHARE / (SESSION / SESSION_MIN) / AT_ONCE;
-    const inter = Math.max(1, n * s.interactions);
+    const history = s.context / CONTEXT * (1 + (s.text - TEXT) * REPLIES / (SESSION * 1000));
+    const work = W * (1 + s.again + s.plan) / (1 + AGAIN + PLAN) * (history + summaryShare(s)) / (1 + summaryShare(SKILL));
+    const reviews = work * s.reviews * s.reviewSize;
+    const rate = (s.errs * (s.A * capped(REDO_SIZE.A) + s.C * capped(REDO_SIZE.C)) + s.B * capped(REDO_SIZE.B) + s.D * capped(REDO_SIZE.D)
+      + Math.max(0, ALL_D - s.D) * capped(EARLY)) / WORK_TOKENS + s.compactions * capped(s.drift) * CONTEXT / (RUN * s.context);
+    // the redone work is a job of its own: its redo is redone at the same rate, and so on; summed here term by term
+    const run = (r) => {
+      let sum = 0;
+      if (r >= 0.99) return Infinity; // over a hundred times the first pass: no end
+      for (let term = work + reviews; term > 1e-13 * (work + reviews); term *= r) { sum += term; if (flaw.redoOnce && sum > work + reviews) break; }
+      return sum;
+    };
+    const tokens = run(rate);
+    // the faults nobody found stay in the result; mended until as few are left as with this skill, they are redone work too
+    const left = (x) => Math.max(0, MADE - x.A - x.C) * x.errs * capped(REDO_SIZE.A) / WORK_TOKENS;
+    const tokensAsRight = run(rate + Math.max(0, left(s) - left(sets.skill)));
+    const redo = tokens - work - reviews;
+    const n = tokens / PER_AGENT;
+    const together = Math.min(s.atOnce, Math.max(1, n));
+    const runMinutes = tokens * (together > 1 ? AGENT_SHARE : 1) / (SESSION / SESSION_MIN) / together;
+    // the next piece waits for the user, who serves the sessions that wait one at a time
+    const service = n * s.interactions * (sw / s.perSitting + ANSWER_MIN);
+    const time = Math.max(service, runMinutes + service / together);
+    const inter = Math.max(1, n * (s.interactions + s.steering + s.questions));
     const sittings = Math.max(1, inter / s.perSitting);
-    const extra = flaw.noExtra ? 0 : Math.max(0, n * (s.D - sets.skill.D) / DAY);
-    const raw = sittings * sw + inter * ANSWER_MIN + extra * (sw + ANSWER_MIN);
-    const capRun = flaw.noRunCap ? raw : Math.min(raw, runMinutes + sw);
+    const extra = flaw.noExtra ? 0 : Math.max(0, n * (s.D - sets.skill.D) / AGENTS);
+    const raw = (sw === 0 ? 0 : sittings * sw) + inter * ANSWER_MIN + extra * (sw + ANSWER_MIN);
+    const capRun = flaw.noRunCap ? raw : Math.min(raw, time + sw);
     const humanMinutes = flaw.noFloor ? capRun : Math.max(sw + ANSWER_MIN, capRun);
-    const tokensUsd = price * tokens;
+    const tokensUsd = price * usdPerToken(s, history) / usdPerToken(SKILL, 1) * tokens;
     const humanUsd = pay * humanMinutes / 60;
-    setups[id] = { work, reviews, redo, tokens, tokensUsd, humanMinutes, humanUsd, bill: tokensUsd + humanUsd, ratio: 0, runMinutes };
+    setups[id] = { work, reviews, redo, tokens, tokensUsd, humanMinutes, humanUsd, bill: tokensUsd + humanUsd, ratio: 0, runMinutes, time, humanLoad: humanMinutes, accuracy: 1 - left(s), redoRate: rate, tokensAsRight, usdAsRight: tokensUsd / tokens * tokensAsRight };
   }
   for (const id of SETUP_IDS) setups[id].ratio = setups[id].bill / setups.skill.bill;
   const hourTokens = pay / price;
   const present = ANSWER_MIN * pay / 60;
   const interrupt = (sw + ANSWER_MIN) * pay / 60;
   const questions = LEVELS.map((l) => {
-    const redoMin = l.size / SESSION * SESSION_MIN / AT_ONCE;
-    const risk = l.p * (l.size * price + (l.late + redoMin) * WAIT * pay / 60 + (l.human ? interrupt : 0));
+    const redoMin = l.size * REDONE / SESSION * SESSION_MIN / AT_ONCE;
+    const risk = l.p * (l.size * REDONE * price + (l.late + redoMin) * WAIT * pay / 60 + (l.human ? interrupt : 0));
     const answer = risk >= interrupt ? 'ask-interrupt' : risk >= present ? 'ask-present' : 'guess';
     return { id: l.id, risk, riskTokens: risk / price, answer };
   });
@@ -114,12 +165,11 @@ function model({ W = 1000, pay = 40, price = PRICE, sw = SWITCH, set = {}, flaw 
 /** The pay at which a question's risk meets the cost of an answer that is `slope` USD per pay unit: risk = alpha + beta x pay. */
 function breakEven(levelId, slope, { price = PRICE, sw = SWITCH } = {}) {
   const l = LEVELS.find((x) => x.id === levelId);
-  const redoMin = l.size / SESSION * SESSION_MIN / AT_ONCE;
-  const alpha = l.p * l.size * price;
+  const redoMin = l.size * REDONE / SESSION * SESSION_MIN / AT_ONCE;
+  const alpha = l.p * l.size * REDONE * price;
   const beta = l.p * ((l.late + redoMin) * WAIT / 60 + (l.human ? (sw + ANSWER_MIN) / 60 : 0));
   return alpha / (slope - beta);
 }
-const PRESENT_SLOPE = ANSWER_MIN / 60;
 const interruptSlope = (sw = SWITCH) => (sw + ANSWER_MIN) / 60;
 
 // ---- model end ---------------------------------------------------------------------------------------------------------------------
@@ -144,7 +194,7 @@ function fmtUsd(x) {
 const fmtTime = (m) => (m >= 120 ? `${Math.round(m / 60)} h` : `${Math.round(m)} min`);
 const usd2 = (x) => x.toFixed(2);
 const ANSWER_WORDS = { guess: 'guess', 'ask-present': 'ask when you are there', 'ask-interrupt': 'ask, also by an interruption' };
-const LEVEL_LABELS = ['A detail that one piece rests on', 'A choice that pieces share', 'The direction of the job or of a step'];
+const LEVEL_LABELS = ['A detail that one piece rests on (A)', 'A choice that pieces share (C)', 'The direction of the job or step (D)'];
 
 /** The nonblank lines of the text result for a model run, as a test compares them: runs of spaces made one. */
 function expectedLines(m) {
@@ -163,13 +213,15 @@ function expectedLines(m) {
     row('Your time, USD', (s) => fmtUsd(s.humanUsd)),
     row('The bill, USD', (s) => fmtUsd(s.bill)),
     row('Against this skill', (s) => `x${s.ratio.toFixed(2)}`),
-    row('The agents run for', (s) => fmtTime(s.runMinutes)),
+    row('Right in the result', (s) => `${Math.round(s.accuracy * 100)}%`),
+    row('The job takes', (s) => fmtTime(s.time)),
     '3. When a question to you pays',
     // the cost of an answer is one sentence on two lines, the second beginning `and ` (as CALCULATION.md shows it)
     ` Your answer costs ${usd2(m.answer.present)} USD when you are there (${fmtTokens(m.answer.presentTokens)} tokens),`,
     ` and ${usd2(m.answer.interrupt)} USD when it interrupts you (${fmtTokens(m.answer.interruptTokens)} tokens).`,
     ' A guess risks So',
     ...m.questions.map((q, i) => ` ${LEVEL_LABELS[i]} ${usd2(q.risk)} USD (${fmtTokens(q.riskTokens)} tokens) ${ANSWER_WORDS[q.answer]}`),
+    'What each design does: node calculate.mjs --designs all',
     'How a number was picked: CALCULATION.md, or node calculate.mjs --numbers',
   ];
   return lines;
@@ -197,7 +249,7 @@ const tempDir = () => {
 };
 
 /** Runs `node calculate.mjs <args>`. With `input` undefined the stdin pipe stays open and is never written or closed. */
-function run(args, { input, cwd = ROOT, timeoutMs = 20000 } = {}) {
+function run(args, { input, cwd = ROOT, timeoutMs = 120_000 } = {}) {   // long: with other suites beside it, 20 s went by before the end of a run was seen
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [SCRIPT, ...args], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
     const out = [];
@@ -216,7 +268,7 @@ function run(args, { input, cwd = ROOT, timeoutMs = 20000 } = {}) {
     });
   });
 }
-const shown = (r) => `\n  args: ${r.args.join(' ')}\n  exit: ${r.status}${r.timedOut ? ' (killed after 20 s: it waits for stdin or does not end)' : ''}\n  stdout: ${JSON.stringify(r.stdout.slice(0, 400))}\n  stderr: ${JSON.stringify(r.stderr.slice(0, 400))}`;
+const shown = (r) => `\n  args: ${r.args.join(' ')}\n  exit: ${r.status}${r.timedOut ? ' (killed at the time limit: it waits for stdin or does not end)' : ''}\n  stdout: ${JSON.stringify(r.stdout.slice(0, 400))}\n  stderr: ${JSON.stringify(r.stderr.slice(0, 400))}`;
 function ok(r) {
   assert.ok(!r.timedOut, `the run did not end: ${shown(r)}`);
   assert.equal(r.status, 0, `exit 0 expected: ${shown(r)}`);
@@ -287,7 +339,7 @@ t('JSON, 1B at pay 60: the bills move with the pay and the questions with them',
   const m60 = model({ W: 1000, pay: 60 });
   checkJson(j, m60, '1B pay 60');
   const m40 = model({ W: 1000, pay: 40 });
-  assert.ok(relDiff(m60.setups.skill.bill, m40.setups.skill.bill) > 0.05 && relDiff(m60.setups.light.bill, m40.setups.light.bill) > 0.05, 'the two pays give other bills (a check of this test)');
+  assert.ok(relDiff(m60.setups.skill.bill, m40.setups.skill.bill) > 0.02 && relDiff(m60.setups.light.bill, m40.setups.light.bill) > 0.05, 'the two pays give other bills (a check of this test)');
 });
 
 t('JSON, the default size is 1B and the pay of --json without --pay is 40, with no prompt and no read of stdin', async () => {
@@ -295,7 +347,7 @@ t('JSON, the default size is 1B and the pay of --json without --pay is 40, with 
   checkJson(j, model({ W: 1000, pay: 40 }), 'default');
 });
 
-t('JSON, 10M at pay 40: a job under 66.7M caps the redo of a late D and of a C, and the human floor shows', async () => {
+t('JSON, 10M at pay 40: a job under 22M caps the redo of a late D and of a C, and the human floor shows', async () => {
   const j = await json(['--json', '--pay', '40', '--size', '10M']);
   const m = model({ W: 10, pay: 40 });
   checkJson(j, m, '10M pay 40');
@@ -303,35 +355,34 @@ t('JSON, 10M at pay 40: a job under 66.7M caps the redo of a late D and of a C, 
   assert.ok(relDiff(model({ W: 10, flaw: { noCaps: true } }).setups.noskill.tokens, m.setups.noskill.tokens) > 0.05, 'a cap changes the tokens at 10M');
 });
 
-t('JSON, sizes under 66.7M (3M, 50M) and the size 1M: redo capped at the size of the job, human minutes at the floor of a switch and an answer', async () => {
-  for (const [label, W] of [['3M', 3], ['50M', 50], ['1M', 1]]) {
+t('JSON, sizes under 22M (3M, 15M) and the size 1M: redo capped at the size of the job, human minutes at the floor of a switch and an answer where the sessions start themselves', async () => {
+  for (const [label, W] of [['3M', 3], ['15M', 15], ['1M', 1]]) {
     const j = await json(['--json', '--pay', '40', '--size', label]);
     const m = model({ W, pay: 40 });
     checkJson(j, m, `${label} pay 40`);
     assert.ok(relDiff(model({ W, flaw: { noCaps: true } }).setups.skill.tokens, m.setups.skill.tokens) > 0.01, `a cap changes the tokens at ${label}`);
   }
-  // 1M: the floor. Every setup's minutes are one switch (5 by default) and one answer (98.9 / 30), whatever its setup.
+  // 1M: the floor, one switch and one answer (186.6 / 64). Where the job stands still for the user, it lasts a moment longer, and so may he.
   const j1 = await json(['--json', '--pay', '40', '--size', '1M']);
-  for (const id of SETUP_IDS) near(j1.setups[id].humanMinutes, SWITCH + 98.9 / 30, `1M ${id} humanMinutes at the floor`);
-  assert.ok(model({ W: 1, flaw: { noFloor: true } }).setups.skill.humanMinutes < SWITCH + 98.9 / 30, 'without the floor the minutes are lower at 1M (a check of this test)');
+  for (const id of ['heavy', 'skill']) near(j1.setups[id].humanMinutes, SWITCH + 186.6 / 64, `1M ${id} humanMinutes at the floor`);
+  for (const id of ['noskill', 'light']) assert.ok(j1.setups[id].humanMinutes >= SWITCH + 186.6 / 64 && j1.setups[id].humanMinutes < SWITCH + 186.6 / 64 + 1, `1M ${id}: ${j1.setups[id].humanMinutes}`);
+  assert.ok(model({ W: 1, flaw: { noFloor: true } }).setups.skill.humanMinutes < SWITCH + 186.6 / 64, 'without the floor the minutes are lower at 1M (a check of this test)');
 });
 
-t('JSON, the human minutes stop at the run plus one switch: at the default switch (noskill at 4.8M), light at 1B with --switch 20, and light at 1B and at 100M with --set light.interactions=5', async () => {
-  // At the default switch, from 1M to 1000B, the run caps a setup's minutes above the floor only in two small windows (a scan of the
-  // model in steps of 0.0005 of log10: light at 4.38M to 4.45M, noskill at 4.69M to 5.04M), so the cap has cases of its own.
+t('JSON, the human minutes stop at the end of the job plus one switch: with many messages an agent session, at 1B, at 100M and with --switch 20', async () => {
   const cases = [
-    { id: 'noskill', args: ['--size', '4.8M'], o: { W: 4.8 }, sw: SWITCH, minGain: 0.01 },
-    { id: 'light', args: ['--size', '1B', '--switch', '20'], o: { sw: 20 }, sw: 20, minGain: 0.05 },
-    { id: 'light', args: ['--size', '1B', '--set', 'light.interactions=5'], o: { set: { 'light.interactions': 5 } }, sw: SWITCH, minGain: 0.05 },
-    { id: 'light', args: ['--size', '100M', '--set', 'light.interactions=5'], o: { W: 100, set: { 'light.interactions': 5 } }, sw: SWITCH, minGain: 0.05 },
+    { id: 'heavy', args: ['--size', '1B', '--set', 'heavy.interactions=5'], o: { set: { 'heavy.interactions': 5 } }, sw: SWITCH, minGain: 0.05 },
+    { id: 'skill', args: ['--size', '100M', '--set', 'skill.interactions=5'], o: { W: 100, set: { 'skill.interactions': 5 } }, sw: SWITCH, minGain: 0.02 },
+    { id: 'skill', args: ['--size', '1B', '--switch', '20', '--set', 'skill.interactions=5'], o: { sw: 20, set: { 'skill.interactions': 5 } }, sw: 20, minGain: 0.05 },
+    { id: 'noskill', args: ['--size', '1B', '--set', 'noskill.atOnce=7'], o: { set: { 'noskill.atOnce': 7 } }, sw: SWITCH, minGain: 0.05 },
   ];
   for (const { id, args, o, sw, minGain } of cases) {
     const j = await json(['--json', '--pay', '40', ...args]);
     const m = model({ W: 1000, pay: 40, ...o });
     const label = `${id} with ${args.join(' ')}`;
-    assert.ok(Math.abs(m.setups[id].humanMinutes - (m.setups[id].runMinutes + sw)) < 1e-9, `in the model the run caps ${label} (a check of this test)`);
+    assert.ok(Math.abs(m.setups[id].humanMinutes - (m.setups[id].time + sw)) < 1e-9, `in the model the job's end caps ${label} (a check of this test)`);
     assert.ok(model({ W: 1000, ...o, flaw: { noRunCap: true } }).setups[id].humanMinutes > m.setups[id].humanMinutes * (1 + minGain), `without the cap ${label} has more minutes (a check of this test)`);
-    near(j.setups[id].humanMinutes - j.setups[id].runMinutes, sw, `humanMinutes less runMinutes is the switch (${sw} minutes) for ${label}`);
+    near(j.setups[id].humanMinutes - j.setups[id].time, sw, `humanMinutes less time is the switch (${sw} minutes) for ${label}`);
     near(j.setups[id].humanMinutes, m.setups[id].humanMinutes, `humanMinutes for ${label}`);
     near(j.setups[id].humanUsd, m.setups[id].humanUsd, `humanUsd for ${label}`);
   }
@@ -360,47 +411,48 @@ t('the size takes M or B in either case: 250m, 2.5b and 1000B are 250, 2500 and 
 
 // ---- 2. --set ------------------------------------------------------------------------------------------------------------------
 
-t('--set noskill.D=2: the bill of noskill falls, and the extra term of the others (late D above this skill\'s) is whole', async () => {
-  const set = { 'noskill.D': 2 };
+t('--set noskill.D=10: the bill of noskill falls, and the extra term of the others (late D above this skill\'s) is whole', async () => {
+  const set = { 'noskill.D': 10 };
   const j = await json(['--json', '--pay', '40', ...setArgs(set)]);
   const m = model({ W: 1000, pay: 40, set });
-  checkJson(j, m, 'noskill.D=2');
+  checkJson(j, m, 'noskill.D=10');
   const base = model({ W: 1000, pay: 40 });
   assert.ok(relDiff(m.setups.noskill.bill, base.setups.noskill.bill) > 0.05, 'noskill.D moves its bill (a check of this test)');
   const noExtra = model({ W: 1000, pay: 40, set, flaw: { noExtra: true } });
-  assert.ok(relDiff(noExtra.setups.noskill.humanMinutes, m.setups.noskill.humanMinutes) > 0.05 && relDiff(noExtra.setups.noskill.bill, m.setups.noskill.bill) > 0.01,
+  assert.ok(relDiff(noExtra.setups.noskill.humanMinutes, m.setups.noskill.humanMinutes) > 0.01 && relDiff(noExtra.setups.noskill.bill, m.setups.noskill.bill) > 0.004,
     'the extra term of noskill shows in its minutes and in its bill at 1B (a check of this test)');
 });
 
-t('--set heavy.reviewSize=0.25: the reviews of heavy shrink to a quarter and no other setup moves', async () => {
+t('--set heavy.reviewSize=0.25: the reviews of heavy shrink with the size of a review and no other setup moves', async () => {
   const set = { 'heavy.reviewSize': 0.25 };
   const j = await json(['--json', '--pay', '40', ...setArgs(set)]);
   const m = model({ W: 1000, pay: 40, set });
   checkJson(j, m, 'heavy.reviewSize=0.25');
   const base = model({ W: 1000, pay: 40 });
-  near(j.setups.heavy.reviews, base.setups.heavy.reviews / 4, 'heavy reviews are a quarter of the default');
+  near(j.setups.heavy.reviews, base.setups.heavy.reviews * 0.25 / REVIEW_SIZE, 'heavy reviews shrink by the ratio of the two sizes');
   for (const id of ['noskill', 'light']) near(j.setups[id].bill, base.setups[id].bill, `${id} bill is as without --set`);
   assert.ok(relDiff(m.setups.heavy.bill, base.setups.heavy.bill) > 0.05, 'reviewSize moves the heavy bill (a check of this test)');
 });
 
-t('--set skill.D=2: the skill\'s own redo moves, and the extra term of the other setups (their D less this skill\'s) moves with it', async () => {
-  const set = { 'skill.D': 2 };
+t('--set skill.D=12: the skill\'s own redo moves, and the extra term of the other setups (their D less this skill\'s) moves with it', async () => {
+  const set = { 'skill.D': 12 };
   const j = await json(['--json', '--pay', '40', ...setArgs(set)]);
   const m = model({ W: 1000, pay: 40, set });
-  checkJson(j, m, 'skill.D=2');
+  checkJson(j, m, 'skill.D=12');
   const base = model({ W: 1000, pay: 40 });
   assert.ok(relDiff(m.setups.skill.bill, base.setups.skill.bill) > 0.02, 'skill.D moves the skill bill (a check of this test)');
-  // noskill's D (3) is above the skill's D, so its extra term is what skill.D=2 shortens: its human minutes fall with no change in its own factors
+  // noskill's D (16) is above the skill's D, so its extra term is what skill.D=12 shortens: its human minutes fall with no change in its own factors
   assert.ok(m.setups.noskill.humanMinutes < base.setups.noskill.humanMinutes, 'the extra term of noskill falls when skill.D rises (a check of this test)');
   near(j.setups.noskill.humanMinutes, m.setups.noskill.humanMinutes, 'noskill humanMinutes follow skill.D');
-  assert.ok(relDiff(model({ W: 1000, pay: 40, set: { 'skill.D': 2 }, flaw: { noExtra: true } }).setups.noskill.humanMinutes, m.setups.noskill.humanMinutes) > 0.02, 'a script that leaves out the extra term differs here (a check of this test)');
+  assert.ok(relDiff(model({ W: 1000, pay: 40, set: { 'skill.D': 12 }, flaw: { noExtra: true } }).setups.noskill.humanMinutes, m.setups.noskill.humanMinutes) > 0.01, 'a script that leaves out the extra term differs here (a check of this test)');
 });
 
-t('--set sets each of the nine factors, on a setup of its own, and a given value of 0 is taken', async () => {
+t('--set sets each of the eighteen factors, on a setup of its own, and a given value of 0 is taken', async () => {
   const cases = [
-    { 'noskill.reviews': 0.5 }, { 'light.reviewSize': 2 }, { 'heavy.text': 40 }, { 'skill.A': 9 }, { 'noskill.B': 8 },
+    { 'noskill.reviews': 0.5 }, { 'light.reviewSize': 2 }, { 'heavy.text': 60 }, { 'skill.A': 50 }, { 'noskill.B': 8 },
     { 'light.C': 2 }, { 'heavy.D': 3 }, { 'heavy.interactions': 1.5 }, { 'light.perSitting': 4 },
-    { 'noskill.D': 0 }, { 'light.text': 0 },
+    { 'noskill.D': 0 }, { 'light.text': 0 }, { 'noskill.again': 0.3 }, { 'light.plan': 0.1 }, { 'heavy.context': 250 }, { 'noskill.full': 900 }, { 'skill.compactions': 6 }, { 'noskill.drift': 0.5 },
+    { 'light.atOnce': 4 }, { 'noskill.sonnet': 0.3 }, { 'heavy.questions': 0.1 }, { 'skill.drift': 0 }, { 'skill.sonnet': 0 },
   ];
   for (const set of cases) {
     const j = await json(['--json', '--pay', '40', ...setArgs(set)]);
@@ -416,14 +468,14 @@ t('--set given several times: each applies, two on one setup and one on another'
 
 // ---- 3. the questions ------------------------------------------------------------------------------------------------------------
 
-t('a question answers by its pay: at the default switch choice is ask-interrupt at pay 5, ask-present at 40 and guess at 60; direction is ask-interrupt at 5, 40, 60 and 100; detail is guess', async () => {
+t('a question answers by its pay: at 40 USD an hour a detail is a guess, a shared choice waits until you are there and the direction interrupts; at 5 the three interrupt', async () => {
   const expected = {
-    5: ['guess', 'ask-interrupt', 'ask-interrupt'],
+    5: ['ask-interrupt', 'ask-interrupt', 'ask-interrupt'],
     40: ['guess', 'ask-present', 'ask-interrupt'],
-    60: ['guess', 'guess', 'ask-interrupt'],
-    100: ['guess', 'guess', 'ask-interrupt'],
+    120: ['guess', 'ask-present', 'ask-interrupt'],
+    300: ['guess', 'guess', 'ask-interrupt'],
   };
-  for (const pay of [5, 40, 60, 100]) {
+  for (const pay of [5, 40, 120, 300]) {
     const m = model({ pay });
     assert.deepEqual(m.questions.map((q) => q.answer), expected[pay], `the model's answers at pay ${pay} (a check of this test)`);
     const j = await json(['--json', '--pay', String(pay)]);
@@ -432,29 +484,32 @@ t('a question answers by its pay: at the default switch choice is ask-interrupt 
   }
 });
 
-t('--switch 20 moves the answers: choice is ask-interrupt at pay 3, ask-present at 40 and guess at 60; direction is ask-interrupt at 3 and 40 and ask-present at 60 and 100', async () => {
+t('--switch 20 moves the answers: a detail interrupts at pay 2, waits at pay 5 and the direction at 300; at 40 the three stand as they do by default', async () => {
   const expected = {
-    3: ['guess', 'ask-interrupt', 'ask-interrupt'],
+    2: ['ask-interrupt', 'ask-interrupt', 'ask-interrupt'],
+    5: ['ask-present', 'ask-interrupt', 'ask-interrupt'],
     40: ['guess', 'ask-present', 'ask-interrupt'],
-    60: ['guess', 'guess', 'ask-present'],
-    100: ['guess', 'guess', 'ask-present'],
+    300: ['guess', 'guess', 'ask-present'],
   };
-  for (const pay of [3, 40, 60, 100]) {
+  for (const pay of [2, 5, 40, 300]) {
     const m = model({ pay, sw: 20 });
     assert.deepEqual(m.questions.map((q) => q.answer), expected[pay], `the model's answers at pay ${pay} and switch 20 (a check of this test)`);
     const j = await json(['--json', '--pay', String(pay), '--switch', '20']);
     checkJson(j, m, `pay ${pay} switch 20`);
     assert.deepEqual(j.questions.map((q) => q.answer), expected[pay], `answers at pay ${pay} and switch 20`);
   }
-  assert.notDeepEqual(model({ pay: 60 }).questions.map((q) => q.answer), expected[60], 'the default switch gives another answer to direction at pay 60 (a check of this test)');
+  assert.notDeepEqual(model({ pay: 5 }).questions.map((q) => q.answer), expected[5], 'the default switch gives another answer at pay 5 (a check of this test)');
 });
 
-t('a question changes its answer at the break-even pay, not before: choice (present against guess), choice (interrupt against present), and direction (interrupt against present) with --switch 20', async () => {
+t('a question changes its answer at the break-even pay, not before: a detail and a choice (interrupt against present), and the three with --switch 20', async () => {
   const cases = [
-    ['choice', PRESENT_SLOPE, 'ask-present', 'guess', 1, SWITCH],
+    ['detail', interruptSlope(SWITCH), 'ask-interrupt', 'ask-present', 0, SWITCH],
     ['choice', interruptSlope(SWITCH), 'ask-interrupt', 'ask-present', 1, SWITCH],
+    ['detail', interruptSlope(20), 'ask-interrupt', 'ask-present', 0, 20],
     ['choice', interruptSlope(20), 'ask-interrupt', 'ask-present', 1, 20],
     ['direction', interruptSlope(20), 'ask-interrupt', 'ask-present', 2, 20],
+    ['detail', ANSWER_MIN / 60, 'ask-present', 'guess', 0, SWITCH],
+    ['choice', ANSWER_MIN / 60, 'ask-present', 'guess', 1, SWITCH],
   ];
   for (const [id, slope, below, above, idx, sw] of cases) {
     const pay = breakEven(id, slope, { sw });
@@ -603,12 +658,12 @@ t('text, 10M at pay 40 with --price 1.25 and --set: the title names the job size
   assert.equal(lines[3], '2. A job of 10M tokens of work, under four setups');
 });
 
-t('text, 1M: every setup has the human floor of a switch and an answer, "8 min" (5 + 98.9 / 30), and the redo is capped at the size of the job', async () => {
+t('text, 1M: every setup has the human floor of a switch and an answer, "10 min" (7.5 + 186.6 / 64), and the redo is capped at the size of the job', async () => {
   const r = await runOk(['--pay', '40', '--size', '1M']);
   const lines = nonblank(r.stdout);
   assert.deepEqual(lines, expectedLines(model({ W: 1, pay: 40 })));
-  assert.equal(fmtTime(SWITCH + 98.9 / 30), '8 min', 'this file\'s floor (a check of this test)');
-  assert.equal(lines.find((l) => l.startsWith(' Your time ') && !l.startsWith(' Your time, ')), ' Your time 8 min 8 min 8 min 8 min');
+  assert.equal(fmtTime(SWITCH + 186.6 / 64), '10 min', 'this file\'s floor (a check of this test)');
+  assert.equal(lines.find((l) => l.startsWith(' Your time ') && !l.startsWith(' Your time, ')), ' Your time 10 min 10 min 10 min 10 min');
 });
 
 t('text, 1000B: the largest size prints with its B and its M of USD', async () => {
@@ -679,7 +734,7 @@ function sizeForRun(minutes) {
   let hi = 1e6;
   for (let i = 0; i < 200; i++) {
     const mid = (lo + hi) / 2;
-    if (model({ W: mid }).setups.skill.runMinutes < minutes) lo = mid; else hi = mid;
+    if (model({ W: mid }).setups.skill.time < minutes) lo = mid; else hi = mid;
   }
   return (lo + hi) / 2;
 }
@@ -690,10 +745,10 @@ t('a time prints in min under 120 minutes and in h from there: the run of the sk
     const W = sizeForRun(minutes);
     assert.ok(W >= 1 && W < 1e6, `a size for ${minutes} minutes (a check of this test)`);
     const m = model({ W, pay: 40 });
-    assert.equal(fmtTime(m.setups.skill.runMinutes), want, `this file's rule for ${minutes} minutes (a check of this test)`);
+    assert.equal(fmtTime(m.setups.skill.time), want, `this file's rule for ${minutes} minutes (a check of this test)`);
     const r = await runOk(['--pay', '40', '--size', `${W}M`]);
-    const row = nonblank(r.stdout).find((l) => l.startsWith(' The agents run for '));
-    assert.equal(row, expectedLines(m).find((l) => l.startsWith(' The agents run for ')), `the run at ${minutes} minutes`);
+    const row = nonblank(r.stdout).find((l) => l.startsWith(' The job takes '));
+    assert.equal(row, expectedLines(m).find((l) => l.startsWith(' The job takes ')), `the run at ${minutes} minutes`);
     assert.ok(row.endsWith(` ${want}`), `the run of this skill, ${minutes} minutes, ends the row as ${want}: ${row}`);
   }
 });
@@ -906,15 +961,12 @@ function tablesOf(text) {
     return { header: rows[0], rows: rows.slice(2) };
   });
 }
+const factorRow = (name, scale, slack) => ({ name, scale, slack, values: [name, ...SETUP_IDS.map((id) => DEFAULTS[id][name] * scale)] });
 const SETUP_FACTOR_ROWS = [
-  { name: 'reviews', values: ['reviews', 0, 0.1, 2, 12 / 64], slack: 0.006 },
-  { name: 'text', values: ['text', 20, 25, 30, 20], slack: 0 },
-  { name: 'A', values: ['A', 4, 5.5, 10, 7], slack: 0 },
-  { name: 'B', values: ['B', 4, 6, 6, 4], slack: 0 },
-  { name: 'C', values: ['C', 7, 5.5, 1, 4], slack: 0 },
-  { name: 'D', values: ['D', 3, 1.5, 1, 1], slack: 0 },
-  { name: 'interactions', values: ['interactions', 0.1, 0.5, 0.28, 30 / 48], slack: 0.006 },
-  { name: 'perSitting', values: ['perSitting', 1, 2, 7.5, 7.5], slack: 0 },
+  factorRow('reviews', 1, 0.006), factorRow('text', 1, 0), factorRow('again', 100, 0.06), factorRow('plan', 100, 0.06), factorRow('context', 1, 0.6), factorRow('full', 1, 0.6),
+  factorRow('compactions', 1, 0.006), factorRow('drift', 1, 0.0006), factorRow('atOnce', 1, 0.006), factorRow('sonnet', 100, 0.06),
+  factorRow('A', 1, 0.006), factorRow('B', 1, 0.006), factorRow('C', 1, 0.006), factorRow('D', 1, 0.006), factorRow('errs', 1, 0.006),
+  factorRow('interactions', 1, 0.006), factorRow('steering', 1, 0.006), factorRow('questions', 1, 0.006), factorRow('perSitting', 1, 0.006),
 ];
 /** A row of the setups table whose four setup cells read as `want`, to the slack of their printing. */
 function findFactorRow(table, want, slack) {
@@ -957,16 +1009,16 @@ t('--numbers words: the titles What the work is made of, Guesses and The four se
   assert.ok(firstTableLine > at[0] && firstTableLine < at[1], 'the first table stands under its title and before the Guesses');
 });
 
-t('--numbers: under the table of the four setups a list "- **<row name>:** <reason>" holds a non-empty reason for each of its 8 rows that has one, in the table\'s order', async () => {
+t('--numbers: under the table of the four setups a list "- **<row name>:** <reason>" holds a non-empty reason for each of its 19 rows that has one, in the table\'s order', async () => {
   const r = await runOk(['--numbers']);
   const lines = r.stdout.split('\n');
   const setups = tablesOf(r.stdout)[2];
-  assert.equal(setups.rows.length, 9, `the table of the four setups has 9 rows (the one that says what a setup is, and 8 numbers): ${JSON.stringify(setups.rows.map((c) => c[0]))}`);
+  assert.equal(setups.rows.length, 20, `the table of the four setups has 20 rows (the one that says what a setup is, and 19 numbers): ${JSON.stringify(setups.rows.map((c) => c[0]))}`);
   const lastTableLine = lines.map((l, i) => (l.startsWith('|') ? i : -1)).filter((i) => i >= 0).pop();
   const items = lines.slice(lastTableLine + 1).filter((l) => l.startsWith('- '));
   const parsed = items.map((l) => /^- \*\*(.+?):\*\* (.*)$/.exec(l));
   assert.ok(parsed.every((m) => m), `every list line reads "- **<name>:** <reason>": ${JSON.stringify(items.filter((l, i) => !parsed[i]))}`);
-  assert.equal(parsed.length, 8, `a list line per row that has a reason, 8: ${JSON.stringify(items.map((l) => l.slice(0, 40)))}`);
+  assert.equal(parsed.length, 19, `a list line per row that has a reason, 19: ${JSON.stringify(items.map((l) => l.slice(0, 40)))}`);
   assert.deepEqual(parsed.map((m) => m[1]), setups.rows.slice(1).map((c) => c[0]), 'the list names the rows of the table after its first row, in the table\'s order');
   for (const m of parsed) assert.ok(m[2].trim() !== '', `a reason for "${m[1]}"`);
 });
@@ -977,10 +1029,10 @@ t('--numbers prints the values the script computes with: the setups table holds 
   for (const f of SETUP_FACTOR_ROWS) {
     assert.ok(findFactorRow(setups, f.values.slice(1), f.slack), `a row of the setups table holds ${f.name}: ${f.values.slice(1).join(', ')}; rows: ${JSON.stringify(setups.rows.map((c) => c.slice(0, 5)))}`);
   }
-  for (const piece of ['8.13', '19.9', '2.74', '6.13']) assert.ok(r.stdout.includes(piece), `the measured value ${piece} is in the tables`);
-  assert.match(r.stdout, /0\.685|0\.68459/, 'the price of Opus');
-  assert.match(r.stdout, /1\.180|1\.18009/, 'the price of Fable');
-  assert.match(r.stdout, /0\.342/, 'the price of Sonnet');
+  for (const piece of ['10.1M', '20.4', '7.53', '32.9', '87.2%']) assert.ok(r.stdout.includes(piece), `the measured value ${piece} is in the tables`);
+  assert.match(r.stdout, /0\.574/, 'the price of Opus');
+  assert.match(r.stdout, /1\.854/, 'the price of Fable');
+  assert.match(r.stdout, /0\.276/, 'the price of Sonnet');
 });
 
 t('--numbers follows --set: the value in the setups table is the one the script computes with', async () => {
@@ -999,8 +1051,8 @@ t('--numbers follows --set: the value in the setups table is the one the script 
     row('C', (w) => [w[0], w[1], w[2], 6]),
   ];
   for (const [old, now] of checks) {
-    assert.ok(findFactorRow(setups, now, 0), `the setups table holds the set value: ${now.join(', ')}`);
-    assert.equal(findFactorRow(setups, old, 0), undefined, `the setups table no longer holds the default row ${old.join(', ')}`);
+    assert.ok(findFactorRow(setups, now, 0.006), `the setups table holds the set value: ${now.join(', ')}`);
+    assert.equal(findFactorRow(setups, old, 0.006), undefined, `the setups table no longer holds the default row ${old.join(', ')}`);
   }
   // a --set shows in the table of the four setups, and the two other tables do not move with it
   const base = tablesOf((await runOk(['--numbers'])).stdout);
@@ -1025,7 +1077,7 @@ t('--numbers is the same with --pay or without it (it needs no pay), and goes wi
 t('--help prints the usage with every flag and exits 0', async () => {
   const r = await runOk(['--help']);
   const out = r.stdout + r.stderr;
-  for (const flag of ['--pay', '--size', '--price', '--switch', '--set', '--by', '--json', '--numbers', '--check', '--update', '--help']) {
+  for (const flag of ['--pay', '--size', '--price', '--switch', '--set', '--by', '--designs', '--json', '--numbers', '--check', '--update', '--help']) {
     assert.ok(out.includes(flag), `the usage names ${flag}: ${JSON.stringify(out.slice(0, 300))}`);
   }
   assert.equal(out.includes('Your pay, USD an hour'), false, 'no prompt');
@@ -1034,13 +1086,13 @@ t('--help prints the usage with every flag and exits 0', async () => {
 
 // ---- 10b. --switch, the width of a line, the answer on two lines ---------------------------------------------------------------------
 
-t('--switch: the default is 5 minutes, in the JSON of the result and in the two forms of --by', async () => {
+t('--switch: the default is 7.5 minutes, in the JSON of the result and in the two forms of --by', async () => {
   const plain = await json(['--json']);
-  near(plain.switch, 5, 'the switch of the result');
+  near(plain.switch, 7.5, 'the switch of the result');
   const byPay = await json(['--by', 'pay', '--json']);
-  near(byPay.switch, 5, 'the switch of --by pay');
+  near(byPay.switch, 7.5, 'the switch of --by pay');
   const bySize = await json(['--by', 'size', '--json']);
-  near(bySize.switch, 5, 'the switch of --by size');
+  near(bySize.switch, 7.5, 'the switch of --by size');
   assert.ok(Object.keys(plain).includes('switch') && Object.keys(byPay).includes('switch') && Object.keys(bySize).includes('switch'), 'the field is named "switch"');
 });
 
@@ -1054,7 +1106,7 @@ t('--switch <n>: the human\'s time and the cost of an interrupting answer follow
       near(j.switch, sw, `the switch echoed for ${sw}`);
       // an answer that interrupts costs a switch more than one that does not: sw minutes of the user's pay
       near(j.answer.interrupt - j.answer.present, sw * pay / 60, `interrupt less present at switch ${sw}`);
-      if (W === 1) for (const id of SETUP_IDS) near(j.setups[id].humanMinutes, sw + 98.9 / 30, `${id} humanMinutes at the floor of switch ${sw}`);
+      if (W === 1) for (const id of ['heavy', 'skill']) near(j.setups[id].humanMinutes, sw + 186.6 / 64, `${id} humanMinutes at the floor of switch ${sw}`);
     }
   }
   // a switch moves the human's time of a setup that has sittings and extra corrections: the model's minutes differ between two switches
@@ -1101,11 +1153,11 @@ t('--switch in --by size as text: the bills of the rows follow the switch', asyn
   });
 });
 
-t('the bills to the dollar: at 1B the bills are 1322, 1348, 2267, 1215 at pay 40, 1386, 1510, 2327, 1350 at pay 60, and 1553, 1693, 2328, 1351 at pay 40 with --switch 20; at pay 70 noskill is level with this skill', async () => {
+t('the bills to the dollar at 1B: pay 40, pay 60, and pay 40 with --switch 20; under a pay of 22 USD no skill has the lower bill', async () => {
   const sample = [
-    { args: ['--pay', '40'], o: { pay: 40 }, bills: [1322, 1348, 2267, 1215] },
-    { args: ['--pay', '60'], o: { pay: 60 }, bills: [1386, 1510, 2327, 1350] },
-    { args: ['--pay', '40', '--switch', '20'], o: { pay: 40, sw: 20 }, bills: [1553, 1693, 2328, 1351] },
+    { args: ['--pay', '40'], o: { pay: 40 }, bills: [2860, 2533, 7222, 2468] },
+    { args: ['--pay', '60'], o: { pay: 60 }, bills: [3391, 2820, 7523, 2571] },
+    { args: ['--pay', '40', '--switch', '20'], o: { pay: 40, sw: 20 }, bills: [3877, 3080, 7417, 2534] },
   ];
   for (const { args, o, bills } of sample) {
     const j = await json(['--json', ...args]);
@@ -1115,10 +1167,36 @@ t('the bills to the dollar: at 1B the bills are 1322, 1348, 2267, 1215 at pay 40
       assert.ok(Math.abs(j.setups[id].bill - bills[i]) < 0.5, `the bill of ${id} at ${args.join(' ')} is ${bills[i]} to the dollar: ${j.setups[id].bill}`);
     });
   }
-  const at70 = await json(['--json', '--pay', '70']);
-  assert.ok(Math.abs(at70.setups.noskill.bill - 1418) < 0.5 && Math.abs(at70.setups.skill.bill - 1417) < 0.5, `at pay 70 the bills of noskill and this skill are 1418 and 1417: ${at70.setups.noskill.bill}, ${at70.setups.skill.bill}`);
-  const at80 = await json(['--json', '--pay', '80']);
-  assert.ok(at80.setups.noskill.bill < at80.setups.skill.bill, 'above pay 70 noskill is the lower bill');
+  const under = await json(['--json', '--pay', '21']);
+  assert.ok(under.setups.noskill.bill < under.setups.skill.bill, 'under that pay no skill is the lower bill');
+  const over = await json(['--json', '--pay', '22']);
+  assert.ok(over.setups.noskill.bill > over.setups.skill.bill, 'above it this skill is');
+});
+
+t('CALCULATION.md: the tokens a session has sent when it has grown to 128k and to 512k, against 256k, are the ones its text names', () => {
+  const sent = (k) => k * k - 38 * 38;                       // it starts with 38k and grows by the same step per reply
+  const text = readFileSync(join(ROOT, 'CALCULATION.md'), 'utf8');
+  for (const k of [128, 512]) assert.ok(text.includes(`${(sent(k) / sent(256)).toPrecision(2)} times`), `${k}k: ${sent(k) / sent(256)}`);
+});
+
+t('CALCULATION.md: the pays and the count of late readings at which an answer or a bill turns are the ones its text names', () => {
+  const text = readFileSync(join(ROOT, 'CALCULATION.md'), 'utf8');
+  const turns = (holds) => { for (let pay = 1; pay <= 1000; pay++) if (holds(model({ pay }))) return pay; return null; };
+  const detail = (m) => m.questions[0].answer;
+  const share = (x) => `${Math.round(x * 100)}%`;
+  const { noskill, light, skill } = model({ pay: 40 }).setups;
+  let D = ALL_D;
+  while (model({ pay: 40, set: { 'noskill.D': D } }).setups.noskill.bill > skill.bill) D--;
+  const says = [
+    `under ${turns((m) => m.setups.noskill.bill > m.setups.skill.bill)} USD an hour no skill has the lower bill`,
+    `Under ${turns((m) => m.setups.light.bill > m.setups.skill.bill)} USD an hour its bill is the lower one, for a result that is right to ${share(light.accuracy)} in place of ${share(skill.accuracy)}`,
+    `from ${turns((m) => detail(m) !== 'ask-interrupt')} USD on it is not worth an interruption`,
+    `With ${D} in place of ${ALL_D} the two bills are about level`, `--set noskill.D=${D}`,
+    `right to ${share(noskill.accuracy)} in place of ${share(skill.accuracy)}:`,
+  ];
+  for (const words of says) assert.ok(text.includes(words), words);
+  const waits = Number(/Under (\d+) USD an hour a detail is worth an answer/.exec(text)[1]);
+  assert.deepEqual([detail(model({ pay: waits })), detail(model({ pay: waits + 1 }))], ['ask-present', 'guess'], `a detail at ${waits}`);
 });
 
 t('the width of a line: no line of the result at --pay 40 is longer than 96 characters', async () => {
@@ -1155,19 +1233,19 @@ t('the answer\'s cost is one sentence on two lines: the first holds the answer w
     assert.equal(lines[first + 1].trim(), `and ${usd2(m.answer.interrupt)} USD when it interrupts you (${fmtTokens(m.answer.interruptTokens)} tokens).`, 'the next line is the second half of the sentence');
     assert.equal(r.stdout.split('\n').filter((l) => l.includes('when it interrupts you')).length, 1, 'the interrupting answer is on one line');
   }
-  // the sample at --pay 40 that CALCULATION.md shows: 2.20 and 3.1M, 5.53 and 7.7M, a guess of the direction at 16.27 (23M tokens)
+  // the sample at --pay 40 that CALCULATION.md shows
   const sample = nonblank((await runOk(['--pay', '40'])).stdout);
-  assert.ok(sample.includes(' Your answer costs 2.20 USD when you are there (3.1M tokens),'), 'the first line of the sample');
-  assert.ok(sample.includes(' and 5.53 USD when it interrupts you (7.7M tokens).'), 'the second line of the sample');
-  assert.ok(sample.includes(' The direction of the job or of a step 16.27 USD (23M tokens) ask, also by an interruption'), 'the direction row of the sample');
+  assert.ok(sample.includes(' Your answer costs 1.94 USD when you are there (2.8M tokens),'), 'the first line of the sample');
+  assert.ok(sample.includes(' and 6.94 USD when it interrupts you (10M tokens).'), 'the second line of the sample');
+  assert.ok(sample.includes(' The direction of the job or step (D) 23.11 USD (34M tokens) ask, also by an interruption'), 'the direction row of the sample');
 });
 
-t('--numbers --switch <n>: the row "A switch of context of the human" shows the value given (5 minutes by default), and the other rows stand', async () => {
+t('--numbers --switch <n>: the row "A switch of context of the human" shows the value given (7.5 minutes by default), and the other rows stand', async () => {
   const NAME = 'A switch of context of the human';
   const base = tablesOf((await runOk(['--numbers'])).stdout);
   const baseRow = base[1].rows.find((c) => c[0] === NAME);
   assert.ok(baseRow, `a row "${NAME}" in the guesses table: ${JSON.stringify(base[1].rows.map((c) => c[0]))}`);
-  assert.equal(parseFloat(baseRow[1]), 5, `the default value is 5 minutes: ${baseRow[1]}`);
+  assert.equal(parseFloat(baseRow[1]), 7.5, `the default value is 7.5 minutes: ${baseRow[1]}`);
   assert.match(baseRow[1], /minute/, 'the value is in minutes');
   for (const sw of [7, 7.5, 0, 120]) {
     const r = await runOk(['--numbers', '--switch', String(sw)]);
@@ -1197,6 +1275,122 @@ t('--update writes a region with --switch, and --check holds it: the region is w
   writeFileSync(file, page.replace('--switch 20', '--switch 5'));
   const stale = await run(['--check', file]);
   assert.equal(stale.status, 1, `exit 1 when a region's args changed but not its text: ${shown(stale)}`);
+});
+
+// ---- 10c. redone work is a job of its own ----------------------------------------------------------------------------------------------
+
+/** --set values that leave this skill one fault: a share `rate` of the work of a 5M job is done again. */
+const onlyRate = (rate) => ({
+  'skill.reviews': 0, 'skill.B': 0, 'skill.C': 0, 'skill.D': 0, 'skill.drift': 0,
+  'skill.A': (rate * WORK_TOKENS - ALL_D * EARLY) / 5,
+});
+
+t('a job of 5M with 10% done again comes to 5.56M: the redone work is redone at the same rate, not once', async () => {
+  const j = await json(['--json', '--size', '5M', ...setArgs(onlyRate(0.1))]);
+  near(j.setups.skill.tokens, 5 / 0.9, 'work and redo');
+  near(j.setups.skill.redoRate, 0.1, 'the share done again');
+  assert.ok(Math.abs(j.setups.skill.tokens - 5.5) > 0.05, 'a redo counted once would give 5.5M (a check of this test)');
+});
+
+t('a job with redo is the job of its work and its redo: tokens, USD, sessions, his time, run time and reviews are those of a larger job that errs less', async () => {
+  // the two jobs run the same tokens: one errs more, the other is larger
+  const more = { 'skill.A': 91 };
+  const less = { 'skill.A': 20 };
+  const rate = (set) => model({ W: 1000, set }).setups.skill.redoRate;
+  const larger = 1000 * (1 - rate(less)) / (1 - rate(more));
+  assert.ok(larger > 1300, 'the second job is much larger (a check of this test)');
+  const a = (await json(['--json', '--size', '1000M', ...setArgs(more)])).setups.skill;
+  const b = (await json(['--json', '--size', `${larger}M`, ...setArgs(less)])).setups.skill;
+  for (const key of ['tokens', 'tokensUsd', 'sessions', 'humanMinutes', 'humanLoad', 'runMinutes', 'time', 'bill']) near(a[key], b[key], `${key} of the job with more redo and of the larger job`);
+  near(a.reviews + a.redo, a.tokens - a.work, 'the redo holds the reviews of the redone work');
+});
+
+t('a setup that does all its work again has no end: the text says so and does not print a number', async () => {
+  const r = await runOk(['--pay', '40', '--set', 'light.A=300']);
+  assert.ok(nonblank(r.stdout).some((l) => l.startsWith(' Redo (work done again), tokens') && l.includes('no end')), shown(r));
+  assert.equal(/NaN|Infinity/.test(r.stdout), false, 'no NaN and no Infinity');
+});
+
+// ---- 10d. --designs --------------------------------------------------------------------------------------------------------------------
+
+const MOVES = {
+  division: ['atOnce', 'full', 'compactions', 'context', 'errs', 'again', 'B', 'steering'],
+  selfManaging: ['interactions', 'perSitting', 'sonnet'],
+  compaction: ['drift'],
+  direction: ['D', 'questions'],
+  planFiles: ['plan'],
+};
+// A review stands under the designs it needs: with one of them out it is not there, and what it found is not found.
+// share: of the reviews' tokens; found: of the faults they found at their piece.
+const CHECKED = [
+  { needs: ['division'], share: 509.9 / 595.6, found: 58 / 73 }, { needs: ['division', 'planFiles'], share: 34 / 595.6, found: 4 / 73 },
+  { needs: ['planFiles'], share: 22.3 / 595.6, found: 6 / 73 }, { needs: ['direction'], share: 29.4 / 595.6, found: 5 / 73 },
+];
+const RESULTS = ['tokens', 'tokensAsRight', 'usdAsRight', 'tokensUsd', 'time', 'humanLoad', 'accuracy', 'redoRate', 'bill'];
+// A design leans on another: with that one out, some of its values are not this skill's.
+const REREAD = 0.034 / (1 - 0.112 - 0.034 - 0.004 - 0.020); // content that another session has read, per token of the work's own
+function withDesigns(ids) {
+  const v = Object.fromEntries(ids.flatMap((id) => MOVES[id]).map((f) => [f, SKILL[f]]));
+  const has = (id) => ids.includes(id);
+  const checked = (key) => CHECKED.filter((c) => c.needs.every(has)).reduce((n, c) => n + c[key], 0);
+  for (const f of ['reviews', 'A', 'C']) v[f] = DEFAULTS.noskill[f] + (SKILL[f] - DEFAULTS.noskill[f]) * checked(f === 'reviews' ? 'share' : 'found');
+  if (!has('division') && has('selfManaging')) v.sonnet = DEFAULTS.noskill.sonnet;                // no agents, no agent on a cheaper model
+  if (has('division') && !has('selfManaging')) { v.interactions = 2; v.perSitting = 64 / 6; } // you start each session, read what it brings, and stay beside them
+  if (has('division') && !has('planFiles')) v.again += REREAD;                                // the cut is written nowhere: read twice as often
+  if (has('compaction') && !has('planFiles')) v.drift = (SKILL.drift + DEFAULTS.noskill.drift) / 2; // half of what it keeps is the plan
+  return Object.fromEntries(Object.entries(v).map(([f, x]) => [`noskill.${f}`, x]));
+}
+
+t('--designs all --json: the plain job is "No skill", each design is that job with its own factors at this skill\'s values, with a design out the others lose what leans on it, and the five together are "This skill"', async () => {
+  for (const [args, o] of [[[], { W: 200, pay: 40 }], [['--size', '1B', '--pay', '70'], { W: 1000, pay: 70 }], [['--size', '10M'], { W: 10, pay: 40 }]]) {
+    const j = await json(['--designs', 'all', '--json', ...args]);
+    near(j.size, o.W, 'the size');
+    const base = model(o).setups;
+    for (const k of RESULTS) {
+      near(j.plain[k], base.noskill[k], `the plain job's ${k}`);
+      near(j.result[k], base.skill[k], `the five together: ${k}`);
+    }
+    assert.deepEqual(j.designs.map((d) => d.id), Object.keys(MOVES));
+    for (const d of j.designs) {
+      const out = model({ ...o, set: withDesigns(Object.keys(MOVES).filter((id) => id !== d.id)) }).setups.noskill;
+      for (const k of RESULTS) { near(d.without[k], out[k], `the five less ${d.id}: ${k} at ${o.W}M`); near(j.five[k], base.skill[k], `the five: ${k}`); }
+      assert.ok(d.why.length === 4 && d.why.every((w) => w.factor && w.text), `${d.id} has a line of logic per result`);
+    }
+  }
+});
+
+t('the five designs, with the reviews, move each factor in which "No skill" and "This skill" differ, and no two move the same one', () => {
+  const moved = Object.values(MOVES).flat();
+  assert.equal(new Set(moved).size, moved.length, 'no factor is moved twice');
+  for (const key of ['share', 'found']) near(CHECKED.reduce((n, c) => n + c[key], 0), 1, `the shares of the reviews: ${key}`);
+  const differ = Object.keys(SKILL).filter((f) => SKILL[f] !== DEFAULTS.noskill[f]);
+  assert.deepEqual(differ.filter((f) => !moved.includes(f)).sort(), ['A', 'C', 'reviews'], 'the ones no design moves are those of the reviews');
+});
+
+t('--designs takes ids and none, with --set and --price; an id it does not know is a wrong call', async () => {
+  const two = await json(['--designs', 'direction,compaction', '--json', '--price', '1.1', '--set', 'noskill.D=10']);
+  const m = model({ W: 200, price: 1.1, set: { 'noskill.D': 10, ...withDesigns(['direction', 'compaction']) } }).setups.noskill;
+  for (const k of RESULTS) near(two.result[k], m[k], `two designs: ${k}`);
+  const none = await json(['--designs', 'none', '--json']);
+  assert.deepEqual(none.result, none.plain, 'with no design on, the result is the plain job');
+  const bad = await run(['--designs', 'nosuch']);
+  assert.equal(bad.status, 2, shown(bad));
+  assert.ok(bad.stderr.includes('nosuch'), shown(bad));
+});
+
+t('--designs all as text: a row for the plain job, one per design and one for the five together, in ASCII and at most 118 characters wide', async () => {
+  const r = await runOk(['--designs', 'all']);
+  assertAscii(r.stdoutBuf, '--designs');
+  const lines = r.stdout.split('\n');
+  for (const name of ['No skill', 'The five together', 'Less 1. ', 'Less 2. ', 'Less 3. ', 'Less 4. ', 'Less 5. ']) assert.ok(lines.some((l) => l.trim().startsWith(name)), `a row "${name}"`);
+  assert.deepEqual(lines.filter((l) => l.length > 118), []);
+  // the percentages of the README's lines: the five with a design against the five without it, not the other way round
+  const five = model({ W: 200 }).setups.skill;
+  const less = model({ W: 200, set: withDesigns(Object.keys(MOVES).filter((id) => id !== 'direction')) }).setups.noskill;
+  const lower = (k) => `${Math.round((1 - five[k] / less[k]) * 100)}% lower`;
+  const said = r.stdout.replace(/\s+/g, ' ').split('4. Direction check The five with it, against the five without it: ')[1];
+  assert.ok(said.startsWith(`tokens ${lower('tokens')}, until the result is as right ${lower('tokensAsRight')}; USD ${lower('tokensUsd')}, until as right ${lower('usdAsRight')}; time ${lower('time')};`), said.slice(0, 200));
+  assert.ok(/Tokens.*USD.*Time.*Your time.*Right.*Again/.test(r.stdout), 'tokens and USD stand in columns of their own');
 });
 
 // ---- 11. --check and --update ----------------------------------------------------------------------------------------------------
