@@ -169,7 +169,7 @@ test('an answer can be taken back or given in part, with the options SKILL.md na
 });
 
 test('the size question of SKILL.md has leaving the size as it is for its first answer', () => {
-  assert.match(readFileSync(join(HERE, 'SKILL.md'), 'utf8'), /leave it as it is \(the first answer\); 250k; 300k/);
+  assert.match(readFileSync(join(HERE, 'SKILL.md'), 'utf8'), /leave it as it is \(the first answer\); 250k, which compacts near 220k; 300k, which compacts near 270k\./);
 });
 
 test('the author\'s rules, once taken, stay at a later setup for a size, and the show names what is in place and what goes out', () => {
