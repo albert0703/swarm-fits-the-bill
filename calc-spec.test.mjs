@@ -1496,6 +1496,17 @@ describe('contentOf with its lists starts and afters', () => {
       const least = count === 'sessions' ? 1 : 0;
       assert.throws(() => of(least, least + 1), RangeError, `${count} ${least}, ${least + 1} values`);
     });
+
+    // Wrong build: an argument that is there as undefined thrown out as no array, or read as an empty list.
+    test(`${name}: a list handed in as undefined is a call without the list`, () => {
+      near(call(undefined), need('contentOf')(base) * 1e6, 'undefined');
+    });
+
+    // Wrong build: null read as a call without the list, by `??` or `== null`.
+    test(`${name}: a list handed in as null is no array and throws RangeError`, () => {
+      taken();
+      assert.throws(() => call(null), RangeError, `${name}: null`);
+    });
   }
 
   // By hand, with the sizes 37292 and 27904. fresh 1,000,000; 3 sessions, the third with no reply; 2 compactions.
