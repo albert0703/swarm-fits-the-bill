@@ -27,54 +27,45 @@
 
 <section id="bill" aria-labelledby="h-bill">
   <div class="wrap">
-    <div class="head">
-      <h1 id="h-bill">Set your pay. <br>See the bill.</h1>
-      <p class="lead">Here is one job done four ways: with no skill, a light skill, a heavy skill, and agent-swarm, this skill. Set your pay and the job, switch its five designs off and on, and read what each way costs you. Further down, see what the five designs save on a real session, or on one of yours. The page runs the code behind <a href="https://github.com/albert0703/affordable-agent-swarm/blob/main/CALCULATION.md">CALCULATION.md</a>.</p>
-    </div>
-    <form class="order" id="order" autocomplete="off">
-      <div class="jobs">
-        <div class="field"><label for="pay">Your pay</label><output id="pay-out" for="pay"></output>
-          <input type="range" id="pay" min="10" max="200" step="1" value="40"></div>
-        <div class="field"><label for="work">The job, in millions of tokens of work</label>
-          <input type="number" id="work" min="0.2" max="50" step="0.1" value="5" inputmode="decimal">
-          <small id="work-more"></small></div>
-        <label class="there"><input type="checkbox" id="there" checked> You are there while it runs</label>
-      </div>
-      <fieldset class="designs"><legend>The five designs of agent-swarm. Take one out.</legend>
-        <p class="note">Under each: what switching it off does to this skill's column at your job. + is more, &minus; is less.</p>
-        <div class="web"><div id="designs"></div><svg id="links" aria-hidden="true"></svg></div>
-        <p class="loss" id="loss" aria-live="polite"></p>
-      </fieldset>
-    </form>
     <div class="till">
-      <div class="receipt" id="slip">
-        <p class="sign title">The bill</p>
-        <p class="at">Dollars at API list price and your pay. A Max plan bills another way; the tokens are the same.</p>
-        <table>
-          <thead><tr><td></td>
-            <th scope="col" data-setup="noskill">No skill <small>you steer long sessions</small></th>
-            <th scope="col" data-setup="light">Light skill <small>a skill or two you install or write</small></th>
-            <th scope="col" data-setup="heavy">Heavy skill <small>like superpowers: heavy on token price</small></th>
-            <th scope="col" data-setup="skill">This skill <small>with the switches above</small></th></tr></thead>
-          <tbody>
-            <tr class="sum"><th scope="row">The bill, USD <small>tokens and your time</small></th><td data-setup="noskill" data-field="bill"></td><td data-setup="light" data-field="bill"></td><td data-setup="heavy" data-field="bill"></td><td data-setup="skill" data-field="bill"></td></tr>
-          </tbody>
-          <tbody>
-            <tr><th scope="row">Tokens, USD <small>at API list price</small></th><td data-setup="noskill" data-field="tokensUsd"></td><td data-setup="light" data-field="tokensUsd"></td><td data-setup="heavy" data-field="tokensUsd"></td><td data-setup="skill" data-field="tokensUsd"></td></tr>
-            <tr><th scope="row">The job takes <small>from its start to its end</small></th><td data-setup="noskill" data-field="time"></td><td data-setup="light" data-field="time"></td><td data-setup="heavy" data-field="time"></td><td data-setup="skill" data-field="time"></td></tr>
-            <tr><th scope="row">Your time</th><td data-setup="noskill" data-field="humanLoad"></td><td data-setup="light" data-field="humanLoad"></td><td data-setup="heavy" data-field="humanLoad"></td><td data-setup="skill" data-field="humanLoad"></td></tr>
-            <tr><th scope="row">Right at a check-in <small>a check-in is your look at the work: how much of the session’s content is right then, before you correct it</small></th><td data-setup="noskill" data-field="rightAtCheckin"></td><td data-setup="light" data-field="rightAtCheckin"></td><td data-setup="heavy" data-field="rightAtCheckin"></td><td data-setup="skill" data-field="rightAtCheckin"></td></tr>
-          </tbody>
-        </table>
+      <div>
+        <h1 id="h-bill">Set your pay. <br>See the bill.</h1>
+        <form class="order" id="order" autocomplete="off">
+          <div class="field"><label for="pay">Your pay</label><output id="pay-out" for="pay"></output>
+            <input type="range" id="pay" min="10" max="200" step="1" value="40"></div>
+          <div class="field"><label for="work">The job, million tokens</label>
+            <input type="number" id="work" min="0.2" max="50" step="0.1" value="5" inputmode="decimal"></div>
+          <label class="there"><input type="checkbox" id="there" checked> You are there while it runs</label>
+          <fieldset class="designs"><legend>The five designs of agent-swarm. Take one out.</legend>
+            <div class="web"><div id="designs"></div><svg id="links" aria-hidden="true"></svg></div>
+            <p class="loss" id="loss" aria-live="polite"></p>
+          </fieldset>
+        </form>
       </div>
-      <div class="says">
-        <div aria-live="polite"><p class="verdict sign" id="verdict"></p><p class="verdict-more" id="verdict-more"></p></div>
-        <div class="bars" aria-hidden="true">
-          <div class="pair" id="pair"></div>
-          <p class="pairkey"><i class="was"></i>no skill <i></i>this skill <i class="you"></i>your time. Shorter is better.</p>
+      <div class="slip">
+        <div class="receipt" id="slip">
+          <p class="sign title">The bill</p>
+          <table>
+            <thead><tr><td></td>
+              <th scope="col" data-setup="noskill">No skill</th>
+              <th scope="col" data-setup="light">Light skill</th>
+              <th scope="col" data-setup="heavy">Heavy skill</th>
+              <th scope="col" data-setup="skill">This skill</th></tr></thead>
+            <tbody>
+              <tr class="sum"><th scope="row">The bill, USD <small>tokens and your time</small></th><td data-setup="noskill" data-field="bill"></td><td data-setup="light" data-field="bill"></td><td data-setup="heavy" data-field="bill"></td><td data-setup="skill" data-field="bill"></td></tr>
+            </tbody>
+            <tbody>
+              <tr><th scope="row">Tokens, USD</th><td data-setup="noskill" data-field="tokensUsd"></td><td data-setup="light" data-field="tokensUsd"></td><td data-setup="heavy" data-field="tokensUsd"></td><td data-setup="skill" data-field="tokensUsd"></td></tr>
+              <tr><th scope="row">The job takes</th><td data-setup="noskill" data-field="time"></td><td data-setup="light" data-field="time"></td><td data-setup="heavy" data-field="time"></td><td data-setup="skill" data-field="time"></td></tr>
+              <tr><th scope="row">Your time</th><td data-setup="noskill" data-field="humanLoad"></td><td data-setup="light" data-field="humanLoad"></td><td data-setup="heavy" data-field="humanLoad"></td><td data-setup="skill" data-field="humanLoad"></td></tr>
+              <tr><th scope="row">Right at a check-in <small>before you correct it</small></th><td data-setup="noskill" data-field="rightAtCheckin"></td><td data-setup="light" data-field="rightAtCheckin"></td><td data-setup="heavy" data-field="rightAtCheckin"></td><td data-setup="skill" data-field="rightAtCheckin"></td></tr>
+            </tbody>
+          </table>
+          <details id="counted"><summary>Calculated, not measured</summary>
+            <p>This comes from the equation, not from runs side by side, and the columns of no skill, the light skill and the heavy skill are partly guesses. <a href="https://github.com/albert0703/affordable-agent-swarm/blob/main/CALCULATION.md#how-a-number-was-picked">Which ones</a></p>
+            <ul id="slip-note"></ul>
+          </details>
         </div>
-        <ul id="slip-note"></ul>
-        <p class="at">This comes from the equation, not from runs side by side, and the columns of no skill, the light skill and the heavy skill are partly guesses. <a href="https://github.com/albert0703/affordable-agent-swarm/blob/main/CALCULATION.md#how-a-number-was-picked">Which ones</a></p>
         <p class="copyrow"><button type="button" id="copy-link">Copy a link to this bill</button></p>
       </div>
     </div>

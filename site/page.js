@@ -60,9 +60,7 @@ let work = Number(order.work.defaultValue);                                  // 
 
 $('designs').append(...S.DESIGNS.map((d) => el('label', { class: 'design' },
   el('input', { type: 'checkbox', 'data-design': d.id, checked: true, role: 'switch' }),
-  el('b', {}, `${d.number}. ${d.name}`),
-  el('span', { class: 'lines', 'data-line': d.id }, FIELDS.map((f) => el('span', {}, el('i', {}, LINE[f]), el('em', { 'data-field': f })))),
-  el('small', { class: 'loses', 'data-loses': d.id }))));
+  el('b', {}, `${d.number}. ${d.name}`))));
 const switches = [...document.querySelectorAll('#designs input[data-design]')];
 if (hash?.has('on')) for (const i of switches) i.checked = hash.get('on').split('.').includes(i.dataset.design);
 
@@ -83,34 +81,19 @@ function signed(field, x) {
   return `${x > 0 ? '+' : '\u2212'}${share ? `${Math.round(a * 100)} pts` : time ? spell(a) : usd(a)}`;
 }
 
-// What this skill saves against no skill on the bill, on the price of the tokens, on the job's time and on his; a
-// saving under 0 is a cost. The two skills' columns are named when they have figures.
-function verdictSays(setups) {
-  const { noskill, skill } = setups, bad = [noskill, skill].find((r) => r.state !== 'ok');
-  if (bad) return ['No figure for this job.', bad.why];
-  const bill = noskill.bill - skill.bill, tok = noskill.tokensUsd - skill.tokensUsd, time = noskill.time - skill.time, you = noskill.humanLoad - skill.humanLoad;
-  const large = Math.abs(bill) < 0.005 ? 'This skill’s bill is the same as with no skill.' : bill > 0 ? `This skill saves ${round(bill)} on this bill.` : `This skill costs ${round(-bill)} more on this bill.`;
-  const price = Math.abs(tok) < 0.005 ? 'the same' : `${round(Math.abs(tok))} ${tok > 0 ? 'less' : 'more'}`;
-  const job =Math.abs(time) < 0.5 ? 'takes as long' : `ends ${spell(Math.abs(time))} ${time > 0 ? 'sooner' : 'later'}`;
-  const mine = Math.abs(you) < 0.5 ? 'the same of your time' : `${spell(Math.abs(you))} ${you > 0 ? 'less' : 'more'} of your time`;
-  const others = ['light', 'heavy'].filter((id) => setups[id].state === 'ok').map((id) => {
-    const more = setups[id].bill - skill.bill;
-    return ` Against the ${S.SETUP_NAMES[id].toLowerCase()} the bill is ${round(Math.abs(more))} ${more >= 0 ? 'lower' : 'higher'}.`;
-  }).join('');
-  return [large, `Against no skill: the tokens cost ${price}, the job ${job}, and it takes ${mine}.${others}`];
-}
-
-// Two bars per result, no skill above and this skill below, each so that less is better.
-const PAIRS = [['Tokens, USD', (r) => r.tokensUsd], ['Start to end', (r) => r.time], ['Your time', (r) => r.humanLoad, 'you'], ['Wrong at a check-in', (r) => 1 - r.rightAtCheckin]];
-function drawPair({ noskill, skill }) {
-  const has = noskill.state === 'ok' && skill.state === 'ok';
-  $('pair').replaceChildren(...(has ? PAIRS : []).map(([name, of, kind = '']) => {
-    const was = of(noskill), now = of(skill), bar = (x, c) => { const i = el('i', { class: c }); i.style.width = `${x / Math.max(was, now, 1e-9) * 100}%`; return i; };
-    return el('div', {}, el('span', {}, name), el('b', {}, bar(was, 'was'), bar(now, kind)));
+// The four sums stand in one size: the sheet's, or a smaller one where the longest of them is wider than its column.
+function fitSums() {
+  const sums = [...document.querySelectorAll('#slip .sum td')];
+  for (const cell of sums) cell.style.fontSize = '';
+  const figures = sums.filter((cell) => !cell.classList.contains('none')), range = document.createRange();
+  const part = Math.min(1, ...figures.map((cell) => {
+    range.selectNodeContents(cell);
+    return (cell.clientWidth - parseFloat(getComputedStyle(cell).paddingLeft)) / range.getBoundingClientRect().width;
   }));
+  if (part < 1) for (const cell of figures) cell.style.fontSize = `${Math.floor(parseFloat(getComputedStyle(cell).fontSize) * part)}px`;
 }
 
-// A line under the table for each fact of the rows shown.
+// A line in the fold under the table for each fact of the rows shown.
 function slipNotes(o, setups) {
   const rows = S.SETUP_IDS.map((id) => ({ name: S.SETUP_NAMES[id], ...setups[id] })).filter((r) => r.state === 'ok');
   const notes = [], marked = rows.filter((r) => r.mark === 'below' || r.mark === 'above').map((r) => r.name);
@@ -124,71 +107,69 @@ function slipNotes(o, setups) {
 }
 
 let arcs = [];                                                               // the links that hold at the job on the page
-// An arc per pair, with a dot at each design that is held in it. The switches stand in a row, or under one another.
+// An arc per pair at the right of the switches, with a dot at each design that is held in it.
 function drawArcs(on) {
   const rows = new Map(switches.map((i) => [i.dataset.design, i.closest('.design')])), web = $('links');
-  const across = rows.get('division').offsetTop === rows.get('selfManaging').offsetTop;
-  const wide = web.clientWidth, tall = web.clientHeight, ids = S.DESIGN_IDS, ns = 'http://www.w3.org/2000/svg';
+  const wide = web.clientWidth, ids = S.DESIGN_IDS, ns = 'http://www.w3.org/2000/svg';
   const shape = (name, a) => { const e = document.createElementNS(ns, name); for (const [key, v] of Object.entries(a)) e.setAttribute(key, v); return e; };
   const pairs = new Map();
   for (const l of arcs) { const id = [l.from, l.to].sort().join(' '); pairs.set(id, [...pairs.get(id) ?? [], l]); }
   web.replaceChildren(...[...pairs.values()].flatMap((links) => {
     const [{ from, to }] = links, reach = 0.3 + 0.7 * Math.abs(ids.indexOf(from) - ids.indexOf(to)) / (ids.length - 1);
-    const at = (id) => { const r = rows.get(id); return across ? r.offsetLeft + r.offsetWidth / 2 : r.offsetTop + 20; };
+    const at = (id) => { const r = rows.get(id); return r.offsetTop + r.offsetHeight / 2; };
     const state = (l) => (on[l.from] && on[l.to] ? '' : on[l.to] ? 'broken' : 'gone'), states = links.map(state);
-    const p = at(from), q = at(to), bend = reach * (across ? tall * 1.3 : wide * 1.24);
-    return [shape('path', { d: across ? `M${p} 2 C${p} ${bend}, ${q} ${bend}, ${q} 2` : `M4 ${p} C${bend} ${p}, ${bend} ${q}, 4 ${q}`, class: states.includes('broken') ? 'broken' : states[0] }),
-      ...links.map((l) => shape('circle', { cx: across ? at(l.to) : 5, cy: across ? 4 : at(l.to), r: 4, class: state(l) }))];
+    const p = at(from), q = at(to), bend = reach * wide * 1.24;
+    return [shape('path', { d: `M4 ${p} C${bend} ${p}, ${bend} ${q}, 4 ${q}`, class: states.includes('broken') ? 'broken' : states[0] }),
+      ...links.map((l) => shape('circle', { cx: 5, cy: at(l.to), r: 4, class: state(l) }))];
   }));
 }
 
-// The switches: each one's line, the arcs, what goes with a design that is out, and what the job loses with them.
+// The switches: the arcs, which designs are out or held by one that is out, and what the job loses with them.
+// Returns the rows the fold shows: this skill's with the five on, and with each design off.
 function drawDesigns(o) {
   const five = skillWith(o, {}), now = skillWith(o, o.designs), offs = new Map(S.DESIGN_IDS.map((id) => [id, skillWith(o, without(id))]));
   arcs = LINKS.filter(({ from, to }) => {
     const held = offs.get(to), gone = offs.get(from), both = skillWith(o, without(from, to));
     return [five, held, gone, both].every((r) => r.state === 'ok') && both.bill - gone.bill < held.bill - five.bill - 0.5;
   });
-  for (const d of S.DESIGNS) {
-    const off = offs.get(d.id), has = off.state === 'ok' && five.state === 'ok';
-    for (const cell of document.querySelectorAll(`[data-line="${d.id}"] [data-field]`)) {
-      const field = cell.dataset.field;
-      if (has) put(cell, off[field] - five[field], signed(field, off[field] - five[field]));
-      else { delete cell.dataset.value; cell.textContent = 'no figure'; }
-    }
-    const up = o.designs[d.id], row = document.querySelector(`[data-design="${d.id}"]`).closest('.design');
-    const lost = up ? arcs.filter((l) => l.to === d.id && !o.designs[l.from]) : [];
-    row.classList.toggle('out', !up); row.classList.toggle('weak', lost.length > 0);
-    document.querySelector(`[data-loses="${d.id}"]`).replaceChildren(...lost.map((l) => el('span', { 'data-from': l.from }, l.text)),
-      ...(!up && has && off.humanLoad - five.humanLoad > 0.5 ? [el('span', { class: 'you' }, YOURS[d.id])] : []));
+  for (const i of switches) {
+    const row = i.closest('.design');
+    row.classList.toggle('out', !i.checked); row.classList.toggle('weak', lostBy(i.dataset.design, o).length > 0);
   }
   drawArcs(o.designs);
 
   const out = S.DESIGNS.filter((d) => !o.designs[d.id]), loss = $('loss');
   loss.classList.toggle('on', out.length > 0);
-  if (now.state !== 'ok' || five.state !== 'ok') { delete loss.dataset.value; loss.textContent = now.why ?? five.why; return; }
-  if (!out.length) { put(loss, 0, 'The five are set together: one holds up another. Take one out and see what goes with it.'); return; }
-  const more = now.bill - five.bill, held = S.DESIGNS.filter((d) => arcs.some((l) => l.to === d.id && o.designs[d.id] && !o.designs[l.from]));
-  const names = (list) => `design${list.length > 1 ? 's' : ''} ${listed(list.map((d) => String(d.number)))}`;
-  const bill = Math.abs(more) < 0.005 ? 'costs the same' : more > 0 ? `costs ${round(more)} more` : `is ${round(-more)} cheaper`;
-  const worse = [
-    now.time - five.time > 0.5 ? `ends ${spell(now.time - five.time)} later` : '',
-    now.humanLoad - five.humanLoad > 0.5 ? `takes ${spell(now.humanLoad - five.humanLoad)} more of your time` : '',
-    five.rightAtCheckin - now.rightAtCheckin >= 0.005 ? `is ${percent(now.rightAtCheckin)} right at a check-in in place of ${percent(five.rightAtCheckin)}` : '',
-  ].filter(Boolean);
-  const costs = !worse.length ? bill : more < -0.005 ? `${bill}, but ${listed(worse)}` : listed([bill, ...worse]);
-  const who = held.length ? ` ${names(held).replace('d', 'D')} lose${held.length === 1 ? 's' : ''} with ${out.length > 1 ? 'them' : 'it'}.` : '';
-  put(loss, more, `Without ${names(out)} the job ${costs}.${who}`);
+  if (now.state !== 'ok' || five.state !== 'ok') { delete loss.dataset.value; loss.textContent = now.why ?? five.why; }
+  else if (!out.length) put(loss, 0, 'The five are set together: one holds up another.');
+  else {
+    const more = now.bill - five.bill, mine = now.humanLoad - five.humanLoad;
+    const sum = Math.abs(more) < 0.005 ? 'the same bill' : `${round(Math.abs(more))} ${more > 0 ? 'more' : 'less'}`;
+    const time = Math.abs(mine) < 0.5 ? 'the same of your time' : `${spell(Math.abs(mine))} ${mine > 0 ? 'more' : 'less'} of your time`;
+    put(loss, more, `Without design${out.length > 1 ? 's' : ''} ${listed(out.map((d) => String(d.number)))}: ${sum}, ${time}.`);
+  }
+  return { five, offs };
 }
+// The links by which a design that is on loses with another one out.
+const lostBy = (id, o) => (o.designs[id] ? arcs.filter((l) => l.to === id && !o.designs[l.from]) : []);
 
-// What each design moves, and why: its own figures at this job before the check-ins (termOf), and its README line.
-function drawWhys(o) {
+// What each design moves, and why: what its switch moves on the bill, what goes with it, its own figures at this job
+// before the check-ins (termOf), and its README line.
+function drawWhys(o, { five, offs }) {
   $('whys').replaceChildren(
-    el('p', {}, 'A switch’s line counts your check-ins: what a design leaves wrong is corrected then, and your time and the work done again stand in it. The figures below are each design’s own, before your check-ins.'),
+    el('p', {}, 'A design’s first line counts your check-ins: what a design leaves wrong is corrected then, and your time and the work done again stand in it. The figures below are each design’s own, before your check-ins.'),
     ...S.DESIGNS.flatMap((d) => {
+      const off = offs.get(d.id), has = off.state === 'ok' && five.state === 'ok';
+      const line = el('p', { class: 'lines', 'data-line': d.id }, FIELDS.map((f) => {
+        const figure = el('em', { 'data-field': f });
+        if (has) put(figure, off[f] - five[f], signed(f, off[f] - five[f])); else figure.textContent = 'no figure';
+        return el('span', {}, el('i', {}, LINE[f]), figure);
+      }));
+      const loses = el('p', { class: 'loses', 'data-loses': d.id }, lostBy(d.id, o).map((l) => el('span', { 'data-from': l.from }, l.text)),
+        !o.designs[d.id] && has && off.humanLoad - five.humanLoad > 0.5 ? [el('span', { class: 'you' }, YOURS[d.id])] : []);
       const t = S.termOf({ work: o.work, there: o.there, design: d.id });
       const own = t.state === 'ok' ? `At your job, without it: tokens ${signed('tokensUsd', t.change.tokensUsd)}, the job’s time ${signed('time', t.change.time)}, your time ${signed('humanLoad', t.change.humanLoad)}.` : t.why;
-      return [el('h4', {}, `${d.number}. ${d.name}`), el('p', {}, WHY[d.id]), el('p', { 'data-own': d.id }, own),
+      return [el('h4', {}, `${d.number}. ${d.name}`), line, loses, el('p', {}, WHY[d.id]), el('p', { 'data-own': d.id }, own),
         // Design 5's line in the README is from an earlier count, so its figures here are the function's alone.
         ...(d.id === 'planFiles' ? [] : [el('p', {}, `In the README, for a job of ${S.R_JOBS.S2t.work}M tokens: ${d.figure}`)])];
     }),
@@ -209,7 +190,6 @@ function drawBill() {
   const o = readOrder(), { setups } = S.bills(o);
   $('pay-out').textContent = `$${o.pay} an hour`;
   order.pay.setAttribute('aria-valuetext', $('pay-out').textContent);
-  $('work-more').textContent = `Work counted once, without the history sent again. The figures run from ${S.RANGE[0]}M to ${S.RANGE[1]}M.`;
   for (const cell of document.querySelectorAll('#slip td[data-setup][data-field]')) {
     const row = setups[cell.dataset.setup], field = cell.dataset.field, has = row.state === 'ok';
     cell.classList.toggle('none', !has);
@@ -217,17 +197,21 @@ function drawBill() {
     else { delete cell.dataset.value; cell.textContent = row.why; }
   }
   for (const head of document.querySelectorAll('#slip th[data-setup]')) head.dataset.state = setups[head.dataset.setup].state;
-  const [large, small] = verdictSays(setups);
-  $('verdict').textContent = large; $('verdict-more').textContent = small;
-  drawPair(setups);
+  fitSums();
   $('slip-note').replaceChildren(...slipNotes(o, setups));
-  drawDesigns(o);
-  drawWhys(o);
+  drawWhys(o, drawDesigns(o));
   drawQuestions(o.pay);
 }
 $('order').addEventListener('input', drawBill);
 $('order').addEventListener('submit', (e) => e.preventDefault());
 new ResizeObserver(() => drawArcs(readOrder().designs)).observe($('designs'));
+// The sums are sized again when the sheet's width changes.
+let sheetWidth = 0;
+new ResizeObserver(([entry]) => {
+  if (entry.contentRect.width === sheetWidth) return;
+  sheetWidth = entry.contentRect.width;
+  requestAnimationFrame(fitSums);
+}).observe($('slip'));
 
 async function copyText(text, button) {
   const was = (button.dataset.label ??= button.textContent); // the label of the first click, not "Copied"

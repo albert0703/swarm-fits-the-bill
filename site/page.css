@@ -4,90 +4,79 @@
 .give { display: flex; flex-wrap: wrap; gap: 10px; margin: 22px 0 16px; }
 .give input:focus-visible + label { outline: 3px solid var(--new); outline-offset: 3px; }
 
-/* The first block: the page's first window, so with less room above it than the section below has. The controls and
-   the five switches stand first and the bill under them, its sum the largest figure. */
+/* The first block: the page's first window, so with less room above it than the section below has. The pay, the job and
+   the five switches under one another at the left, the bill at the right, its sum in the largest figures. */
 #bill { padding-top: clamp(10px, 1.4vw, 20px); }
-#bill .head { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 8px 40px; align-items: center; }
-#bill h1 { font-size: clamp(36px, 4.2vw, 56px); }
-#bill .lead { font-size: 16px; line-height: 1.45; max-width: none; }
-.order { margin-top: 12px; }
-.jobs { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 5fr) auto; gap: 8px 40px; align-items: start; }
+#bill h1 { font-size: clamp(36px, 4.2vw, 56px); margin-bottom: 18px; }
+.till { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 28px 48px; align-items: start; }
+.order { display: grid; gap: 16px; }
 .field { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 12px; }
-.field label { font-weight: 600; font-size: 15px; }
-.field output { font: 700 25px/1 var(--sign); font-stretch: 75%; text-align: right; }
-.field small { grid-column: 1 / -1; font-size: 12.5px; line-height: 1.35; color: var(--ink-2); }
+.field label { font-weight: 600; }
+.field output { font: 700 29px/1 var(--sign); font-stretch: 75%; text-align: right; }
 .field input[type="range"] { grid-column: 1 / -1; }
 #work { width: 5.5em; font: 700 21px/1 var(--sign); font-stretch: 75%; text-align: right; padding: 3px 6px; border: 1px solid var(--rule-2); border-radius: 4px; background: var(--paper); color: inherit; }
-.there { display: inline-flex; align-items: center; gap: 9px; font-weight: 600; font-size: 15px; cursor: pointer; padding-top: 16px; }
+.there { display: flex; align-items: center; gap: 9px; font-weight: 600; cursor: pointer; }
 .there input { width: 20px; height: 20px; accent-color: var(--new); margin: 0; }
 
-.designs { border: 0; margin: 6px 0 0; padding: 0; min-width: 0; }
-.designs legend { font-weight: 600; padding: 0; }
-.designs .note { font-size: 12.5px; margin: 0 0 6px; max-width: none; }
-.web { position: relative; }
-#designs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0 14px; }
-.design { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 0 9px; align-content: start; padding-top: 7px; border-top: 1px solid var(--rule); cursor: pointer; }
-.design b { font-weight: 600; font-size: 13.5px; line-height: 1.25; }
-.design input { appearance: none; -webkit-appearance: none; width: 36px; height: 21px; margin: 1px 0 0; border-radius: 4px; background: var(--hist-off); border: 1px solid var(--rule-2); position: relative; cursor: pointer; transition: background .15s; }
-.design input::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 15px; border-radius: 2px; background: var(--paper); box-shadow: 0 0 0 1px var(--rule-2); transition: transform .15s; }
+.designs { border: 0; margin: 4px 0 0; padding: 0; min-width: 0; }
+.designs legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
+.web { position: relative; padding-right: 86px; }
+.design { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 0 14px; align-items: center; padding: 11px 0; border-top: 1px solid var(--rule); cursor: pointer; }
+.design b { font-weight: 600; line-height: 1.3; }
+.design input { appearance: none; -webkit-appearance: none; width: 42px; height: 24px; margin: 0; border-radius: 4px; background: var(--hist-off); border: 1px solid var(--rule-2); position: relative; cursor: pointer; transition: background .15s; }
+.design input::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 18px; border-radius: 2px; background: var(--paper); box-shadow: 0 0 0 1px var(--rule-2); transition: transform .15s; }
 .design input:checked { background: var(--new); border-color: var(--new); }
-.design input:checked::after { transform: translateX(15px); }
+.design input:checked::after { transform: translateX(20px); }
+/* A design that is out is struck through; one that loses with another out is underlined as its arc is drawn. */
 .design.out b { text-decoration: line-through; text-decoration-color: var(--new); text-decoration-thickness: 2px; color: var(--ink-2); }
-.lines, .design .loses { grid-column: 1 / -1; }
-.lines { display: block; margin-top: 4px; font: 12.5px/1.35 var(--till); font-variant-numeric: tabular-nums; }
-.lines > span { display: flex; justify-content: space-between; gap: 8px; }
-.lines i { font-style: normal; color: var(--ink-2); }
-.lines em { font-style: normal; white-space: nowrap; }
-.design .loses { display: block; font-size: 12.5px; line-height: 1.35; }
-.design .loses span { display: block; margin-top: 4px; padding-left: 8px; border-left: 3px solid var(--new); font-weight: 600; }
-.design .loses .you { border-left-color: var(--you); }
-#links { display: block; width: 100%; height: 30px; }
-#links path { fill: none; stroke: var(--ink-2); stroke-width: 1.5; }
+.design.weak b { text-decoration: underline dashed var(--new); text-decoration-thickness: 2px; text-underline-offset: 5px; }
+#links { position: absolute; right: 0; top: 0; width: 76px; height: 100%; }
+#links path { fill: none; stroke: var(--ink-2); stroke-width: 2; }
 #links circle { fill: var(--ink-2); }
 #links .broken { stroke: var(--new); stroke-dasharray: 3 6; } #links circle.broken { fill: var(--new); stroke: none; }
 #links .gone { opacity: .25; }
-.loss { margin: 2px 0 0; font-size: 14px; color: var(--ink-2); }
-.loss.on { font: 700 20px/1.15 var(--sign); font-stretch: 75%; color: var(--ink); text-wrap: balance; }
+.loss { margin: 0; padding-top: 14px; border-top: 1px solid var(--rule); font-size: 15px; color: var(--ink-2); }
+.loss.on { font: 700 27px/1.08 var(--sign); font-stretch: 75%; color: var(--ink); text-wrap: balance; }
 
-.till { display: grid; grid-template-columns: minmax(0, 8fr) minmax(0, 4fr); gap: 20px 36px; margin-top: 10px; align-items: start; }
-#slip.receipt { padding: 14px 22px 26px; }
-.receipt .title { font-size: 28px; margin: 0; text-align: center; }
-.receipt .at { margin: 0 auto 4px; text-align: center; text-wrap: balance; font-size: 12px; line-height: 1.4; color: var(--ink-2); }
+/* The bill sticks near the window's top until the row it shares with the switches ends. Where its column is narrow its
+   rows are laid out by the container rule below. */
+.slip { container-type: inline-size; position: sticky; top: 24px; }
+#slip.receipt { padding: 20px 18px 32px; }
+.receipt .title { font-size: 34px; margin: 0 0 8px; text-align: center; }
 .receipt table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .receipt thead td { width: 29%; }
-.receipt th, .receipt td { padding: 3px 0 3px 10px; text-align: right; font-weight: 400; vertical-align: baseline; }
-.receipt tbody th { text-align: left; padding-left: 0; line-height: 1.25; }
-.receipt th small { display: block; font-size: 11.5px; color: var(--ink-2); line-height: 1.2; }
-.receipt thead th { color: var(--ink); font-size: 14px; font-weight: 700; line-height: 1.2; vertical-align: bottom; padding-bottom: 4px; }
-.receipt thead th small { font-weight: 400; }
+.receipt th, .receipt td { padding: 6px 0 6px 8px; text-align: right; font-weight: 400; vertical-align: baseline; }
+.receipt tbody th { text-align: left; padding-left: 0; line-height: 1.3; }
+.receipt th small { display: block; font-size: 12px; color: var(--ink-2); line-height: 1.25; }
+.receipt thead th { color: var(--ink); font-size: 14px; font-weight: 700; line-height: 1.2; vertical-align: bottom; }
 .receipt tbody { border-top: 2px dashed var(--rule-2); }
-.receipt .sum td { font: 700 clamp(28px, 3.1vw, 40px)/1.05 var(--sign); font-stretch: 75%; white-space: nowrap; }
-.receipt .sum > * { padding-top: 7px; padding-bottom: 7px; }
+.receipt .sum td { font: 700 48px/1.05 var(--sign); font-stretch: 75%; white-space: nowrap; }
+.receipt .sum > * { padding-top: 14px; padding-bottom: 14px; }
 .receipt tbody td.none, .receipt tbody .sum td.none { font: 11.5px/1.25 var(--text); color: var(--ink-2); white-space: normal; }
 .receipt [data-setup="skill"] { background: color-mix(in srgb, var(--new) 10%, transparent); }
-.verdict { font-size: 30px; margin: 0; }
-.verdict-more { margin: 10px 0 0; font-size: 15px; line-height: 1.45; }
-#slip-note { margin: 12px 0 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); }
+#counted { margin-top: 4px; padding-top: 10px; border-top: 2px dashed var(--rule-2); font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+#counted summary { cursor: pointer; }
+#counted summary:hover { color: var(--new-ink); }
+#counted p { margin: 8px 0 0; }
+#slip-note { margin: 8px 0 0; padding-left: 18px; }
 #slip-note:empty { display: none; }
-.says .at { margin: 12px 0 0; font-size: 12px; line-height: 1.4; color: var(--ink-2); }
-.copyrow { margin: 12px 0 0; }
-/* Two bars per result: no skill above, this skill below. */
-.pair { padding-top: 14px; display: grid; gap: 7px; font-size: 13px; color: var(--ink-2); }
-.pair div { display: grid; grid-template-columns: 128px 1fr; align-items: center; }
-.pair b { display: grid; gap: 2px; }
-.pair i { height: 8px; min-width: 2px; border-radius: 0 3px 3px 0; background: var(--hist); }
-.pair .was, .pairkey .was { background: var(--rule-2); }
-.pair .you, .pairkey .you { background: var(--you); }
-.pairkey { margin: 8px 0 0; font-size: 12px; color: var(--ink-2); }
-.pairkey i { display: inline-block; width: 11px; height: 11px; margin: 0 5px 0 0; border-radius: 2px; background: var(--hist); } .pairkey i + i { margin-left: 9px; }
+.copyrow { text-align: center; margin: 14px 0 0; }
 
-.how { margin-top: 12px; border-top: 1px solid var(--rule); }
+.how { margin-top: 28px; border-top: 1px solid var(--rule); }
 .how + .how { margin-top: 0; border-bottom: 1px solid var(--rule); }
-.how summary { cursor: pointer; padding: 11px 0; font-weight: 600; }
+.how summary { cursor: pointer; padding: 13px 0; font-weight: 600; }
 .how summary:hover { color: var(--new-ink); }
 #whys { padding-bottom: 16px; max-width: 62em; }
 #whys h4 { margin: 14px 0 4px; font-size: 16px; }
 #whys p { margin: 0 0 6px; font-size: 14px; color: var(--ink-2); }
+/* A switch's line: the five figures its design moves, side by side. */
+#whys .lines { display: flex; flex-wrap: wrap; gap: 0 18px; color: var(--ink); font: 13px/1.6 var(--till); font-variant-numeric: tabular-nums; }
+.lines span { display: inline-flex; gap: 6px; }
+.lines i { font-style: normal; color: var(--ink-2); }
+.lines em { font-style: normal; white-space: nowrap; }
+#whys .loses:empty { display: none; }
+#whys .loses span { display: block; margin-top: 4px; padding-left: 8px; border-left: 3px solid var(--new); color: var(--ink); font-weight: 600; }
+#whys .loses .you { border-left-color: var(--you); }
 .ask { width: 100%; border-collapse: collapse; margin: 10px 0 18px; }
 .ask th { font-weight: 400; font-size: 13px; line-height: 1.25; color: var(--ink-2); text-align: left; padding-bottom: 8px; vertical-align: bottom; } .ask th:nth-child(2) { text-align: right; padding-inline: 16px; }
 .ask td { padding: 11px 0; border-top: 1px solid var(--rule); vertical-align: baseline; }
@@ -136,16 +125,23 @@ body[data-loading] #replay { opacity: .45; }
 @media (hover: none) and (pointer: coarse) { .phone { display: block; } }
 #drop { position: fixed; inset: 0; z-index: 10; background: color-mix(in srgb, var(--new) 92%, transparent); color: var(--on-new); display: grid; place-items: center; font-size: clamp(60px, 12vw, 170px); pointer-events: none; }
 
+/* A narrow bill: a row's name stands over its four figures. */
+@container (max-width: 560px) {
+  #slip.receipt { padding: 14px 8px 26px; }
+  .receipt table, .receipt thead, .receipt tbody { display: block; }
+  .receipt tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 4px; }
+  .receipt thead td { display: none; }
+  .receipt tbody th { grid-column: 1 / -1; padding-top: 8px; }
+  .receipt th, .receipt td { padding-left: 2px; }
+  .receipt thead th { font-size: 12.5px; }
+  .receipt .sum td { font-size: 36px; }
+}
+
 @media (max-width: 860px) {
-  .head, .till, #bill .head { grid-template-columns: minmax(0, 1fr); }
-  .jobs { grid-template-columns: minmax(0, 1fr); }
-  .there { padding-top: 0; }
-  /* The switches under one another, the arcs at their right. */
+  .head, .till { grid-template-columns: minmax(0, 1fr); }
+  .slip { position: static; }
   .web { padding-right: 46px; }
-  #designs { grid-template-columns: minmax(0, 1fr); }
-  #links { position: absolute; right: 0; top: 0; width: 42px; height: 100%; }
-  .lines { display: flex; flex-wrap: wrap; gap: 0 14px; }
-  .lines > span { gap: 5px; }
+  #links { width: 42px; }
   /* On a phone the replay stands right under its heading, and the lead with the two buttons under the replay. */
   #log .wrap { display: flex; flex-direction: column; }
   #log .head { display: contents; }
@@ -160,27 +156,17 @@ body[data-loading] #replay { opacity: .45; }
 @media (max-width: 640px) {
   .field output { font-size: 24px; }
   #bill h1 { font-size: 34px; }
-  #bill .lead { font-size: 14px; }
-  /* The bill's row names stand over their four figures. */
-  #slip.receipt { padding: 12px 8px 24px; }
-  .receipt table, .receipt thead, .receipt tbody { display: block; }
-  .receipt tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 4px; }
-  .receipt thead td { display: none; }
-  .receipt tbody th { grid-column: 1 / -1; padding-top: 6px; }
-  .receipt th, .receipt td { padding-left: 2px; }
-  .receipt thead th { font-size: 12.5px; }
-  .receipt thead th small { font-size: 10.5px; }
-  .receipt .sum td { font-size: 24px; }
-  .verdict { font-size: 24px; }
-  .loss.on { font-size: 18px; }
+  .loss.on { font-size: 22px; }
   .replay { padding: 16px 14px 18px; margin-inline: -8px; }
   .check { min-height: 40px; }
   .ask td:last-child { width: 36%; font-size: 19px; } .ask td:nth-child(2) { padding-inline: 8px; }
 }
+/* The narrowest phones: the pay and the job are set no larger than the size a long bill's sums are shrunk to there. */
+@media (max-width: 360px) { .field output, #work { font-size: 20px; } }
 
 /* In forced colours a mark that says something by its colour alone keeps it; a switch uses the system's. */
 @media (forced-colors: active) {
-  .pair i, .pairkey i, #links, .loses span { forced-color-adjust: none; }
+  #links, .loses span { forced-color-adjust: none; }
   .loses span { color: CanvasText; }
   .design input { border-color: CanvasText; } .design input::after { background: CanvasText; }
   .design input:checked { background: Highlight; } .design input:checked::after { background: HighlightText; }
