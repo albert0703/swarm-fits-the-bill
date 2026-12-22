@@ -442,13 +442,13 @@ function drawHow(R, a, w) {
   const once = ' (counted once, without the history sent again)';
   if (!figures) $('r-how-text').replaceChildren('The job in it: ', ...jobSays(R, w, once), `; ${calls}.`);
   else {
-    // The smallest job the calculation ran with the person there, or away.
-    const from = Math.min(...Object.values(S.R_JOBS).filter((job) => job.there === R.there).map((job) => job.work));
-    // The jobs it ran with the person there and away differ, and it has runs of one session at other sizes, so the
-    // sentence says which jobs it means.
-    const ranWhere = `the jobs the calculation ran with ${w.you} ${R.there ? 'there' : 'away'}`;
-    const mark = R.mark === 'above' ? ` This job is larger than ${ranWhere}: its figures take the largest job's per 1M of work.`
-      : R.mark === 'below' ? ` This job is smaller than ${ranWhere} (from ${from}M): its figures extend the ${from}M job's and are no figure of a run.` : '';
+    // The sizes of the jobs the calculation ran with the person there, or away: the two kinds differ, so the sentence
+    // says which jobs it means. A job under or over them has the nearest job's figures per 1M of work and, beside
+    // them, figures worked out at its own size (calc-core.mjs sumsOf), so the sentence says both.
+    const sizes = Object.values(S.R_JOBS).filter((job) => job.there === R.there).map((job) => job.work);
+    const outside = (than, named, size, way) => ` This job is ${than} than the jobs the calculation ran with ${w.you} ${R.there ? 'there' : 'away'} (${named} ${size}M). Each large figure above rests in part on the ${size}M job's figures, scaled ${way} to this job's size, and in part on figures worked out at this job's size.`;
+    const mark = R.mark === 'above' ? outside('larger', 'up to', Math.max(...sizes), 'up')
+      : R.mark === 'below' ? outside('smaller', 'from', Math.min(...sizes), 'down') : '';
     $('r-how-text').replaceChildren(`How this is counted.${mark} `
       + `As it ran: ${priced(a) ? 'the dollars of tokens and the clock are' : 'the clock is'} the log's own (${calls}). The job in it: `, ...jobSays(R, w, once),
     `. The other side is ${R.side === 'skill' ? 'the log\'s own figure' : `the log, held at ${k(LIMIT)},`} multiplied by the ratio of the calculation's two sides on a job of that size (the side that did not run over the side that did), with the five designs on. ${w.Your} time and the share right are the calculation's.`);
