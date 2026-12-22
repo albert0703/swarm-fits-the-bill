@@ -63,7 +63,7 @@
             <tr><th scope="row">Tokens, USD <small>at API list price</small></th><td data-setup="noskill" data-field="tokensUsd"></td><td data-setup="light" data-field="tokensUsd"></td><td data-setup="heavy" data-field="tokensUsd"></td><td data-setup="skill" data-field="tokensUsd"></td></tr>
             <tr><th scope="row">The job takes <small>from its start to its end</small></th><td data-setup="noskill" data-field="time"></td><td data-setup="light" data-field="time"></td><td data-setup="heavy" data-field="time"></td><td data-setup="skill" data-field="time"></td></tr>
             <tr><th scope="row">Your time</th><td data-setup="noskill" data-field="humanLoad"></td><td data-setup="light" data-field="humanLoad"></td><td data-setup="heavy" data-field="humanLoad"></td><td data-setup="skill" data-field="humanLoad"></td></tr>
-            <tr><th scope="row">Right at a check-in <small>the share right when you look, before you correct it</small></th><td data-setup="noskill" data-field="rightAtCheckin"></td><td data-setup="light" data-field="rightAtCheckin"></td><td data-setup="heavy" data-field="rightAtCheckin"></td><td data-setup="skill" data-field="rightAtCheckin"></td></tr>
+            <tr><th scope="row">Right at a check-in <small>a check-in is your look at the work: how much of the session’s content is right then, before you correct it</small></th><td data-setup="noskill" data-field="rightAtCheckin"></td><td data-setup="light" data-field="rightAtCheckin"></td><td data-setup="heavy" data-field="rightAtCheckin"></td><td data-setup="skill" data-field="rightAtCheckin"></td></tr>
           </tbody>
         </table>
       </div>
@@ -131,7 +131,7 @@
 </main>
 
 <footer><div class="wrap">
-  <p>List prices: <a href="https://platform.claude.com/docs/en/about-claude/pricing">Anthropic's price list</a>, read 2026-12-22. A Claude plan bills in another way; the tokens are the same. Fast mode, inference in one country and web searches cost extra and are not counted. “Right at a check-in” on the bill is the share of what you asked for that is still right when you look, before you correct it. It holds what a compaction lost since your last look; other wrong work stands in the tokens, done again.</p>
+  <p>List prices: <a href="https://platform.claude.com/docs/en/about-claude/pricing">Anthropic's price list</a>, read 2026-12-22. A Claude plan bills in another way; the tokens are the same. Fast mode, inference in one country and web searches cost extra and are not counted. A check-in is a look of yours at the work. “Right at a check-in” on the bill is how much of the session’s content is right at that look, before you correct it. The content is what the session holds of the work: what was asked, found, decided and shared. With nobody looking, a compaction keeps 85% of that content right, and the next compaction keeps 85% of what is left. The 85% is the author’s assumption, not a measured rate. What a plan file holds is read again after a compaction, so almost none of it is lost. While you are there, the page counts a look about once in 30 minutes of the sessions’ work; if you are away, you look when you come back. Work that is wrong for another reason is not in this share. It is in the bill as tokens, for doing it again.</p>
 </div></footer>
 <div id="drop" hidden><p class="sign">Drop the session</p></div>
 <script src="site.js"></script>

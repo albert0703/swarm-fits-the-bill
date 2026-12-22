@@ -29,7 +29,7 @@ const WHY = {
   selfManaging: 'The session routes the work to the right part by itself and gives a session what it needs. Without it you type a command for each stage, and the next stage waits for you.',
   compaction: 'A compaction leaves the plan, the rules and the skill in their files and carries what is new. Without it the summary keeps a short, changed copy of them, and work goes on from that copy.',
   direction: 'The direction is settled with you and checked by a second agent before work is built on it. Without it agents can build on a wrong reading of you, and that work is done again.',
-  planFiles: 'The plan and spec are kept while the work goes on, so a session after a compaction reads them. Without them a compaction keeps part of what you asked for, and you find the rest missing when you next look.',
+  planFiles: 'The plan and spec are kept while the work goes on, so a session after a compaction reads them. Without them a compaction keeps only part of the session’s content (what was asked, found, decided and shared), and you find the rest lost or wrong when you next look.',
 };
 // The switches' arcs: a design leans on another when, with that one out, switching this one off moves the bill by less.
 // The page draws a link only where the function says so at the job on it; `text` is what goes, after the README.
@@ -48,7 +48,7 @@ const YOURS = {
   selfManaging: 'You type the command that starts each stage.',
   compaction: 'You give again what a compaction dropped.',
   direction: 'You correct work built on a wrong reading of you.',
-  planFiles: 'When you look, more of what you asked for is lost, and you correct it.',
+  planFiles: 'When you look, more of the session’s content is lost or wrong, and you correct it.',
 };
 
 const hash = location.hash.includes('&') ? new URLSearchParams(location.hash.slice(location.hash.indexOf('&') + 1)) : null;
