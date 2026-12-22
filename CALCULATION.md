@@ -1,6 +1,6 @@
 # The calculation
 
-The [README](README.md#the-cost-of-one-task)'s equation, with numbers in it. One script holds the numbers. It runs with Node.js (tried with Node 18 and Node 24) and installs nothing.
+The [README](README.md#the-cost-of-one-task)'s equation, with numbers in it. `calc-core.mjs` holds the numbers and `calculate.mjs` prints them. They run with Node.js (tried with Node 24) and install nothing.
 
 ```
 node calculate.mjs
@@ -43,7 +43,7 @@ How to read it:
 - **Tokens, USD** is the list price of the tokens the job runs: a reply sends the history of its session again, and that counts each time. Most of those tokens are history read from the cache, at a twentieth of the price of new text, so tokens and USD do not move together.
 - **The job takes** is the job's clock: the minutes of its sessions, their waits for you and your correcting minutes. **Your time** is the minutes the job takes of you, and **the bill** is the tokens' USD and those minutes at your pay. Your waiting is not priced.
 - **Your check-ins** are counted in the four setups alike: you look about once in 30 minutes of the sessions' work, and with you away your return is your look. At a look you answer, and you say again what the sessions have lost of what you gave the job. Work built on a lost part is done again, and the bill holds it.
-- **Right at a check-in** is the share of the work that is right when you look, before you correct it. It is not the share at the job's end: your last check-in corrects what is left. A compaction can lose a part of what a session needs, so the share falls with the compactions between two looks, and more with no plan files.
+- **Right at a check-in** is the share of what the sessions need that their compactions have not lost when you look, before you correct it; it takes off no wrong work of another kind. It is not the share at the job's end: your last check-in corrects what is left. A compaction can lose a part of what a session needs, so the share falls with the compactions between two looks, and more with no plan files.
 - The four columns come from one ledger of a job's terms and that one rule. "No skill" is this skill with its five designs off: one session does the whole job. The light and the heavy skill are guesses. The figures are worked out, not measured on a job, so the table shows how the terms trade, and is no benchmark.
 
 - **A, C and D** are the README's names for work done again: a miss inside one piece, work built on a wrong result, work built on a wrong reading of you. B, two pieces that do not fit, shows when they are joined, so there is no question to put to you before.
@@ -67,9 +67,7 @@ The README's table is a test of recall. For real work the logs here do not settl
 
 From the second row to the last the rate changes by a factor of 1.37, with 0.79 to 2.42 as its interval: no rise fits, and a doubling fits too. The low first row does not show that a small context is safer, since little of the checked text was written there. Counted per token of output the rise looks larger, 2.63 (1.74 to 4.09), but a session writes its product late in its run. With the faults whose passage was found, per new text written, it is 1.23 (0.78 to 1.89).
 
-So the four setups take no rise of faults with the context, neither from the README's table nor from these rows. A long session pays there for the history it sends again, and for what its compactions can lose.
-
-Claude Code compacts by itself at about 367k tokens on current models ([model configuration](https://code.claude.com/docs/en/model-config), read 2026-12-22, version 2.1.334; Anthropic can change it).
+So the four setups take no rise of faults with the context from the README's table or from these rows. They take an assumed one, not tested: 7.5% of what a session takes in while its context is past 250,000 tokens is done again, and 7.5% of what it takes in after its context's second compaction. A long session pays there for the history it sends again, and for what its compactions can lose.
 
 ## How a number was picked
 
@@ -101,7 +99,7 @@ A number stands here with its reason: what it is made of, or why it has its size
 |---|---|---|
 | A switch of context of the human | 7.5 minutes | A switch has two parts: getting into the job, which is reading what the session wrote while you were away and recalling where the job stands, and getting back into the work you left. The author puts his own at 5 to 10 minutes in one place and at about 20 in his notes. The script takes the middle of the lower one, so that the table leans less on this value; at 40 to 100 USD an hour the three answers below are the same with 20. `--switch` sets yours in parts 1 and 3; part 2 does not take it. An answer you give while you are there costs no switch, and one that interrupts you costs a whole one. |
 | An hour of the human's waiting | a quarter of the pay | While a build runs the human does other work, at a loss. Part 3 counts it; the bill of part 2 leaves your waiting out. |
-| What a compaction keeps of what you asked for | 85% in the chat, 99.9% with plan files | The next summary is written from the last one, so in the chat the loss adds up: 52.2% is left after 4 compactions and 3.9% after 20. 81% is published for real sessions (arXiv 2610.31778, section 4.2). With the plan and the spec kept up during the work, the session after a compaction reads them again. 99.9% comes from one event of a loss in the logs, marked there as not sure, read back through the same rule: a guess. None of the jobs counted here ran without plan files. |
+| What a compaction keeps of a session's content | 85% in the chat, 99.9% with plan files | 85% is the author's assumption on the content of a session. The next summary is written from the last one, so in the chat the loss adds up: 52.2% is left after 4 compactions and 3.9% after 20. What is published for real sessions is another share: of the constraints the users gave before a compaction, 81% were kept (arXiv 2610.31778, section 4.2). With the plan and the spec kept up during the work, the session after a compaction reads them again. 99.9% comes from one event of a loss in the logs, marked there as not sure, read back through the same rule: a guess. None of the jobs counted here ran without plan files. |
 
 **The ledger**
 
@@ -164,8 +162,8 @@ The readers counted what a log shows: a detail settled inside a script, and name
 ## What is not in it
 
 - A fault that no check finds, and that ships, is not counted: the four setups take it that your last check-in corrects what is left.
-- The values come from three jobs of one person on one harness: texts, models and scripts for this repository, reviewed hard. A job of yours has its own rates.
+- The counted values come from three jobs of one person on one harness: texts, models and scripts for this repository, reviewed hard. Part 2 rests in part on assumed values. A job of yours has its own rates.
 - The price of a token is the list price. On a subscription plan what runs out is the plan's limit.
-- A cache that ran out during a pause: the history is then stored again at the price of new text. The prices per model hold the pauses of the three jobs, and the plain job is given the same.
-- The hours the agents run are printed and are not priced.
-- Some parts have no figure here, or a thin one. What plan files keep through a compaction rests on one event of the logs, marked there as not sure; the logs hold no job without them. Design 3 keeps a shortened copy of your rules out of the summary; the logs hold no count of the faults such a copy makes, and switching design 3 off leaves "Right at a check-in" at 99.96% at 5M with you there. Design 2 also gives a session the context and warnings it needs when it needs them, and no log says what it would have done without. The Haiku check of design 4 is newer than the logs, so no figure holds a stop of it. Later work built on a wrong result, and a choice that pieces share, have no term of their own in the ledger, and the main session's own bill is in it only in part.
+- A cache that ran out during a pause: the history is then stored again at the price of new text. The prices per model, which parts 1 and 3 use, hold the pauses of the three jobs. Part 2 counts it for a later run of a piece, not in a job that one session does, and does not count a session's history written again after a pause of yours.
+- The hours the job takes are printed and are not priced; the bill prices your own minutes.
+- Some parts have no figure here, or a thin one. What plan files keep through a compaction rests on one event of the logs, marked there as not sure; the logs hold no job without them. Design 3 keeps a shortened copy of your rules out of the summary; the logs hold no count of the faults such a copy makes, and switching design 3 off leaves "Right at a check-in" at 99.96% at 5M with you there. Design 2 also gives a session the context and warnings it needs when it needs them, and no log says what it would have done without. The Haiku check of design 4 is not built, so no figure holds a stop of it. Later work built on a wrong result, and a choice that pieces share, have no term of their own in the ledger, and the main session's own bill is in it only in part.

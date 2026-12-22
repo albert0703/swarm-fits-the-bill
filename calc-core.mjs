@@ -61,7 +61,7 @@ export const GUESS = {
   SWITCH: 7.5,                                  // minutes lost to a switch of context of the human; --switch replaces it
   WAIT: 0.25,                                   // an hour of the human's waiting, as a share of the pay
   SHARE: { opus: 0.780, fable: 0.115, sonnet: 0.105 }, // share of the tokens per model, counted in the three jobs
-  KEEP: 0.85,                                   // the share of what the human asked for that a compaction keeps in the chat; 0.81 is published (arXiv 2610.31778, section 4.2)
+  KEEP: 0.85,                                   // the author's assumption: the share of a session's content that a compaction keeps in the chat. Another share, 0.81, is published for the users' constraints (arXiv 2610.31778, section 4.2)
 };
 
 // USD per million tokens run at the jobs' mix, per model.
