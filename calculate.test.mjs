@@ -33,7 +33,7 @@ const PROMPT = 'Your pay, USD an hour [40]: ';
 const BAD_LINE = 'A number above 0, please.';
 const SETUP_IDS = ['noskill', 'light', 'heavy', 'skill'];
 const SETUP_NAMES = ['No skill', 'Light skill', 'Heavy skill', 'This skill'];
-const SETUP_KEYS = ['work', 'reviews', 'redo', 'tokens', 'tokensUsd', 'humanMinutes', 'humanUsd', 'bill', 'ratio', 'runMinutes', 'time', 'humanLoad', 'accuracy', 'redoRate', 'tokensAsRight'];
+const SETUP_KEYS = ['work', 'reviews', 'redo', 'tokens', 'tokensUsd', 'humanMinutes', 'humanUsd', 'bill', 'ratio', 'runMinutes', 'time', 'humanLoad', 'accuracy', 'held', 'redoRate', 'tokensAsRight'];
 
 // ---- model begin: the formula --------------------------------------------------------------------------------------------
 
@@ -75,6 +75,16 @@ const usdPerToken = (s, history) => {
 };
 const REDONE = (1 + REVIEWS / PIECES * REVIEW_SIZE) / (1 - (552.62 + 52.64 + 348.42 + 136.76 + 20.25) / WORK_TOKENS - 1.04 / JOB_TOKENS); // a token of redone work, with its reviews and its own redo
 const NO_REVIEW = PIECES / (PIECES - REVIEWS);       // all the pieces, per piece that had no review in the jobs
+const KEEP = 0.85;                                   // of what the user asked for, the share a compaction keeps in the chat
+const MAIN_COMPACTIONS = 72 / 105.45;                // the compactions of the main sessions per million tokens of content
+const IN_FILES = 71 / 90;                            // of what the user asked for, the share the plan and spec files held
+/** The share of what the user asked for that is still held, as a mean over a job with k compactions: what each one leaves, added one by one. */
+function heldShare(k, files) {
+  let chat = 0;
+  if (Number.isFinite(k)) for (let i = 0; i < k; i++) chat += KEEP ** i * Math.min(1, k - i); // a job with no end holds nothing in the chat
+  const inChat = k > 0 ? chat / k : 1;
+  return files ? IN_FILES + (1 - IN_FILES) * inChat : inChat;
+}
 const SKILL = {
   reviews: REVIEWS / PIECES, reviewSize: REVIEW_SIZE, text: 38, again: AGAIN, plan: PLAN, context: 171, full: 261, compactions: 162 / 74.69, drift: 1.04 / 162,
   atOnce: 7.53, sonnet: 0.105, A: 78, B: 9, C: 15, D: 6, errs: 1, interactions: 7 / 212, steering: 4 / 212, questions: 53 / 212, perSitting: 64 / 6,
@@ -144,7 +154,10 @@ function model({ W = 1000, pay = 40, price = PRICE, sw = SWITCH, set = {}, flaw 
     const humanMinutes = flaw.noFloor ? capRun : Math.max(sw + ANSWER_MIN, capRun);
     const tokensUsd = price * usdPerToken(s, history) / usdPerToken(SKILL, 1) * tokens;
     const humanUsd = pay * humanMinutes / 60;
-    setups[id] = { work, reviews, redo, tokens, tokensUsd, humanMinutes, humanUsd, bill: tokensUsd + humanUsd, ratio: 0, runMinutes, time, humanLoad: humanMinutes, accuracy: 1 - left(s), redoRate: rate, tokensAsRight, usdAsRight: tokensUsd / tokens * tokensAsRight };
+    // what the user asked for is held by the main session where agents run side by side, else by the chat the work is done in
+    const content = tokens / (RUN * (history + summaryShare(s)) / (1 + summaryShare(SKILL)));
+    const held = heldShare(content * (s.atOnce > 1 ? MAIN_COMPACTIONS : s.compactions), s.plan > 0);
+    setups[id] = { work, reviews, redo, tokens, tokensUsd, humanMinutes, humanUsd, bill: tokensUsd + humanUsd, ratio: 0, runMinutes, time, humanLoad: humanMinutes, accuracy: held * (1 - left(s)), held, redoRate: rate,tokensAsRight, usdAsRight: tokensUsd / tokens * tokensAsRight };
   }
   for (const id of SETUP_IDS) setups[id].ratio = setups[id].bill / setups.skill.bill;
   const hourTokens = pay / price;

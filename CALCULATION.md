@@ -25,7 +25,7 @@ The equation in USD: your pay 40 USD an hour, a token 0.690 USD per million.
    Your time, USD                      1,061           572           602          206
    The bill, USD                       2,860         2,533         7,222        2,468
    Against this skill                  x1.16         x1.03         x2.93        x1.00
-   Right in the result                   58%           63%          100%          79%
+   Right in the result                    2%            2%           80%          64%
    The job takes                       123 h         107 h          38 h         13 h
 
 3. When a question to you pays
@@ -44,7 +44,7 @@ How to read it:
 
 - **Work** is the base work and what splitting it adds: the history sent again, files read again, plan files. Reviews and work done again stand in rows of their own.
 - **Tokens** are the tokens a job runs: a reply sends the history of its session again, and that counts each time. **USD** is their list price. The two do not move together: most of the tokens are history read from the cache, at a twentieth of the price of new text.
-- **Right in the result** is the share of the work that is not wrong when the job ends. The faults a job makes are what reviewers find here when they look at a piece, taken over all the pieces; the ones a setup does not find are still in its result. 100% means that a reviewer finds no more, and it is no benchmark score of a model.
+- **Right in the result** is the share of the work that is not wrong when the job ends. The faults a job makes are what reviewers find here when they look at a piece, taken over all the pieces; the ones a setup does not find are still in its result. 100% means that a reviewer finds no more, and it is no benchmark score of a model. It is multiplied by the share of what you asked for that the session still has when it does the work: a compaction keeps a part of what the chat held, and the plan files are read again as they are. So it falls as the job grows, and most with no plan files. The row "What a compaction keeps of what you asked for" has the two shares.
 - The column "This skill" is counted in the logs of three jobs. "No skill" rests on counted sessions and on the guesses listed [below](#how-a-number-was-picked), and the two columns between them are guesses. So the table shows how the terms trade, and is no benchmark.
 
 - **A, C and D** are the README's names for work done again: a miss inside one piece, work built on a wrong result, work built on a wrong reading of you. B, two pieces that do not fit, shows when they are joined, so there is no question to put to you before.
@@ -105,8 +105,8 @@ A number stands here with its reason: what it is made of, or why it has its size
 | What a compaction writes | 4k tokens | The summary, from a reply that reads the whole history once more. The logs do not list that reply, so it is added here, for each setup alike: 265k tokens a compaction for this skill, 371k with no skill. |
 | What a plain compaction loses | in 45% of them, 0.275M tokens of work | A plain summary holds a short copy of the plan, the rules and the prompt, and a session acts on the copy. The jobs ran with this skill's compaction, so the logs hold no count of the plain one. |
 | Wrong readings found late with no direction check | 16, in place of 6 | Nothing is put to you before the work, so each of the 16 is built on. The logs hold no large job without this skill. At 40 USD an hour the bill of "No skill" is under this skill's when that count is 11 or fewer. A late one is given the size counted here, where several sessions ran: a session of your own runs 27M tokens before you read its result, and a late one costs 23M. |
-| How much more often a session errs over 300k | x1.02 for sessions that run to 367k, x1.23 to 967k | Up to 300k the logs give the level and do not settle a rise: between 138k and 251k of context the tokens done again per token of work change by a factor of 1.37, with 0.79 to 2.42 as its 95% interval, so no rise fits and a doubling does too. The level is held flat there. Over 300k the logs give no rate. There the rise is the one of the README's table, a test score and no count of real work: its share of wrong answers against the one at 300k, on what a session writes over 300k alone. The result of "No skill" is then right to 58% at 367k and 49% at 967k; with half the rise 58% and 54%, with twice 57% and 39%. So it says little about Claude Code as it comes, and it decides that the longest sessions do not come out best. |
-| What is lost with no plan file | sessions read x2 as often what another one has read; 50% of what this skill's compaction keeps | The next session finds out again what is done, and the summary has no file to leave the plan to. No job here ran without plan files. |
+| How much more often a session errs over 300k | x1.02 for sessions that run to 367k, x1.23 to 967k | Up to 300k the logs give the level and do not settle a rise: between 138k and 251k of context the tokens done again per token of work change by a factor of 1.37, with 0.79 to 2.42 as its 95% interval, so no rise fits and a doubling does too. The level is held flat there. Over 300k the logs give no rate. There the rise is the one of the README's table, a test score and no count of real work: its share of wrong answers against the one at 300k, on what a session writes over 300k alone. The work of "No skill" is then right to 58% at 367k and 49% at 967k, before what its compactions lose of what you asked for; with half the rise 58% and 54%, with twice 57% and 39%. So it says little about Claude Code as it comes, and it decides that the work of the longest sessions does not come out best. |
+| What a compaction keeps of what you asked for | 85% in the chat, 78.9% in the plan files | The next summary is written from the last one, so in the chat the loss adds up: 52.2% is left after 4 compactions and 3.9% after 20. 81% is published for real sessions (arXiv 2610.31778, section 4.2). The plan files are read again as they are: 71 of 90 points that the author made in two of the jobs stood in them. None of the jobs counted here ran without plan files. |
 | Your messages to a session of your own | 2, in one sitting | A request, and a read of what came back. With 1 the bill of "No skill" at 40 USD an hour is 2,646 USD, with 3 it is 3,074, against 2,860 with 2 and 2,468 for this skill. |
 
 **The four setups**
@@ -163,14 +163,14 @@ Why the guesses differ:
 
 Change a value and run it again: `--set` changes one value of one setup, and `node calculate.mjs --help` lists the names.
 
-- **Against no skill, the bill:** the guess that, with nothing put to you before the work, each of the 16 wrong readings of you is found late. With 11 in place of 16 the two bills are about level at 40 USD an hour; with fewer, no skill is the lower one, for a result that is right to 58% in place of 79%:
+- **Against no skill, the bill:** the guess that, with nothing put to you before the work, each of the 16 wrong readings of you is found late. With 11 in place of 16 the two bills are about level at 40 USD an hour; with fewer, no skill is the lower one, for a result that is right to 2% in place of 64%:
 
   ```
   node calculate.mjs --pay 40 --set noskill.D=11
   ```
 
 - **Against no skill, the USD of the tokens alone:** no skill is the cheaper one, also with all 16 late. What this skill saves on the bill is your time. For its tokens you get the result sooner, and more of it is right.
-- **Against a light skill:** its column is guesses. Under 33 USD an hour its bill is the lower one, for a result that is right to 63% in place of 79%.
+- **Against a light skill:** its column is guesses. Under 33 USD an hour its bill is the lower one, for a result that is right to 2% in place of 64%.
 - **Against a heavy skill:** what two reviewers on a piece cost. It has the fewest faults that later work was built on, and it runs three times the tokens.
 - **Your pay:** under 22 USD an hour no skill has the lower bill, since what this skill saves is mostly your time. `node calculate.mjs --by pay` prints the bill from 30 to 100 USD an hour.
 
@@ -187,4 +187,4 @@ The readers counted what a log shows: a detail settled inside a script, and name
 - The price of a token is the list price. On a subscription plan what runs out is the plan's limit.
 - A cache that ran out during a pause: the history is then stored again at the price of new text. The prices per model hold the pauses of the three jobs, and the plain job is given the same.
 - The hours the agents run are printed and are not priced.
-- Four parts of the README's designs have no figure here. Design 5 lets you align once, in the plan, and the next session or one after a compaction goes on from the file without asking you again; the logs hold no job without it, so the table of the four setups has your time in keeping the plan and not the time it saves you. Design 3 keeps a shortened copy of your rules out of the summary; the logs hold no count of the faults such a copy makes, so "Right in the result" holds none of them. Design 2 also gives a session the context and warnings it needs when it needs them, and no log says what it would have done without. The Haiku check of design 4 is newer than the logs, so no figure holds a stop of it.
+- Four parts of the README's designs have no figure here. Design 5 keeps what you asked for in the plan files, so the next session or one after a compaction goes on from the file without asking you again. "Right in the result" counts what a compaction loses without the files; the logs hold no job without them, so the bill has your time in keeping the plan and not the tokens and hours the plan saves you. Design 3 keeps a shortened copy of your rules out of the summary; the logs hold no count of the faults such a copy makes, so "Right in the result" holds none of them. Design 2 also gives a session the context and warnings it needs when it needs them, and no log says what it would have done without. The Haiku check of design 4 is newer than the logs, so no figure holds a stop of it.

@@ -64,7 +64,8 @@ Token price **11% lower**; time lower; human load lower; accuracy higher.
 Token price **40% lower**; human load higher; accuracy higher.
 
 **5. Work with plan files.** An orchestrator session actively maintains the plan and spec during its work, instead of guessing it at the start without the facts, or writing it at the end from memory when a long context has dropped its accuracy. So work is dispatched and handed off cleanly to subagent or recover after compact.
-Token price and time being calculated; human load lower; accuracy higher.
+Token price **31% lower**; time **33% lower**; human load **27% lower**; accuracy higher: **70%** of what you asked for comes out right instead of **35%**.
+This sets a job of 5M tokens of content against the same job with no plan files and a normal compaction, until nothing you asked for is lost. Its first bill is 7% higher. At 25M it is 64% instead of 8%.
 
 ## Install
 
