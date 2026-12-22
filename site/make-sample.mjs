@@ -7,17 +7,19 @@
 //   - 20 replies or more,
 //   - a compaction that came by itself,
 //   - a model of the price list on each reply, the replies of its agents counted.
-// Not in the set: a log changed in the last 60 minutes (a session that still runs), and a session whose sample file would
-// pass 300 KB.
+// Not in the set: a log changed in the 60 minutes before the draw, or after its time (a session that still runs), a log
+// whose main session starts after the draw, and a session whose sample file would pass 300 KB.
 // The draw: seed 20261222, one session of the set, taken in the order of the sessions' starts, by the generator below.
-// The same logs and seed give the same pick.
+// The same logs, seed and time of the draw give the same pick.
 //
-// The sample file holds token counts, times in milliseconds counted from the start of the session, model names, and for
-// each compaction whether it came by itself. It holds no text, id, path or clock time of the log.
+// The sample file holds token counts, times in milliseconds counted from the start of the session, model names, for
+// each compaction whether it came by itself, and for each agent call whether it names its log and whether it is of a type
+// of this plugin. It holds no text, id, path or clock time of the log.
 //
-//   node site/make-sample.mjs --logs <folder> [--seed <n>] [--report <file>]
+//   node site/make-sample.mjs --logs <folder> [--seed <n>] [--at <ISO time>] [--report <file>]
 //
 // --logs is the projects folder of Claude Code (~/.claude/projects); an agent's log lies under <session>/subagents there.
+// --at is the time the draw is made at, in place of the clock; without it, now. The two rules of the draw's time read it.
 // --report also writes what the draw saw and picked. It names sessions and project folders: keep it out of a repository.
 
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -82,7 +84,7 @@ function sampleText({ main, agents }) {
   const one = (s) => `session(${num(s.start)}, ${num(s.end)}, ${[
     list(s.calls.map((c) => `[${[num(c.t), models.indexOf(c.model), num(c.fresh), num(c.cacheWrite), num(c.cacheWrite1h), num(c.cacheRead), num(c.output)]}]`), 4),
     list(s.compactions.map((c) => `[${num(c.t)},${num(c.before)},${num(c.after)},${word(c.trigger)}]`), 4),
-    list(s.agentCalls.map((c) => `[${num(c.t)},${word(c.agentId)}]`), 8),
+    list(s.agentCalls.map((c) => `[${num(c.t)},${word(c.agentId)},${word(c.own)}]`), 8),
     list(s.humanMessages.map((m) => num(m.t)), 12),
   ].join(', ')})`;
   return `// sample.mjs: one real session of Claude Code, which the page plays before a visitor opens one of their own.
@@ -94,12 +96,13 @@ export const STOCK = 367000;
 const MODELS = [${models.map(word).join(', ')}];
 
 // A reply: [t, model, fresh, cacheWrite, cacheWrite1h, cacheRead, output]; its context is fresh + cacheWrite + cacheRead.
-// A compaction: [t, context before, context after, how]. An agent call: [t, whether it names its log]. A typed message: t.
+// A compaction: [t, context before, context after, how]. A typed message: t.
+// An agent call: [t, whether it names its log, whether it is of a type of this plugin], each of the two 'yes' or null.
 const session = (start, end, calls, compactions, agentCalls, typed) => ({
   start, end,
   calls: calls.map(([t, m, fresh, cacheWrite, cacheWrite1h, cacheRead, output]) => ({ t, model: MODELS[m], context: fresh + cacheWrite + cacheRead, fresh, cacheWrite, cacheRead, output, cacheWrite1h })),
   compactions: compactions.map(([t, before, after, trigger]) => ({ t, before, after, trigger })),
-  agentCalls: agentCalls.map(([t, agentId]) => ({ t, agentId })),
+  agentCalls: agentCalls.map(([t, agentId, own]) => ({ t, agentId, own })),
   humanMessages: typed.map((t) => ({ t })),
 });
 
@@ -125,6 +128,7 @@ function collect(root, now) {
       if (!f.isFile() || !f.name.endsWith('.jsonl')) continue;
       const path = join(project, f.name), id = f.name.slice(0, -6), main = read(path);
       if (main.agentId !== null) continue;          // the log of an agent
+      if (main.start > now) continue;               // a session that started after the time of the draw
       seen.logs++;
       if (!main.humanMessages.length) continue;
       seen.typed++;
@@ -132,7 +136,8 @@ function collect(root, now) {
       seen.long++;
       if (!main.compactions.some((c) => c.trigger === 'auto')) continue;
       seen.compacted++;
-      if (now - statSync(path).mtimeMs < RUNNING) { left.push({ id, project: d.name, why: 'changed in the last 60 minutes' }); continue; }
+      const idle = now - statSync(path).mtimeMs;
+      if (idle < RUNNING) { left.push({ id, project: d.name, why: idle < 0 ? 'changed after the time of the draw' : 'changed in the last 60 minutes' }); continue; }
       seen.idle++;
       const agents = agentLogs(project, id).map(read).filter((a) => a.calls.length).sort((a, b) => a.start - b.start);
       const by = main.start - 1000;
@@ -149,18 +154,18 @@ function collect(root, now) {
 }
 
 // What the draw saw and picked, as Markdown.
-function report({ seen, sessions, left }, set, pick, seed, now) {
+function report({ seen, sessions, left }, set, pick, seed, at) {
   const n = (x) => x.toLocaleString('en-US');
   const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
   const figures = (s) => {
     const a = analyse(s.main, s.agents), contexts = a.main.map((r) => r.context);
-    const started = s.read.flatMap((x) => x.agentCalls), auto = s.main.compactions.filter((c) => c.trigger === 'auto' && c.before > 0);
+    const auto = s.main.compactions.filter((c) => c.trigger === 'auto' && c.before > 0);
     return {
       a, replies: a.totals.calls, hours: (a.minutes / 60).toFixed(1), agents: a.agents.length, compactions: a.compactionCount,
       low: contexts.reduce((m, c) => Math.min(m, c)), high: contexts.reduce((m, c) => Math.max(m, c)), top: a.totals.top,
       usd: a.totals.cost.toFixed(2), share: a.totals.again / a.totals.sent,
       cut: auto.length ? median(auto.map((c) => c.before)) : null,
-      plugin: started.filter((c) => String(c.type).startsWith('agent-swarm:')).length, started: started.length,
+      plugin: a.ownAgentCalls, started: a.agentCallCount,
     };
   };
   const rows = sessions.map((s) => {
@@ -172,13 +177,13 @@ function report({ seen, sessions, left }, set, pick, seed, now) {
   const tooBig = sessions.filter((s) => !set.includes(s));
   return `# The draw of the page's sample
 
-Written by site/make-sample.mjs on ${new Date(now).toISOString()}, seed ${seed}. It is for your read before the page is public. Keep it out of the repository: it names sessions and project folders.
+Written by site/make-sample.mjs on ${new Date().toISOString()}, seed ${seed}. ${at === undefined ? '' : `The draw is made as at ${new Date(at).toISOString()} (\`--at\`): a log that started or was changed after that time is not in it. `}It is for your read before the page is public. Keep it out of the repository: it names sessions and project folders.
 
 ## The rule
 
-The set: the logs of your main sessions (not the logs of agents) with a message you typed, ${MIN_REPLIES} replies or more, a compaction that came by itself, and a price for the model of each reply. Out: a log changed in the last 60 minutes (a session that still runs), and a session whose sample file would pass ${MAX_BYTES / 1024} KB (${n(MAX_BYTES)} bytes).
+The set: the logs of your main sessions (not the logs of agents) with a message you typed, ${MIN_REPLIES} replies or more, a compaction that came by itself, and a price for the model of each reply. Out: a log changed in the 60 minutes before the draw or after its time (a session that still runs), a log whose main session starts after the draw, and a session whose sample file would pass ${MAX_BYTES / 1024} KB (${n(MAX_BYTES)} bytes).
 
-The draw: the set in the order of the sessions' starts, and the first number of a generator (mulberry32) seeded with ${seed}. A later run sees the logs as they are then: a new or newly idle session changes the set, and then the pick can change.
+The draw: the set in the order of the sessions' starts, and the first number of a generator (mulberry32) seeded with ${seed}. A later run without \`--at\` sees the logs as they are then: a new or newly idle session changes the set, and then the pick can change. A later run with \`--at\` set to the time of this draw leaves out a session that started after it and a log changed after it.
 
 ## What the script saw
 
@@ -188,7 +193,7 @@ The draw: the set in the order of the sessions' starts, and the first number of 
 | with a message you typed | ${seen.typed} |
 | with ${MIN_REPLIES} replies or more | ${seen.long} |
 | with a compaction that came by itself | ${seen.compacted} |
-| not changed in the last 60 minutes | ${seen.idle} |
+| not changed in the 60 minutes before the draw or after it | ${seen.idle} |
 | with a price for each model | ${seen.priced} |
 | sample file of ${MAX_BYTES / 1024} KB at most: the set | ${set.length} |
 
@@ -219,7 +224,7 @@ The words the page shows as its name: "${NAME}". Then one main session and ${pic
 | start, end | ${all.length} sessions | milliseconds counted from the start of the main session, which is 1000 |
 | calls | ${n(count('calls'))} replies | per reply: t, model, context, fresh, cacheWrite, cacheRead, output, cacheWrite1h (a time, token counts, one model name) |
 | compactions | ${count('compactions')} | t, context before, context after, auto or manual |
-| agentCalls | ${count('agentCalls')} | t, and yes where the call names the agent's log |
+| agentCalls | ${count('agentCalls')} | t, yes where the call names the agent's log, and yes where the call is of a type of this plugin |
 | humanMessages | ${count('humanMessages')} | the time of each message you typed, and nothing of its words |
 
 Models: ${[...new Set(all.flatMap((s) => s.calls.map((c) => c.model)))].sort().join(', ')}. The file holds no prompt, file name, path, tool, session id, project name or clock time.
@@ -247,12 +252,13 @@ From analyse(main, agents) of site/src/replay-core.mjs.
 `;
 }
 
-const { values } = parseArgs({ options: { logs: { type: 'string' }, seed: { type: 'string', default: String(SEED) }, report: { type: 'string' } } });
-if (!values.logs) {
-  console.error('usage: node site/make-sample.mjs --logs <folder> [--seed <n>] [--report <file>]');
+const { values } = parseArgs({ options: { logs: { type: 'string' }, seed: { type: 'string', default: String(SEED) }, at: { type: 'string' }, report: { type: 'string' } } });
+const at = values.at === undefined ? undefined : Date.parse(values.at);
+if (!values.logs || Number.isNaN(at)) {
+  console.error('usage: node site/make-sample.mjs --logs <folder> [--seed <n>] [--at <ISO time>] [--report <file>]');
   process.exit(1);
 }
-const seed = Number(values.seed), now = Date.now();
+const seed = Number(values.seed), now = at ?? Date.now();
 const found = collect(values.logs, now);
 const set = found.sessions.filter((s) => s.bytes <= MAX_BYTES);
 if (!set.length) {
@@ -261,5 +267,5 @@ if (!set.length) {
 }
 const pick = set[Math.floor(generator(seed)() * set.length)];
 writeFileSync(OUT, pick.text);
-if (values.report) writeFileSync(values.report, report(found, set, pick, seed, now));
+if (values.report) writeFileSync(values.report, report(found, set, pick, seed, at));
 console.log(`${found.seen.logs} logs, ${set.length} in the set; seed ${seed}; site/src/sample.mjs: ${pick.bytes} bytes`);

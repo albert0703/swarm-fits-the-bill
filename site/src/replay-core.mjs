@@ -138,20 +138,25 @@ export function historyPrice(a) {
 
 const median = (list) => { const s = [...list].sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : null; };
 
+const SITTING = 20 * 60000;                     // a longer step between two typed messages starts a new sitting
+
 // Runs of the human's messages with less than 20 minutes between two, as calc-core.mjs counts a sitting.
 export function sittings(messages) {
   let n = 0, last = null;
-  for (const { t } of messages) { if (t === null) continue; if (last === null || t - last > 20 * 60000) n++; last = t; }
+  for (const { t } of messages) { if (t === null) continue; if (last === null || t - last > SITTING) n++; last = t; }
   return n;
 }
 
-// A session without the text of its log: times, counts and the model names of the price list. A caller that writes a
-// session to a file takes this.
+// An agent call of this plugin: of a type agent-swarm:, or flagged so by bare(), which leaves the type out.
+const isOwn = (c) => c.own === 'yes' || (typeof c.type === 'string' && c.type.startsWith('agent-swarm:'));
+
+// A session without the text of its log: times, counts, the model names of the price list and, per agent call, whether it
+// names its log and whether it is this plugin's. A caller that writes a session to a file takes this.
 export function bare(session) {
   const call = ({ t, model, context, fresh, cacheWrite, cacheRead, output, cacheWrite1h }) => ({ t, model: modelName(model) ? model.match(/(opus|fable|mythos|sonnet|haiku)-[\d-]+/)[0] : 'unknown', context, fresh, cacheWrite, cacheRead, output, cacheWrite1h });
   return { start: session.start, end: session.end, calls: session.calls.map(call),
     compactions: session.compactions.map(({ t, before, after, trigger }) => ({ t, before, after, trigger: trigger === 'manual' ? 'manual' : 'auto' })),
-    agentCalls: session.agentCalls.map(({ t, agentId }) => ({ t, agentId: agentId ? 'yes' : null })), humanMessages: (session.humanMessages ?? []).map(({ t }) => ({ t })) };
+    agentCalls: session.agentCalls.map((c) => ({ t: c.t, agentId: c.agentId ? 'yes' : null, own: isOwn(c) ? 'yes' : null })), humanMessages: (session.humanMessages ?? []).map(({ t }) => ({ t })) };
 }
 
 // session: of the main log; agents: the sessions of its agents' logs, when the reader gave them.
@@ -169,6 +174,10 @@ export function analyse(session, agents = []) {
   const names = [...new Set([session, ...agents].flatMap((s) => s.calls.map((c) => modelName(c.model))))];
   // The agents the logs started; an older log does not name their logs, so there a call counts as one.
   const calls = [session, ...agents].flatMap((s) => s.agentCalls), named = calls.filter((c) => c.agentId).length;
+  // For workingMinutes(): the times of the main session and of each agent's. For sittingsSpan(): when the person typed.
+  const times = [session, ...agents].flatMap((s) => [s.start, s.end, ...[s.calls, s.agentCalls, s.humanMessages ?? []].flatMap((list) => list.map((x) => x.t))])
+    .filter((t) => t !== null).sort((x, y) => x - y);
+  const typed = (session.humanMessages ?? []).map((m) => m.t).filter((t) => t !== null);
   return {
     main, agents: lists, totals, raw, start,
     minutes: session.start !== null ? (Math.max(session.end, ...agents.map((a) => a.end ?? 0)) - session.start) / 60000 : 0,
@@ -178,7 +187,35 @@ export function analyse(session, agents = []) {
     selfCut: selfCut([session, ...agents], -Infinity),
     left: median([session, ...agents].flatMap((s) => s.compactions.map((c) => c.after)).filter((x) => x > 0)),
     agentCallCount: calls.length, missing: Math.max(0, (named || (agents.length ? 0 : calls.length)) - agents.length),
+    ownAgentCalls: calls.filter(isOwn).length, times, typed,
     humanMessages: session.humanMessages?.length ?? 0, sittings: sittings(session.humanMessages ?? []),
     models: names.filter(Boolean), unpriced: names.includes(null),
   };
+}
+
+// Whether a replay a = analyse(...) ran with this plugin: half or more of its agent calls are the plugin's, and one at least.
+export function ranWithSkill(a) {
+  return a.ownAgentCalls >= 1 && 2 * a.ownAgentCalls >= a.agentCallCount;
+}
+
+// The clock of a replay in minutes, without its long pauses: its last time less its first, less each step between two
+// neighbouring times of `gap` minutes or more. 0 with fewer than two times.
+export function workingMinutes(a, gap) {
+  const { times } = a;
+  if (times.length < 2) return 0;
+  let pauses = 0;
+  for (let i = 1; i < times.length; i++) if (times[i] - times[i - 1] >= gap * 60000) pauses += times[i] - times[i - 1];
+  return (times.at(-1) - times[0] - pauses) / 60000;
+}
+
+// How long the person sat with the main session, in minutes: the sum over its sittings, as sittings() counts them, of the
+// last typed message less the first. A sitting of one message adds 0.
+export function sittingsSpan(a) {
+  let span = 0, first = null, last = null;
+  for (const t of a.typed) {
+    if (last === null) first = t;
+    else if (t - last > SITTING) { span += last - first; first = t; }
+    last = t;
+  }
+  return last === null ? 0 : (span + last - first) / 60000;
 }

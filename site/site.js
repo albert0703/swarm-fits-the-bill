@@ -746,20 +746,25 @@ function historyPrice(a) {
 
 const median = (list) => { const s = [...list].sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : null; };
 
+const SITTING = 20 * 60000;                     // a longer step between two typed messages starts a new sitting
+
 // Runs of the human's messages with less than 20 minutes between two, as calc-core.mjs counts a sitting.
 function sittings(messages) {
   let n = 0, last = null;
-  for (const { t } of messages) { if (t === null) continue; if (last === null || t - last > 20 * 60000) n++; last = t; }
+  for (const { t } of messages) { if (t === null) continue; if (last === null || t - last > SITTING) n++; last = t; }
   return n;
 }
 
-// A session without the text of its log: times, counts and the model names of the price list. A caller that writes a
-// session to a file takes this.
+// An agent call of this plugin: of a type agent-swarm:, or flagged so by bare(), which leaves the type out.
+const isOwn = (c) => c.own === 'yes' || (typeof c.type === 'string' && c.type.startsWith('agent-swarm:'));
+
+// A session without the text of its log: times, counts, the model names of the price list and, per agent call, whether it
+// names its log and whether it is this plugin's. A caller that writes a session to a file takes this.
 function bare(session) {
   const call = ({ t, model, context, fresh, cacheWrite, cacheRead, output, cacheWrite1h }) => ({ t, model: modelName(model) ? model.match(/(opus|fable|mythos|sonnet|haiku)-[\d-]+/)[0] : 'unknown', context, fresh, cacheWrite, cacheRead, output, cacheWrite1h });
   return { start: session.start, end: session.end, calls: session.calls.map(call),
     compactions: session.compactions.map(({ t, before, after, trigger }) => ({ t, before, after, trigger: trigger === 'manual' ? 'manual' : 'auto' })),
-    agentCalls: session.agentCalls.map(({ t, agentId }) => ({ t, agentId: agentId ? 'yes' : null })), humanMessages: (session.humanMessages ?? []).map(({ t }) => ({ t })) };
+    agentCalls: session.agentCalls.map((c) => ({ t: c.t, agentId: c.agentId ? 'yes' : null, own: isOwn(c) ? 'yes' : null })), humanMessages: (session.humanMessages ?? []).map(({ t }) => ({ t })) };
 }
 
 // session: of the main log; agents: the sessions of its agents' logs, when the reader gave them.
@@ -777,6 +782,10 @@ function analyse(session, agents = []) {
   const names = [...new Set([session, ...agents].flatMap((s) => s.calls.map((c) => modelName(c.model))))];
   // The agents the logs started; an older log does not name their logs, so there a call counts as one.
   const calls = [session, ...agents].flatMap((s) => s.agentCalls), named = calls.filter((c) => c.agentId).length;
+  // For workingMinutes(): the times of the main session and of each agent's. For sittingsSpan(): when the person typed.
+  const times = [session, ...agents].flatMap((s) => [s.start, s.end, ...[s.calls, s.agentCalls, s.humanMessages ?? []].flatMap((list) => list.map((x) => x.t))])
+    .filter((t) => t !== null).sort((x, y) => x - y);
+  const typed = (session.humanMessages ?? []).map((m) => m.t).filter((t) => t !== null);
   return {
     main, agents: lists, totals, raw, start,
     minutes: session.start !== null ? (Math.max(session.end, ...agents.map((a) => a.end ?? 0)) - session.start) / 60000 : 0,
@@ -786,11 +795,39 @@ function analyse(session, agents = []) {
     selfCut: selfCut([session, ...agents], -Infinity),
     left: median([session, ...agents].flatMap((s) => s.compactions.map((c) => c.after)).filter((x) => x > 0)),
     agentCallCount: calls.length, missing: Math.max(0, (named || (agents.length ? 0 : calls.length)) - agents.length),
+    ownAgentCalls: calls.filter(isOwn).length, times, typed,
     humanMessages: session.humanMessages?.length ?? 0, sittings: sittings(session.humanMessages ?? []),
     models: names.filter(Boolean), unpriced: names.includes(null),
   };
 }
-return { PRICES, modelName, replies, COLD, HANDOVER, heldAt, longFrom, hold, LIMITS, historyPrice, sittings, bare, analyse };
+
+// Whether a replay a = analyse(...) ran with this plugin: half or more of its agent calls are the plugin's, and one at least.
+function ranWithSkill(a) {
+  return a.ownAgentCalls >= 1 && 2 * a.ownAgentCalls >= a.agentCallCount;
+}
+
+// The clock of a replay in minutes, without its long pauses: its last time less its first, less each step between two
+// neighbouring times of `gap` minutes or more. 0 with fewer than two times.
+function workingMinutes(a, gap) {
+  const { times } = a;
+  if (times.length < 2) return 0;
+  let pauses = 0;
+  for (let i = 1; i < times.length; i++) if (times[i] - times[i - 1] >= gap * 60000) pauses += times[i] - times[i - 1];
+  return (times.at(-1) - times[0] - pauses) / 60000;
+}
+
+// How long the person sat with the main session, in minutes: the sum over its sittings, as sittings() counts them, of the
+// last typed message less the first. A sitting of one message adds 0.
+function sittingsSpan(a) {
+  let span = 0, first = null, last = null;
+  for (const t of a.typed) {
+    if (last === null) first = t;
+    else if (t - last > SITTING) { span += last - first; first = t; }
+    last = t;
+  }
+  return last === null ? 0 : (span + last - first) / 60000;
+}
+return { PRICES, modelName, replies, COLD, HANDOVER, heldAt, longFrom, hold, LIMITS, historyPrice, sittings, bare, analyse, ranWithSkill, workingMinutes, sittingsSpan };
 })();
 
 modules['sample.mjs'] = (() => {
@@ -803,12 +840,13 @@ const STOCK = 367000;
 const MODELS = ['fable-5-2', 'opus-5-5', 'sonnet-5-5'];
 
 // A reply: [t, model, fresh, cacheWrite, cacheWrite1h, cacheRead, output]; its context is fresh + cacheWrite + cacheRead.
-// A compaction: [t, context before, context after, how]. An agent call: [t, whether it names its log]. A typed message: t.
+// A compaction: [t, context before, context after, how]. A typed message: t.
+// An agent call: [t, whether it names its log, whether it is of a type of this plugin], each of the two 'yes' or null.
 const session = (start, end, calls, compactions, agentCalls, typed) => ({
   start, end,
   calls: calls.map(([t, m, fresh, cacheWrite, cacheWrite1h, cacheRead, output]) => ({ t, model: MODELS[m], context: fresh + cacheWrite + cacheRead, fresh, cacheWrite, cacheRead, output, cacheWrite1h })),
   compactions: compactions.map(([t, before, after, trigger]) => ({ t, before, after, trigger })),
-  agentCalls: agentCalls.map(([t, agentId]) => ({ t, agentId })),
+  agentCalls: agentCalls.map(([t, agentId, own]) => ({ t, agentId, own })),
   humanMessages: typed.map((t) => ({ t })),
 });
 
@@ -939,18 +977,18 @@ function sampleSession() {
 [21065944,263922,41503,'auto'],[21737793,271871,42580,'auto'],[22210040,267676,37433,'auto'],[22988779,273309,35687,'auto'],
 [23759176,271430,40161,'auto'],[24750644,270030,43018,'auto'],
 ], [
-[2392531,null],[2405921,null],[2419534,null],[2433867,null],[2447590,null],[2458536,null],[2469202,null],[2480541,null],
-[2488367,null],[2497040,null],[2504202,null],[2512427,null],[2541054,'yes'],[2551777,'yes'],[3856086,'yes'],[3873082,'yes'],
-[3886473,'yes'],[3899139,'yes'],[3912420,'yes'],[3923976,'yes'],[3934751,'yes'],[3945196,'yes'],[3955030,'yes'],[3964917,'yes'],
-[3974364,'yes'],[3984641,'yes'],[3998863,'yes'],[4012142,'yes'],[5130112,'yes'],[5149725,'yes'],[5168335,'yes'],[5188057,'yes'],
-[5206445,'yes'],[5230279,'yes'],[5253611,'yes'],[5277058,'yes'],[5300836,'yes'],[5324498,'yes'],[5337000,'yes'],[5350054,'yes'],
-[5362501,'yes'],[5679167,'yes'],[7127656,'yes'],[7155489,'yes'],[7181765,'yes'],[7207655,'yes'],[7233711,'yes'],[8577848,'yes'],
-[8600626,'yes'],[8623348,'yes'],[8646013,'yes'],[8668507,'yes'],[8681013,'yes'],[8693289,'yes'],[8705511,'yes'],[8717959,'yes'],
-[9440847,'yes'],[9453402,'yes'],[9768889,'yes'],[9783686,'yes'],[9798015,'yes'],[10541788,'yes'],[10551681,'yes'],[12408695,'yes'],
-[12872774,'yes'],[13285967,'yes'],[13445034,'yes'],[13674865,'yes'],[13756212,'yes'],[15168971,'yes'],[15201649,'yes'],[15221602,'yes'],
-[16193598,'yes'],[16218384,'yes'],[16235625,'yes'],[16262991,'yes'],[16280937,'yes'],[16308273,'yes'],[16326544,'yes'],[16355549,'yes'],
-[16373714,'yes'],[16400435,'yes'],[17010505,'yes'],[17458824,'yes'],[18627401,'yes'],[18983581,'yes'],[19819210,'yes'],[21495397,'yes'],
-[21521183,'yes'],[22149995,'yes'],[23443192,'yes'],[23469798,'yes'],
+[2392531,null,'yes'],[2405921,null,'yes'],[2419534,null,'yes'],[2433867,null,'yes'],[2447590,null,'yes'],[2458536,null,'yes'],[2469202,null,'yes'],[2480541,null,'yes'],
+[2488367,null,'yes'],[2497040,null,'yes'],[2504202,null,'yes'],[2512427,null,'yes'],[2541054,'yes','yes'],[2551777,'yes','yes'],[3856086,'yes','yes'],[3873082,'yes','yes'],
+[3886473,'yes','yes'],[3899139,'yes','yes'],[3912420,'yes','yes'],[3923976,'yes','yes'],[3934751,'yes','yes'],[3945196,'yes','yes'],[3955030,'yes','yes'],[3964917,'yes','yes'],
+[3974364,'yes','yes'],[3984641,'yes','yes'],[3998863,'yes','yes'],[4012142,'yes','yes'],[5130112,'yes','yes'],[5149725,'yes','yes'],[5168335,'yes','yes'],[5188057,'yes','yes'],
+[5206445,'yes','yes'],[5230279,'yes','yes'],[5253611,'yes','yes'],[5277058,'yes','yes'],[5300836,'yes','yes'],[5324498,'yes','yes'],[5337000,'yes','yes'],[5350054,'yes','yes'],
+[5362501,'yes','yes'],[5679167,'yes','yes'],[7127656,'yes','yes'],[7155489,'yes','yes'],[7181765,'yes','yes'],[7207655,'yes','yes'],[7233711,'yes','yes'],[8577848,'yes','yes'],
+[8600626,'yes','yes'],[8623348,'yes','yes'],[8646013,'yes','yes'],[8668507,'yes','yes'],[8681013,'yes','yes'],[8693289,'yes','yes'],[8705511,'yes','yes'],[8717959,'yes','yes'],
+[9440847,'yes','yes'],[9453402,'yes','yes'],[9768889,'yes','yes'],[9783686,'yes','yes'],[9798015,'yes','yes'],[10541788,'yes','yes'],[10551681,'yes','yes'],[12408695,'yes','yes'],
+[12872774,'yes','yes'],[13285967,'yes','yes'],[13445034,'yes','yes'],[13674865,'yes','yes'],[13756212,'yes','yes'],[15168971,'yes','yes'],[15201649,'yes','yes'],[15221602,'yes','yes'],
+[16193598,'yes','yes'],[16218384,'yes','yes'],[16235625,'yes','yes'],[16262991,'yes','yes'],[16280937,'yes','yes'],[16308273,'yes','yes'],[16326544,'yes','yes'],[16355549,'yes','yes'],
+[16373714,'yes','yes'],[16400435,'yes','yes'],[17010505,'yes','yes'],[17458824,'yes','yes'],[18627401,'yes','yes'],[18983581,'yes','yes'],[19819210,'yes','yes'],[21495397,'yes','yes'],
+[21521183,'yes','yes'],[22149995,'yes','yes'],[23443192,'yes','yes'],[23469798,'yes','yes'],
 ], [
 1000,491692,714987,767579,1010852,1039676,1748229,1940410,2749991,3231080,3242143,10399962,
 10450930,11560025,11792153,23696647,24070467,24379884,24507836,24668107,24965533,25350398,25536053,

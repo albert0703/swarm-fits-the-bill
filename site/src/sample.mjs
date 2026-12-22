@@ -7,12 +7,13 @@ export const STOCK = 367000;
 const MODELS = ['fable-5-2', 'opus-5-5', 'sonnet-5-5'];
 
 // A reply: [t, model, fresh, cacheWrite, cacheWrite1h, cacheRead, output]; its context is fresh + cacheWrite + cacheRead.
-// A compaction: [t, context before, context after, how]. An agent call: [t, whether it names its log]. A typed message: t.
+// A compaction: [t, context before, context after, how]. A typed message: t.
+// An agent call: [t, whether it names its log, whether it is of a type of this plugin], each of the two 'yes' or null.
 const session = (start, end, calls, compactions, agentCalls, typed) => ({
   start, end,
   calls: calls.map(([t, m, fresh, cacheWrite, cacheWrite1h, cacheRead, output]) => ({ t, model: MODELS[m], context: fresh + cacheWrite + cacheRead, fresh, cacheWrite, cacheRead, output, cacheWrite1h })),
   compactions: compactions.map(([t, before, after, trigger]) => ({ t, before, after, trigger })),
-  agentCalls: agentCalls.map(([t, agentId]) => ({ t, agentId })),
+  agentCalls: agentCalls.map(([t, agentId, own]) => ({ t, agentId, own })),
   humanMessages: typed.map((t) => ({ t })),
 });
 
@@ -143,18 +144,18 @@ export function sampleSession() {
 [21065944,263922,41503,'auto'],[21737793,271871,42580,'auto'],[22210040,267676,37433,'auto'],[22988779,273309,35687,'auto'],
 [23759176,271430,40161,'auto'],[24750644,270030,43018,'auto'],
 ], [
-[2392531,null],[2405921,null],[2419534,null],[2433867,null],[2447590,null],[2458536,null],[2469202,null],[2480541,null],
-[2488367,null],[2497040,null],[2504202,null],[2512427,null],[2541054,'yes'],[2551777,'yes'],[3856086,'yes'],[3873082,'yes'],
-[3886473,'yes'],[3899139,'yes'],[3912420,'yes'],[3923976,'yes'],[3934751,'yes'],[3945196,'yes'],[3955030,'yes'],[3964917,'yes'],
-[3974364,'yes'],[3984641,'yes'],[3998863,'yes'],[4012142,'yes'],[5130112,'yes'],[5149725,'yes'],[5168335,'yes'],[5188057,'yes'],
-[5206445,'yes'],[5230279,'yes'],[5253611,'yes'],[5277058,'yes'],[5300836,'yes'],[5324498,'yes'],[5337000,'yes'],[5350054,'yes'],
-[5362501,'yes'],[5679167,'yes'],[7127656,'yes'],[7155489,'yes'],[7181765,'yes'],[7207655,'yes'],[7233711,'yes'],[8577848,'yes'],
-[8600626,'yes'],[8623348,'yes'],[8646013,'yes'],[8668507,'yes'],[8681013,'yes'],[8693289,'yes'],[8705511,'yes'],[8717959,'yes'],
-[9440847,'yes'],[9453402,'yes'],[9768889,'yes'],[9783686,'yes'],[9798015,'yes'],[10541788,'yes'],[10551681,'yes'],[12408695,'yes'],
-[12872774,'yes'],[13285967,'yes'],[13445034,'yes'],[13674865,'yes'],[13756212,'yes'],[15168971,'yes'],[15201649,'yes'],[15221602,'yes'],
-[16193598,'yes'],[16218384,'yes'],[16235625,'yes'],[16262991,'yes'],[16280937,'yes'],[16308273,'yes'],[16326544,'yes'],[16355549,'yes'],
-[16373714,'yes'],[16400435,'yes'],[17010505,'yes'],[17458824,'yes'],[18627401,'yes'],[18983581,'yes'],[19819210,'yes'],[21495397,'yes'],
-[21521183,'yes'],[22149995,'yes'],[23443192,'yes'],[23469798,'yes'],
+[2392531,null,'yes'],[2405921,null,'yes'],[2419534,null,'yes'],[2433867,null,'yes'],[2447590,null,'yes'],[2458536,null,'yes'],[2469202,null,'yes'],[2480541,null,'yes'],
+[2488367,null,'yes'],[2497040,null,'yes'],[2504202,null,'yes'],[2512427,null,'yes'],[2541054,'yes','yes'],[2551777,'yes','yes'],[3856086,'yes','yes'],[3873082,'yes','yes'],
+[3886473,'yes','yes'],[3899139,'yes','yes'],[3912420,'yes','yes'],[3923976,'yes','yes'],[3934751,'yes','yes'],[3945196,'yes','yes'],[3955030,'yes','yes'],[3964917,'yes','yes'],
+[3974364,'yes','yes'],[3984641,'yes','yes'],[3998863,'yes','yes'],[4012142,'yes','yes'],[5130112,'yes','yes'],[5149725,'yes','yes'],[5168335,'yes','yes'],[5188057,'yes','yes'],
+[5206445,'yes','yes'],[5230279,'yes','yes'],[5253611,'yes','yes'],[5277058,'yes','yes'],[5300836,'yes','yes'],[5324498,'yes','yes'],[5337000,'yes','yes'],[5350054,'yes','yes'],
+[5362501,'yes','yes'],[5679167,'yes','yes'],[7127656,'yes','yes'],[7155489,'yes','yes'],[7181765,'yes','yes'],[7207655,'yes','yes'],[7233711,'yes','yes'],[8577848,'yes','yes'],
+[8600626,'yes','yes'],[8623348,'yes','yes'],[8646013,'yes','yes'],[8668507,'yes','yes'],[8681013,'yes','yes'],[8693289,'yes','yes'],[8705511,'yes','yes'],[8717959,'yes','yes'],
+[9440847,'yes','yes'],[9453402,'yes','yes'],[9768889,'yes','yes'],[9783686,'yes','yes'],[9798015,'yes','yes'],[10541788,'yes','yes'],[10551681,'yes','yes'],[12408695,'yes','yes'],
+[12872774,'yes','yes'],[13285967,'yes','yes'],[13445034,'yes','yes'],[13674865,'yes','yes'],[13756212,'yes','yes'],[15168971,'yes','yes'],[15201649,'yes','yes'],[15221602,'yes','yes'],
+[16193598,'yes','yes'],[16218384,'yes','yes'],[16235625,'yes','yes'],[16262991,'yes','yes'],[16280937,'yes','yes'],[16308273,'yes','yes'],[16326544,'yes','yes'],[16355549,'yes','yes'],
+[16373714,'yes','yes'],[16400435,'yes','yes'],[17010505,'yes','yes'],[17458824,'yes','yes'],[18627401,'yes','yes'],[18983581,'yes','yes'],[19819210,'yes','yes'],[21495397,'yes','yes'],
+[21521183,'yes','yes'],[22149995,'yes','yes'],[23443192,'yes','yes'],[23469798,'yes','yes'],
 ], [
 1000,491692,714987,767579,1010852,1039676,1748229,1940410,2749991,3231080,3242143,10399962,
 10450930,11560025,11792153,23696647,24070467,24379884,24507836,24668107,24965533,25350398,25536053,
