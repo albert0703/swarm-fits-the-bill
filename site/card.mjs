@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// card.mjs: writes site/card.png, 1200 x 630, the picture of the page for the README and for a link's preview.
-// It is the first block of index.html in an installed Edge or Chrome, laid out for that size: on the left the
-// headline, the pay, the job and the five switches, on the right the bill of the four columns and its verdict,
-// with larger type and without the small print and the bars.
-// It exits 1 when the bill, the verdict or the switches reach past the lower edge, or the bill's table past the
-// right edge. Run it after a change of that block.
+// card.mjs: writes site/card.png, 1200 x 630, the picture of the page for a link's preview.
+// It is the header's name line over the first block of index.html in an installed Edge or Chrome, laid out for that
+// size: on the left the headline, the pay, the job and the five switches, on the right the bill of the four columns,
+// its sums in the largest type and this skill's column marked. The rest is left out: the header's links and button,
+// the arcs, the line under the switches, the folds, the copy button and the page under the block.
+// It exits 1 when a part runs past the lower or the right edge, when a sum runs past its column, or when the sums are
+// not the largest type on the card. Run it after a change of that block.
 
 import { fileURLToPath } from 'node:url';
 import { launch, sleep } from './tests/cdp.mjs';
@@ -16,46 +17,62 @@ try {
   await browser.open(new URL('./index.html', import.meta.url).href);
   await browser.waitFor('document.body.dataset.ready === "true"');
   // The page's own rule refuses a new style sheet, so each element is set by itself.
-  await browser.evaluate(`(() => {
-    const set = (sel, css) => { for (const e of document.querySelectorAll(sel)) Object.assign(e.style, css); };
-    set('html', { scrollbarWidth: 'none' });
-    set('.top nav, .top button, #bill .lead, #bill .there, #work-more, #bill details, .designs .note, .designs .lines, .designs .loses, #links, #loss, #bill .at, #bill thead th small, #bill tbody tr:not(.sum):not(:first-child) th small, .bars, #slip-note, .copyrow', { display: 'none' });
-    set('.top', { padding: '16px 28px 12px' });
-    set('.top .name', { fontSize: '28px' });
-    set('.top .name small', { fontSize: '18px', display: 'inline' });
-    set('#bill', { padding: '0' });
-    set('#bill .wrap', { display: 'grid', gridTemplateColumns: '352px minmax(0, 1fr)', gridTemplateRows: 'auto 1fr', columnGap: '32px', width: 'auto', paddingInline: '48px' });
-    set('#bill .head', { display: 'block', gridArea: '1 / 1' });
-    set('#bill h1', { fontSize: '66px', marginBottom: '0' });
-    set('.order', { gridArea: '2 / 1', marginTop: '22px' });
-    set('.jobs', { gridTemplateColumns: 'minmax(0, 1fr)', gap: '10px' });
-    set('.field label', { fontSize: '19px' });
-    set('.field output', { fontSize: '32px' });
-    set('#work', { fontSize: '24px' });
-    set('.designs', { marginTop: '18px' });
-    set('.designs legend', { fontSize: '18px', marginBottom: '6px' });
-    set('#designs', { display: 'block' });
-    set('.design', { paddingBlock: '6px', alignItems: 'center' });
-    set('.design b', { fontSize: '17px' });
-    set('.till', { display: 'block', gridArea: '1 / 2 / span 2', marginTop: '0' });
-    set('#slip', { padding: '12px 20px 22px' });
-    set('#slip .title', { fontSize: '32px', marginBottom: '6px' });
-    set('#slip table', { fontSize: '19px' });
-    set('#slip thead td', { width: '34%' });
-    set('#slip thead th', { fontSize: '18px' });
-    set('#slip .sum td', { fontSize: '44px' });
-    set('#slip th, #slip td', { paddingBlock: '4px' });
-    set('#slip tbody tr:first-child > *', { paddingTop: '8px' });
-    set('#slip tbody tr:last-child > *', { paddingBottom: '8px' });
-    set('#verdict', { fontSize: '36px', marginTop: '12px' });
-    set('#verdict-more', { fontSize: '18px', marginTop: '6px' });
+  const styled = (rules) => browser.evaluate(`(() => {
+    for (const [selector, css] of ${JSON.stringify(rules)}) for (const e of document.querySelectorAll(selector)) Object.assign(e.style, css);
   })()`);
-  await sleep(1000);
-  const [bill, lowest, wide] = await browser.evaluate(`[
-    Math.ceil(document.querySelector('#slip').getBoundingClientRect().bottom),
-    Math.ceil(Math.max(...[...document.querySelectorAll('#slip, #verdict-more, #designs')].map((e) => e.getBoundingClientRect().bottom))),
-    Math.ceil(document.querySelector('#slip table').getBoundingClientRect().right)]`);
+  // The layout first, then the type: the page sizes the bill's sums again when the receipt's width changes, and that
+  // takes a size set on them before off again.
+  await styled([
+    ['html', { scrollbarWidth: 'none' }],
+    ['.top nav, .top button, .skip, #links, #loss, #bill details, .copyrow, #log, footer', { display: 'none' }],
+    ['.top', { width: 'auto', margin: '0', padding: '18px 40px 0' }],
+    ['#bill', { padding: '0' }],
+    ['#bill .wrap', { width: 'auto', padding: '16px 40px 0' }],
+    ['.till', { gridTemplateColumns: '380px minmax(0, 1fr)', gap: '32px' }],
+    ['.slip', { position: 'static' }],
+    ['#slip', { padding: '22px 16px 36px' }],
+    ['.web', { paddingRight: '0' }],
+  ]);
+  await sleep(500);
+  await styled([
+    ['.top .name', { fontSize: '30px' }],
+    ['.top .name small', { fontSize: '19px', display: 'inline' }],
+    ['#h-bill', { fontSize: '50px', marginBottom: '22px' }],
+    ['.order', { gap: '12px' }],
+    ['.field label, .there', { fontSize: '20px' }],
+    ['.field output', { fontSize: '32px' }],
+    ['#work', { fontSize: '24px' }],
+    ['.designs', { marginTop: '6px' }],
+    ['.designs legend', { fontSize: '16px', marginBottom: '6px' }],
+    ['.design', { padding: '8px 0' }],
+    ['.design b', { fontSize: '20px' }],
+    ['#slip .title', { fontSize: '40px', marginBottom: '12px' }],
+    ['#slip thead td', { width: '29%' }],
+    ['#slip thead th, #slip td', { paddingLeft: '4px' }],
+    ['#slip thead th', { fontSize: '16px', paddingBottom: '10px' }],
+    ['#slip tbody th', { fontSize: '17px' }],
+    ['#slip tbody th small', { fontSize: '15px' }],
+    ['#slip tbody td', { fontSize: '22px' }],
+    ['#slip tbody tr:not(.sum) > *', { paddingTop: '15px', paddingBottom: '15px' }],
+    ['#slip .sum > *', { paddingTop: '30px', paddingBottom: '30px' }],
+    ['#slip .sum td', { fontSize: '54px' }],
+  ]);
+  await sleep(500);
+  const [bill, lowest, wide, furthest, over, sum, other] = await browser.evaluate(`(() => {
+    const box = (e) => e.getBoundingClientRect(), range = document.createRange();
+    // A part is what is seen: an element with text of its own, a control, or the receipt's paper.
+    const parts = [...document.querySelectorAll('#top *, #bill *')].filter((e) => e.checkVisibility() && box(e).width
+      && (e.matches('input, #slip') || [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())));
+    const spills = [...document.querySelectorAll('#slip td[data-setup]')].filter((cell) => {
+      range.selectNodeContents(cell);
+      return box(range).left < box(cell).left - 0.5 || box(range).right > box(cell).right + 0.5;
+    });
+    const size = (e) => parseFloat(getComputedStyle(e).fontSize), sums = [...document.querySelectorAll('#slip .sum td')];
+    return [Math.ceil(box(document.querySelector('#slip')).bottom), Math.ceil(Math.max(...parts.map((e) => box(e).bottom))),
+      Math.ceil(box(document.querySelector('#slip table')).right), Math.ceil(Math.max(...parts.map((e) => box(e).right))),
+      spills.map((cell) => cell.textContent), Math.min(...sums.map(size)), Math.max(...parts.filter((e) => !sums.includes(e)).map(size))];
+  })()`);
   await browser.screenshot(fileURLToPath(new URL('./card.png', import.meta.url)));
-  console.log(`card.png: the bill ends at ${bill} of ${HEIGHT} px, the lowest part at ${lowest}, the bill's table at ${wide} of ${WIDTH} px across`);
-  if (lowest > HEIGHT || wide > WIDTH) process.exitCode = 1;
+  console.log(`card.png: the bill ends at ${bill} of ${HEIGHT} px, the lowest part at ${lowest}, the bill's table at ${wide} of ${WIDTH} px across, the furthest part at ${furthest}, the sums at ${sum} px type, the next largest at ${other}${over.length ? `; past their columns: ${over.join(', ')}` : ''}`);
+  if (lowest > HEIGHT || furthest > WIDTH || over.length || sum <= other) process.exitCode = 1;
 } finally { await browser.close(); }
