@@ -3,22 +3,24 @@
 // a heavy skill, this skill), what an hour of you is worth in tokens, and which
 // questions to you pay. Run `node calculate.mjs`; `node calculate.mjs --help` lists the flags.
 // One ES module, no dependency, no network. It reads a file only for --check and --update,
-// and stdin only to ask the pay. Its numbers are the data below; `--numbers` prints them
-// with how each was picked.
+// and stdin only to ask the pay. Its numbers are calc-core.mjs's: the four setups of a job are
+// that file's `bills`; `--numbers` prints the numbers with how each was picked.
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import {
-  PLAIN_FULL, DATA, GUESS, MODEL_PRICE, QUESTIONS, FACTORS, SETUP_IDS, SETUP_NAMES, SETUPS,
-  REDO_SIZE, REDONE, REVIEW_SIZE, RUN, WORK_TOKENS, WORTH, HISTORY_PRICE, compute, evaluate, hourOf, modelPrice, redoRate, resultOf,
+  DATA, GUESS, MODEL_PRICE, QUESTIONS, SETUP_IDS, SETUP_NAMES, DESIGNS, DESIGN_IDS, REDO_SIZE, REDONE, REVIEW_SIZE, RUN, WORK_TOKENS,
+  R_JOBS, RFIG, RANGE, ONE_SESSION_SIZES, COLUMNS, F_PLAN, PICKS, bill, bills, termOf, hourOf, modelPrice, questionsOf,
 } from './calc-core.mjs';
 
 // The words beside the numbers: what `--numbers` prints. A row is its number, its value as printed, its reason.
 // A reason says what the number is made of, or why it has its size.
 const pct = (x) => `${+(x * 100).toFixed(1)}%`;
 const rateParts = () => [['A', DATA.REDONE.A], ['B', DATA.REDONE.B], ['C', DATA.REDONE.C], ['a late D', DATA.REDONE.D], ['an early D', DATA.REDONE.EARLY_D]].map(([kind, m]) => `${kind} ${pct(m / WORK_TOKENS)}`).join(', ');
-const mixPrice = Object.entries(GUESS.SHARE).reduce((n, [model, share]) => n + share * HISTORY_PRICE[model], 0);
-const NUMBERS_INTRO = `A number stands here with its reason: what it is made of, or why it has its size. The counted values come from the logs of ${DATA.JOBS} jobs done with this skill on this repository (${DATA.AGENTS} agent sessions, ${withCommas(Math.round(DATA.JOB_TOKENS))}M tokens; "the jobs" below). The work done again was sorted by reading the logs. Read a value as an example of the size, not as a proof: a job of yours has its own.`;
+const REVIEWS_A_PIECE = DATA.REVIEWS_N / DATA.PIECES;
+// The share of this skill's tokens that is work done again, read back from REDONE, calc-core.mjs's tokens per token of redone work.
+const REDO_SHARE = 1 - (1 + REVIEWS_A_PIECE * REVIEW_SIZE) / REDONE;
+const NUMBERS_INTRO = `A number stands here with its reason: what it is made of, or why it has its size. The counted values come from the logs of ${DATA.JOBS} jobs done with this skill on this repository (${DATA.AGENTS} agent sessions, ${withCommas(Math.round(DATA.JOB_TOKENS))}M tokens; "the jobs" below). The work done again was sorted by reading the logs. Read a value as an example of the size, not as a proof: a job of yours has its own. Part 2 of the result, the four setups, comes from one ledger of a job's terms and the rule of your check-ins, under "The ledger" below; that rule also takes the minutes of your answer, your switch of context and what a compaction keeps from the two tables here.`;
 
 const MEASURED_ROWS = [
   { number: 'Tokens of an agent session', value: () => `${num2(DATA.SESSION)}M`,
@@ -28,7 +30,7 @@ const MEASURED_ROWS = [
   { number: 'Minutes of an agent session', value: () => `${DATA.SESSION_MIN}`,
     why: () => `About ${Math.round(DATA.REPLIES)} replies at ${Math.round(DATA.SESSION_MIN * 60 / DATA.REPLIES)} seconds a reply: the model's answer and the run of a tool.` },
   { number: 'Share of the tokens spent by agents', value: () => pct(DATA.AGENT_SHARE),
-    why: () => `The rest is the main session: it writes the plan and the dispatches, reads what comes back, and sends its own history again on a reply. An agent session with its share of the main session is ${WORTH.toFixed(1)}M.` },
+    why: () => `The rest is the main session: it writes the plan and the dispatches, reads what comes back, and sends its own history again on a reply. An agent session with its share of the main session is ${(DATA.JOB_TOKENS / DATA.AGENTS).toFixed(1)}M.` },
   { number: 'Tokens of a review', value: () => `${REVIEW_SIZE.toFixed(2)} of a piece`,
     why: () => `A reviewer starts with no history and reads the work from its start, as its author did: ${DATA.REVIEW_TOKENS}M tokens, against ${(WORK_TOKENS / DATA.PIECES).toFixed(1)}M of a piece with its share of the main session.` },
   { number: () => `Redo events in the jobs' ${DATA.AGENTS} agent sessions`,
@@ -39,8 +41,8 @@ const MEASURED_ROWS = [
   { number: 'Tokens done again per event',
     value: () => `A ${num2(REDO_SIZE.A)}M, B ${num2(REDO_SIZE.B)}M, C ${num2(REDO_SIZE.C)}M, D ${num2(REDO_SIZE.D)}M late and ${num2(REDO_SIZE.EARLY_D)}M early, after a compaction ${num2(DATA.DRIFTED / DATA.DRIFTS)}M`,
     why: () => `The tokens of the sessions while they did the work again; for a wrong reading, the work thrown away when that is more. A token is counted once. Together they are ${Math.round(DATA.REDONE.A + DATA.REDONE.B + DATA.REDONE.C + DATA.REDONE.D + DATA.REDONE.EARLY_D + DATA.DRIFTED)}M of the jobs' ${withCommas(Math.round(WORK_TOKENS))}M of work. One late D is most of its size: its work ran for ten hours before the human saw it.` },
-  { number: 'Redone work errs too', value: () => `x${num2(1 / (1 - redoRate(DATA.JOB_TOKENS, SETUPS.skill)))}`,
-    why: () => `Work that is done again is work: it has its own reviews, its own sessions and its own faults, which are done again too. With a share r of the tokens done again, the first pass grows to 1 + r + r x r + ..., which is 1 / (1 - r): a job of 5M with a share of 10% comes to 5.56M, and not to 5.5M. In the jobs r is ${pct(redoRate(DATA.JOB_TOKENS, SETUPS.skill))}: ${rateParts()}. The reviews are not in it. With them (${num2(SETUPS.skill.reviews)} a piece, each ${num2(REVIEW_SIZE)} of a piece: x${num2(1 + SETUPS.skill.reviews * REVIEW_SIZE)}) a token of redone work comes to ${num2(REDONE)} tokens here.` },
+  { number: 'Redone work errs too', value: () => `x${num2(1 / (1 - REDO_SHARE))}`,
+    why: () => `Work that is done again is work: it has its own reviews, its own sessions and its own faults, which are done again too. With a share r of the tokens done again, the first pass grows to 1 + r + r x r + ..., which is 1 / (1 - r): a job of 5M with a share of 10% comes to 5.56M, and not to 5.5M. In the jobs r is ${pct(REDO_SHARE)}: ${rateParts()}. The reviews are not in it. With them (${num2(REVIEWS_A_PIECE)} a piece, each ${num2(REVIEW_SIZE)} of a piece: x${num2(1 + REVIEWS_A_PIECE * REVIEW_SIZE)}) a token of redone work comes to ${num2(REDONE)} tokens here.` },
   { number: `The human's messages in the jobs`, value: () => `${DATA.INTERACTIONS}, in ${DATA.SITTINGS} sittings`,
     why: () => `Counted in the logs. A sitting is a run of the human's messages with less than 20 minutes between two. The ${DATA.SITTINGS} sittings took ${Math.round(DATA.FOCUS)} minutes, so a message costs the human ${(DATA.FOCUS / DATA.INTERACTIONS).toFixed(1)} minutes: reading what the session wrote, and answering.` },
   { number: 'How often a guess proved wrong',
@@ -53,85 +55,57 @@ const MEASURED_ROWS = [
     why: () => `The skill names a model per role: Opus where a session judges, Sonnet for mechanical work (implementer, test writer, helper); Fable ran a part of the main sessions. They give ${modelPrice().toFixed(3)} USD per million tokens.` },
   { number: 'Price of a million tokens, per model',
     value: () => `Opus ${MODEL_PRICE.opus.toFixed(3)}, Fable ${MODEL_PRICE.fable.toFixed(3)}, Sonnet ${MODEL_PRICE.sonnet.toFixed(3)} USD`,
-    why: () => `Anthropic's list price (https://platform.claude.com/docs/en/about-claude/pricing) of Opus 5.5, Fable 5.2 and Sonnet 5.5, read 2026-12-22, for the tokens the jobs ran on each: over all 94.9% are history read from the cache at the lowest price, 4.1% are written to the cache, 1.1% are output. So a million tokens of a session cost a small part of what a million output tokens cost. Fable's is higher since it ran main sessions, which write more. Of the mix, ${mixPrice.toFixed(2)} USD per million is the history: a longer history adds tokens at that price alone, so twice the history is twice the tokens and not twice the dollars.` },
+    why: () => `Anthropic's list price (https://platform.claude.com/docs/en/about-claude/pricing) of Opus 5.5, Fable 5.2 and Sonnet 5.5, read 2026-12-22, for the tokens the jobs ran on each: over all 94.9% are history read from the cache at the lowest price, 4.1% are written to the cache, 1.1% are output. So a million tokens of a session cost a small part of what a million output tokens cost. Fable's is higher since it ran main sessions, which write more.` },
 ];
 
 const GUESS_ROWS = [
   { number: 'A switch of context of the human', value: (o) => `${plain(o.switch)} minute${o.switch === 1 ? '' : 's'}`,
-    why: () => 'A switch has two parts: getting into the job, which is reading what the session wrote while you were away and recalling where the job stands, and getting back into the work you left. The author puts his own at 5 to 10 minutes in one place and at about 20 in his notes. The script takes the middle of the lower one, so that the table leans less on this value; at 40 to 100 USD an hour the three answers below are the same with 20. `--switch` sets yours. An answer you give while you are there costs no switch, and one that interrupts you costs a whole one.' },
+    why: () => 'A switch has two parts: getting into the job, which is reading what the session wrote while you were away and recalling where the job stands, and getting back into the work you left. The author puts his own at 5 to 10 minutes in one place and at about 20 in his notes. The script takes the middle of the lower one, so that the table leans less on this value; at 40 to 100 USD an hour the three answers below are the same with 20. `--switch` sets yours in parts 1 and 3; part 2 does not take it. An answer you give while you are there costs no switch, and one that interrupts you costs a whole one.' },
   { number: `An hour of the human's waiting`, value: () => 'a quarter of the pay',
-    why: () => `While a build runs the human does other work, at a loss.` },
-  { number: 'What a compaction writes', value: () => `${GUESS.SUMMARY}k tokens`,
-    why: () => `The summary, from a reply that reads the whole history once more. The logs do not list that reply, so it is added here, for each setup alike: ${num2(DATA.FULL + GUESS.SUMMARY)}k tokens a compaction for this skill, ${num2(PLAIN_FULL + GUESS.SUMMARY)}k with no skill.` },
-  { number: 'What a plain compaction loses', value: () => `in ${pct(GUESS.DRIFT.SHARE)} of them, ${GUESS.DRIFT.SIZE}M tokens of work`,
-    why: () => `A plain summary holds a short copy of the plan, the rules and the prompt, and a session acts on the copy. The jobs ran with this skill's compaction, so the logs hold no count of the plain one.` },
-  { number: 'Wrong readings found late with no direction check', value: () => `${DATA.EVENTS.D}, in place of ${DATA.LATE_D}`,
-    why: () => `Nothing is put to you before the work, so each of the ${DATA.EVENTS.D} is built on. The logs hold no large job without this skill. At 40 USD an hour the bill of "No skill" is under this skill's when that count is ${turnOfD()} or fewer. A late one is given the size counted here, where several sessions ran: a session of your own runs ${Math.round(OWN_SESSION)}M tokens before you read its result, and a late one costs ${Math.round(REDO_SIZE.D)}M.` },
-  { number: 'How much more often a session errs over 300k', value: () => `x${num2(1 + DATA.OWN.AT[367].RISE)} for sessions that run to 367k, x${num2(1 + DATA.OWN.AT[967].RISE)} to 967k`,
-    why: () => `Up to 300k the logs give the level and do not settle a rise: between 138k and 251k of context the tokens done again per token of work change by a factor of 1.37, with 0.79 to 2.42 as its 95% interval, so no rise fits and a doubling does too. The level is held flat there. Over 300k the logs give no rate. There the rise is the one of the README's table, a test score and no count of real work: its share of wrong answers against the one at 300k, on what a session writes over 300k alone. The work of "No skill" is then right to ${rightAt(367, 1)} at 367k and ${rightAt(967, 1)} at 967k, before what its compactions lose of what you asked for; with half the rise ${rightAt(367, 0.5)} and ${rightAt(967, 0.5)}, with twice ${rightAt(367, 2)} and ${rightAt(967, 2)}. So it says little about Claude Code as it comes, and it decides that the work of the longest sessions does not come out best.` },
-  { number: 'What a compaction keeps of what you asked for', value: () => `${pct(GUESS.KEEP)} in the chat, ${pct(DATA.ASKED.IN_FILES / DATA.ASKED.POINTS)} in the plan files`,
-    why: () => `The next summary is written from the last one, so in the chat the loss adds up: ${pct(GUESS.KEEP ** 4)} is left after 4 compactions and ${pct(GUESS.KEEP ** 20)} after 20. 81% is published for real sessions (arXiv 2610.31778, section 4.2). The plan files are read again as they are: ${DATA.ASKED.IN_FILES} of ${DATA.ASKED.POINTS} points that the author made in two of the jobs stood in them. None of the jobs counted here ran without plan files.` },
-  { number: 'Your messages to a session of your own', value: () => '2, in one sitting',
-    why: () => `A request, and a read of what came back. With 1 the bill of "No skill" at 40 USD an hour is ${billWith(1)} USD, with 3 it is ${billWith(3)}, against ${billWith(2)} with 2 and ${usd(compute({ pay: 40 }).setups.skill.bill)} for this skill.` },
+    why: () => `While a build runs the human does other work, at a loss. Part 3 counts it; the bill of part 2 leaves your waiting out.` },
+  { number: 'What a compaction keeps of what you asked for', value: () => `${pct(GUESS.KEEP)} in the chat, ${pct(F_PLAN)} with plan files`,
+    why: () => `The next summary is written from the last one, so in the chat the loss adds up: ${pct(GUESS.KEEP ** 4)} is left after 4 compactions and ${pct(GUESS.KEEP ** 20)} after 20. 81% is published for real sessions (arXiv 2610.31778, section 4.2). With the plan and the spec kept up during the work, the session after a compaction reads them again. ${pct(F_PLAN)} comes from one event of a loss in the logs, marked there as not sure, read back through the same rule: a guess. None of the jobs counted here ran without plan files.` },
 ];
 
-// The figures in those reasons, computed.
-const OWN_SESSION = DATA.OWN.AT[PLAIN_FULL].TOKENS / DATA.OWN.SESSIONS; // million tokens of a session a person typed in
-function turnOfD() { let D = DATA.EVENTS.D; while (D > 0) { const { noskill, skill } = compute({ pay: 40, sets: { 'noskill.D': D } }).setups; if (noskill.bill < skill.bill) return D; D--; } return 0; }
-function rightAt(full, strength) { const { accuracy, held } = compute({ full, sets: { 'noskill.errs': 1 + strength * DATA.OWN.AT[full].RISE } }).setups.noskill; return share(accuracy / held); }
-function billWith(messages) { return usd(compute({ pay: 40, sets: { 'noskill.interactions': SETUPS.noskill.interactions * messages / 2, 'noskill.perSitting': messages } }).setups.noskill.bill); }
+// The third table of `--numbers`: what calc-core.mjs exports of the ledger behind part 2, a row per cell, with the line it is taken from.
+const LEDGER_JOBS = Object.entries(R_JOBS).map(([id, job]) => ({ id, name: `${job.work}M ${job.there ? 'there' : 'away'}` }));
+const RFIG_NAMES = { usd: 'tokens, USD', clock: 'the job, minutes', his: 'your time, minutes' };
+const LEDGER_NOTE = `Part 2 of the result is one ledger of a job's terms with the rule of your check-ins: you look about once in ${PICKS.interval} minutes of the sessions' work, and with you away your return is the check-in. The ledger is counted at four jobs of work (${LEDGER_JOBS.map((j) => j.name).join(', ')}), and a job of another size from ${RANGE[0]}M to ${RANGE[1]}M is worked out from them. A design's switch moves the terms that design owns, and no skill is the ledger with the five off: one session does the whole job.`;
+const LEDGER_NAMES = 'A `set` cell stands in place of a figure of the state and an `add` cell is added to it: `usd` the USD of the tokens, `clockOff` the minutes of the job without its waits for you, `waits` those waits, `his` your minutes, `f` the share of what a session needs that a compaction cannot take, `shared` your acts that fall on the switch of a check-in, `sessions` the sessions the job is cut into. A cell that is once a job does not grow with the job.';
 
-const SETUP_NOTE = `This skill's column is counted in the jobs. "No skill" is a person who does the same work in sessions of their own, one after another, in Claude Code as it comes. ${DATA.OWN.SESSIONS} sessions the author typed in (${num2(DATA.OWN.CONTENT)}M of content) give its sizes: they ran with a window of 300k, so their growth is replayed, reply by reply, to the ${PLAIN_FULL}k at which Claude Code compacts by itself (version 2.1.334, December 2026; Anthropic can change it). Its faults are what this skill's pieces with no review met, over all the pieces. A fault that only a review finds stays in the result there: the bill does not hold it, and the row "Right in the result" does. The light and the heavy skill are guesses by the same rule.`;
+function ledgerRows() {
+  const rows = [];
+  for (const [i, design] of DESIGNS.entries()) {
+    const figures = RFIG[i + 1]; // the four designs an earlier count measured; none for design 5
+    if (!figures) continue;
+    for (const [field, name] of Object.entries(RFIG_NAMES)) rows.push([`Design ${i + 1} off alone (${design.name}): ${name}`, ...LEDGER_JOBS.map((j) => num2(figures[field][j.id])), 'calc-table.md:22-60']);
+  }
+  for (const id of SETUP_IDS) {
+    for (const part of ['add', 'set']) {
+      for (const [name, cells] of Object.entries(COLUMNS[id][part] ?? {})) {
+        for (const c of [cells].flat()) rows.push([`${SETUP_NAMES[id]}: ${part} ${name}${c.fixed ? ', once a job' : ''}`, ...c.at.map(num2), `${c.src} (${c.kind})`]);
+      }
+    }
+    for (const [name, c] of Object.entries(COLUMNS[id].claims ?? {})) if (c.at) rows.push([`${SETUP_NAMES[id]}: ${name}`, ...c.at.map(num2), `${c.src} (${c.kind})`]);
+  }
+  return rows;
+}
 
-// A row of the setups' table: its number, how a setup's value is printed, the reason the guesses differ.
-const jobsRow = (name) => `${name}, in ${DATA.AGENTS} agent sessions`;
-const SETUP_ROWS = [
-  { number: 'What it is', cell: null,
-    words: ['Claude Code as it comes: your own sessions, one after another', 'Roles or commands in a prompt, a plan written once, no hook',
-      'A pipeline of roles with two reviewers on a piece, a small piece too; its plan is put to the human as here', 'This repository'],
-    why: '' },
-  { number: 'Reviews per piece of work', cell: (s) => num2(s.reviews),
-    why: `No review; a review role used on one piece in ten; two reviewers on a piece; here a review where a mistake multiplies, ${DATA.REVIEWS_N} for ${DATA.PIECES} pieces. ${DATA.CHECKED.work.N + DATA.CHECKED.fit.N} of them go by the piece; the ${DATA.CHECKED.plan.N + DATA.CHECKED.reading.N} of a plan or of the reading of you go by the step of a plan.` },
-  { number: 'Text a session carries from its start', cell: (s) => `${num2(s.text)}k`,
-    why: `The harness's own prompt, the skill's text and the task. A skill's text is sent again on a reply; 5k and 10k more are guesses. Sessions here that did not load the skill started no smaller.` },
-  { number: 'Content read again', cell: (s) => pct(s.again),
-    why: `What a fresh session reads that another had read, per token of the work's own content: first contexts, files, dispatches. Here ${pct(DATA.STARTS)} of the content are first contexts of agents and ${pct(DATA.REPEATS)} are reads of a part another session had read. A person's own sessions are fewer and longer; the two other skills divide as this one does.` },
-  { number: 'Plan files, share of the content', cell: (s) => pct(s.plan),
-    why: 'Written and read, per token of the work\'s own content. No plan file; a plan written once and kept in the history; the heavy skill is given this skill\'s value.' },
-  { number: 'Tokens a reply sends', cell: (s) => `${num2(s.context)}k`,
-    why: `The mean context of the sessions. The replay of the author's own sessions gives "No skill"; compacted at 266k, as they were, it gives ${DATA.OWN.AT[266].CONTEXT}k, and the logs hold ${DATA.OWN.CONTEXT}k.` },
-  { number: 'Size at which a session compacts', cell: (s) => `${num2(s.full)}k`,
-    why: 'What Claude Code does by itself, against the sessions of the jobs, which ran with a window of 300k and compacted near 266k.' },
-  { number: 'Compactions per 1M of content', cell: (s) => num2(s.compactions),
-    why: `Here ${DATA.COMPACTIONS} times in ${num2(DATA.CONTENT)}M, the main sessions with them. In the replay ${DATA.OWN.AT[PLAIN_FULL].COMPACTIONS} times in ${num2(DATA.OWN.CONTENT)}M: a session of a person goes on until it is full, and a piece cut to the limit compacts once or not at all.` },
-  { number: 'Tokens done again per compaction', cell: (s) => `${+s.drift.toFixed(3)}M`,
-    why: `Here ${num2(DATA.DRIFTED)}M over ${DATA.COMPACTIONS} compactions. The three others compact the plain way, by the guess above.` },
-  { number: 'Sessions running at one time', cell: (s) => num2(s.atOnce),
-    why: 'Agents run together when their pieces wait for no other piece. It is the mean over the time when at least one ran. A person\'s own sessions and a command per stage run one after another; the heavy skill is given this skill\'s value.' },
-  { number: 'Share of the tokens on Sonnet', cell: (s) => pct(s.sonnet),
-    why: 'The agent types for mechanical work run on Sonnet; without them the work runs on the model of the session.' },
-  { number: jobsRow('A'), cell: (s) => num2(s.A),
-    why: `Of this skill's ${DATA.EVENTS.A}, reviewers found ${DATA.REVIEWER_A} in ${DATA.REVIEWS_N} reviews; the other ${DATA.EVENTS.A - DATA.REVIEWER_A} came from the ${DATA.PIECES - DATA.REVIEWS_N} pieces with none. With no review the ${DATA.EVENTS.A - DATA.REVIEWER_A} are taken over all ${DATA.PIECES} pieces, and what a reviewer would have found stays in the result. With a review on each piece the ${DATA.REVIEWER_A} are taken over all of them.` },
-  { number: jobsRow('B'), cell: (s) => num2(s.B),
-    why: 'One session after another meets what the one before left, so its work fits: 0. Roles and stages hand work over more often, and a handover is where work stops fitting: 1.5 times, a guess.' },
-  { number: jobsRow('C'), cell: (s) => num2(s.C),
-    why: `Later work was built on a piece that no check had seen. This skill's ${DATA.EVENTS.C}, over all the pieces when none has a review; a quarter of them when each has two reviewers, a guess.` },
-  { number: `D found late, in ${DATA.AGENTS} agent sessions`, cell: (s) => num2(s.D),
-    why: `With no direction put to the human before the work, the ${DATA.EVENTS.D - DATA.LATE_D} that were caught early here are found late too: a guess. A plan shown once catches a wrong reading made before the work starts and misses one made at a later message: half of them, a guess. A reviewer checks the work against its task, and the wrong reading is in the task: reviews leave D as it is.` },
-  { number: 'How often a session errs, by its context', cell: (s) => num2(s.errs),
-    why: () => 'It multiplies A, C and the faults that stay in the result. Sessions that compact under 300k are given the level of the logs; the rise over it is the guess above.' },
-  { number: `Messages that keep the work going, per agent session`, cell: (s) => num2(s.interactions),
-    why: `A request and a read at the end of each session of your own (one of them takes in what ${num2(DATA.OWN.AT[PLAIN_FULL].TOKENS / DATA.OWN.SESSIONS / WORTH)} agent sessions do; a guess); a command per stage, a guess; the heavy skill as here, where the main session starts the next piece itself.` },
-  { number: 'Messages on the agents, per agent session', cell: (s) => num2(s.steering),
-    why: `Which agents may run, on which model, and when to report: ${DATA.STEERING} of the ${DATA.INTERACTIONS} messages here. With no agents there are none.` },
-  { number: `Messages on the direction, per agent session`, cell: (s) => num2(s.questions),
-    why: `What the human says on what to build: ${DATA.DIRECTING} of the ${DATA.INTERACTIONS} messages here. Without a direction check nobody asks, and the wrong reading is found late, under D.` },
-  { number: 'Messages per sitting', cell: (s) => num2(s.perSitting),
-    why: () => `A sitting is a run of messages with less than 20 minutes between two, and a switch of context is paid per sitting, not per message: here ${DATA.INTERACTIONS} messages in ${DATA.SITTINGS}. A session of your own runs for about ${Math.round(DATA.OWN.AT[PLAIN_FULL].TOKENS / DATA.OWN.SESSIONS / DATA.SESSION * DATA.SESSION_MIN)} minutes, so you come once to read its result and ask for the next: 2, a guess.` },
-];
+// What a column holds beside its cells. The words for what it claims of its work are calc-design's for those names.
+const CLAIMS = { file: 'the work stands in a file', readAgain: 'a session reads that file again after a compaction', cut: 'the job is cut into more than one session' };
+function columnNotes() {
+  return SETUP_IDS.flatMap((id) => {
+    const column = COLUMNS[id], notes = [];
+    if (column.values === null) notes.push('its values wait');
+    if (column.reference) notes.push(`after ${column.reference}, heavy on the ${column.heavyOn}`);
+    if (column.out?.length) notes.push(`terms taken out of your minutes: ${column.out.join(', ')}`);
+    const claimed = Object.entries(column.claims ?? {}).filter(([, v]) => v === true).map(([name]) => CLAIMS[name] ?? name);
+    if (claimed.length) notes.push(claimed.join(', '));
+    return notes.length ? [`- **${SETUP_NAMES[id]}:** ${notes.join('; ')}.`] : [];
+  });
+}
 
 const PAYS = [30, 40, 50, 60, 70, 80, 90, 100];
-const SIZES = [1, 10, 100, 1000, 10000, 100000, 1000000];
 
 // ---------------------------------------------------------------------------
 // Printing
@@ -157,9 +131,7 @@ function usd(x) {
   return `${(x / 1000000).toFixed(2)}M`;
 }
 
-function minutes(m) { return m === Infinity ? 'no end' : m >= 120 ? `${Math.round(m / 60)} h` : `${Math.round(m)} min`; }
 function ratio(r) { return Number.isFinite(r) ? `x${r.toFixed(2)}` : '-'; }
-const share = (x) => `${Math.round(x * 100)}%`;
 
 // Up to two decimals, no trailing zero: 0.1, 7.5, 0.19, 4.
 function num2(x) { return String(+x.toFixed(2)); }
@@ -182,28 +154,82 @@ function grid(rows, align) {
 
 const ANSWER_WORDS = { guess: 'guess', 'ask-present': 'ask when you are there', 'ask-interrupt': 'ask, also by an interruption' };
 
-function resultText(r) {
+// Part 2 prints a row of `bills` as it comes: USD with its cents, the job in hours, your time in minutes, the share in percent.
+const money = (x) => withCommas(x.toFixed(2));
+const PART2_ROWS = [
+  ['Tokens, USD', (s) => money(s.tokensUsd)],
+  ['The job takes', (s) => `${(s.time / 60).toFixed(1)} h`],
+  ['Your time', (s) => `${Math.round(s.humanLoad)} min`],
+  ['Your time, USD', (s) => money(s.humanUsd)],
+  ['The bill, USD', (s) => money(s.bill)],
+  ['Right at a check-in', (s) => `${(s.rightAtCheckin * 100).toFixed(2)}%`],
+];
+const NO_FIGURE = { open: 'values wait', outside: 'outside', refused: 'refused' };
+
+// A text cut at its spaces into lines of MAX_LINE at most, each indented by three.
+function wrapped(text) {
+  const lines = [];
+  for (const word of text.split(' ')) {
+    if (lines.length && lines[lines.length - 1].length + 1 + word.length <= MAX_LINE) lines[lines.length - 1] += ` ${word}`;
+    else lines.push(`   ${word}`);
+  }
+  return lines;
+}
+
+const designsOff = (off) => Object.fromEntries(off.map((id) => [id, false]));
+const designNumber = (id) => DESIGN_IDS.indexOf(id) + 1;
+const offWords = (off) => wrapped(`This skill with off: ${off.map((id) => `design ${designNumber(id)} (${DESIGNS[designNumber(id) - 1].name})`).join(', ')}.`);
+
+// A difference with its sign; one that prints as 0 has no minus.
+function signed(x, digits) {
+  const t = Math.abs(x).toFixed(digits);
+  return (x < 0 && Number(t) !== 0 ? '-' : '+') + t;
+}
+const signedNum = (x) => (x > 0 ? '+' : '') + num2(x);
+
+// What one design off costs this skill: the row with that design off less the row with the five on. Under it the design's own terms, as
+// `termOf` gives them, before the rule of your check-ins.
+function designLines({ work, there, pay }, id) {
+  const k = designNumber(id);
+  const on = bill({ work, there, pay }), without = bill({ work, there, pay, designs: designsOff([id]) });
+  if (without.state !== 'ok') return wrapped(`Design ${k} off: ${without.why}`);
+  const { change, own, gap } = termOf({ work, there, design: id });
+  const terms = (t) => `${signedNum(t.tokensUsd)} USD, job ${signedNum(t.time)} min, yours ${signedNum(t.humanLoad)} min`;
+  const gaps = gap ? [['tokensUsd', (x) => `${signedNum(x)} USD`], ['time', (x) => `job ${signedNum(x)} min`], ['humanLoad', (x) => `yours ${signedNum(x)} min`]]
+    .filter(([field]) => gap[field] !== null).map(([field, words]) => words(gap[field])) : [];
+  return [
+    `   Design ${k} off: tokens ${withCommas(signed(without.tokensUsd - on.tokensUsd, 2))} USD, job ${signed((without.time - on.time) / 60, 1)} h, your time ${signed(without.humanLoad - on.humanLoad, 0)} min, bill ${withCommas(signed(without.bill - on.bill, 2))} USD`,
+    '      own terms, before your check-ins act:',
+    `      change ${terms(change)}`,
+    `      own ${own ? terms(own) : 'none: no earlier count of this design at this job'}`,
+    `      gap ${gaps.length ? gaps.join(', ') : 'none'}`,
+  ];
+}
+
+// Part 2: the four setups of one job by `bills`, then a part per design switched off.
+function setupsPart({ work, there, pay, setups }, off) {
+  const L = [`2. A job of ${plain(work)}M tokens of work, with you ${there ? 'there' : 'away'}, under four setups`];
+  const outside = SETUP_IDS.map((id) => setups[id]).find((s) => s.state === 'outside');
+  if (outside) return [...L, ...wrapped(outside.why)];
+  if (off.length) L.push(...offWords(off));
+  L.push(...grid([
+    ['', ...SETUP_IDS.map((id) => SETUP_NAMES[id])],
+    ...PART2_ROWS.map(([label, print]) => [label, ...SETUP_IDS.map((id) => (setups[id].state === 'ok' ? print(setups[id]) : NO_FIGURE[setups[id].state]))]),
+  ], ['l', 'r', 'r', 'r', 'r']));
+  for (const id of SETUP_IDS) if (setups[id].state === 'refused') L.push(...wrapped(`${SETUP_NAMES[id]}: ${setups[id].why}`));
+  for (const id of off) L.push(...designLines({ work, there, pay }, id));
+  L.push('   The USD here stand at the ledger\'s own prices; --price and --switch move parts 1 and 3.');
+  return L;
+}
+
+function resultText(r, off) {
   const L = [];
   L.push(`The equation in USD: your pay ${plain(r.pay)} USD an hour, a token ${r.price.toFixed(3)} USD per million.`);
   L.push('');
   L.push('1. Your time in tokens');
   L.push(`   An hour of you costs what ${tok(r.hour.tokens)} tokens cost: ${r.hour.sessions.toFixed(1)} agent sessions.`);
   L.push('');
-  L.push(`2. A job of ${tok(r.size)} tokens of work, under four setups`);
-  const cols = (f) => SETUP_IDS.map((id) => f(r.setups[id]));
-  L.push(...grid([
-    ['', ...SETUP_IDS.map((id) => SETUP_NAMES[id])],
-    ['Work, tokens', ...cols((s) => tok(s.work))],
-    ['Reviews, tokens', ...cols((s) => tok(s.reviews))],
-    ['Redo (work done again), tokens', ...cols((s) => tok(s.redo))],
-    ['Tokens, USD', ...cols((s) => usd(s.tokensUsd))],
-    ['Your time', ...cols((s) => minutes(s.humanMinutes))],
-    ['Your time, USD', ...cols((s) => usd(s.humanUsd))],
-    ['The bill, USD', ...cols((s) => usd(s.bill))],
-    ['Against this skill', ...cols((s) => ratio(s.ratio))],
-    ['Right in the result', ...cols((s) => `${Math.round(s.accuracy * 100)}%`)],
-    ['The job takes', ...cols((s) => minutes(s.time))],
-  ], ['l', 'r', 'r', 'r', 'r']));
+  L.push(...setupsPart(r, off));
   L.push('');
   L.push('3. When a question to you pays');
   L.push(`   Your answer costs ${r.answer.present.toFixed(2)} USD when you are there (${tok(r.answer.presentTokens)} tokens),`);
@@ -217,36 +243,44 @@ function resultText(r) {
   return L.join('\n') + '\n';
 }
 
-function byPayText(rows, size, price) {
-  const L = [`The bill in USD for a job of ${tok(size)} tokens of work, by your pay, and against this skill's`];
+// --by: a row per pay at one job, or per size of job at one pay; `setups` is the row of `bills` behind it.
+function byRows({ by, work, there, pay, off, price }) {
+  const setupsAt = (job) => bills({ ...job, there, designs: designsOff(off) }).setups;
+  return by === 'pay'
+    ? PAYS.map((p) => ({ pay: p, hourTokens: hourOf(p, price).tokens, setups: setupsAt({ work, pay: p }) }))
+    : ONE_SESSION_SIZES.map((w) => ({ work: w, setups: setupsAt({ work: w, pay }) }));
+}
+
+// The bills alone, as --json prints a row: null for a column with no figure.
+const billsOf = (setups) => Object.fromEntries(SETUP_IDS.map((id) => [id, setups[id].bill]));
+
+// The lines under a table of --by: why a column has no figure at a job, each reason once.
+function whyLines(rows) {
+  const why = new Set(rows.flatMap((row) => SETUP_IDS.map((id) => row.setups[id])).filter((s) => s.state === 'outside' || s.state === 'refused').map((s) => s.why));
+  return [...why].flatMap(wrapped);
+}
+
+function byPayText(rows, { work, there, off }) {
+  const L = [`The bill in USD, ${plain(work)}M tokens of work, with you ${there ? 'there' : 'away'}, by your pay, and against this skill's`];
+  if (off.length) L.push(...offWords(off));
+  const bar = (s, skill) => (s.state !== 'ok' ? NO_FIGURE[s.state] : skill.state === 'ok' ? `${money(s.bill)} ${ratio(s.bill / skill.bill)}` : money(s.bill));
   L.push(...grid([
-    ['Pay, USD an hour', ...SETUP_IDS.map((id) => SETUP_NAMES[id]), 'An hour of you'],
-    ...rows.map((row) => [plain(row.pay), ...SETUP_IDS.map((id) => `${usd(row.bills[id])} ${ratio(row.bills[id] / row.bills.skill)}`), `${tok(row.hourTokens)} tokens`]),
+    ['Pay, USD/h', ...SETUP_IDS.map((id) => SETUP_NAMES[id]), 'An hour of you'],
+    ...rows.map((row) => [plain(row.pay), ...SETUP_IDS.map((id) => bar(row.setups[id], row.setups.skill)), `${tok(row.hourTokens)} tokens`]),
   ], ['r', 'r', 'r', 'r', 'r', 'r']));
+  L.push(...whyLines(rows));
   return L.join('\n') + '\n';
 }
 
-function bySizeText(rows, pay, price) {
-  const L = [`The bill in USD at your pay ${plain(pay)} USD an hour, by the size of the job`];
+function byWorkText(rows, { pay, there, off }) {
+  const L = [`The bill in USD at your pay ${plain(pay)} USD an hour, by the size of the job, with you ${there ? 'there' : 'away'}`];
+  if (off.length) L.push(...offWords(off));
   L.push(...grid([
     ['Tokens of work', ...SETUP_IDS.map((id) => SETUP_NAMES[id])],
-    ...rows.map((row) => [tok(row.size), ...SETUP_IDS.map((id) => usd(row.bills[id]))]),
+    ...rows.map((row) => [`${plain(row.work)}M`, ...SETUP_IDS.map((id) => (row.setups[id].state === 'ok' ? money(row.setups[id].bill) : NO_FIGURE[row.setups[id].state]))]),
   ], ['r', 'r', 'r', 'r', 'r']));
+  L.push(...whyLines(rows));
   return L.join('\n') + '\n';
-}
-
-function byRows(by, opts) {
-  if (by === 'pay') {
-    return PAYS.map((pay) => {
-      const s = evaluate(opts.size, pay, opts.price, opts.setups, opts.switch);
-      return { pay, hourTokens: hourOf(pay, opts.price).tokens, bills: billsOf(s) };
-    });
-  }
-  return SIZES.map((size) => ({ size, bills: billsOf(evaluate(size, opts.pay, opts.price, opts.setups, opts.switch)) }));
-}
-
-function billsOf(s) {
-  return { noskill: s.noskill.bill, light: s.light.bill, heavy: s.heavy.bill, skill: s.skill.bill };
 }
 
 // `--numbers`: the three tables, from the data, with the values the script computes with.
@@ -260,14 +294,13 @@ function numbersText(opts) {
   for (const row of MEASURED_ROWS) L.push(`| ${cell(row.number)} | ${row.value()} | ${row.why()} |`);
   L.push('', '**Guesses**', '', '| Number | Value | Why this value |', '|---|---|---|');
   for (const row of GUESS_ROWS) L.push(`| ${cell(row.number)} | ${row.value(opts)} | ${row.why()} |`);
-  L.push('', '**The four setups**', '', SETUP_NOTE, '');
-  L.push(`| Number | ${SETUP_IDS.map((id) => SETUP_NAMES[id]).join(' | ')} |`, '|---|---|---|---|---|');
-  for (const row of SETUP_ROWS) {
-    const cells = row.cell ? SETUP_IDS.map((id) => row.cell(opts.setups[id])) : row.words;
-    L.push(`| ${row.number} | ${cells.join(' | ')} |`);
-  }
-  L.push('', 'Why the guesses differ:', '');
-  for (const row of SETUP_ROWS) if (row.why) L.push(`- **${row.number}:** ${cell(row.why)}`);
+  L.push('', '**The ledger**', '', LEDGER_NOTE, '');
+  L.push('The ledger\'s own cells stand in shared.md. Below is what calc-core.mjs exports: what an earlier count measured that one design switched off adds (under 0: takes off), and what each column beside no skill and this skill holds.', '');
+  L.push(`| Cell | ${LEDGER_JOBS.map((j) => j.name).join(' | ')} | From |`, '|---|---|---|---|---|---|');
+  for (const row of ledgerRows()) L.push(`| ${row.join(' | ')} |`);
+  const notes = columnNotes();
+  if (notes.length) L.push('', ...notes);
+  if (SETUP_IDS.some((id) => COLUMNS[id].set || COLUMNS[id].add)) L.push('', LEDGER_NAMES);
   return L.join('\n') + '\n';
 }
 
@@ -282,19 +315,19 @@ const USAGE = `Usage: node calculate.mjs [options]
 What a job costs you under four setups, what an hour of you is worth in tokens,
 and which questions to you pay. With no option it asks your pay.
 
-  --pay <n>                  your pay, USD an hour, above 0 (no prompt)
-  --size <n>                 the job in tokens of work: 250M, 2.5B; 1M to 1000B [1B]
-  --price <n>                USD per million tokens, above 0, in place of the model mix
-  --switch <n>               minutes lost to one switch of context of yours, 0 to 120 [7.5]
-  --set <setup>.<factor>=<n> change one value of a setup (0 or more); may repeat
-                             setups: ${SETUP_IDS.join(', ')}
-                             factors: ${FACTORS.join(', ')}
-  --by pay|size              the bill for pays 30 to 100, or for sizes 1M to 1000B
-  --json                     the result as JSON (pay 40 when --pay is not given)
-  --numbers                  how a number was picked, as Markdown tables
-  --check <file>             exit 0 when the regions of the file are what this prints
-  --update <file>            rewrite those regions from this output
-  --help                     this text
+  --pay <n>         your pay, USD an hour, above 0 (no prompt)
+  --work <n>        the job's work in million tokens, above 0 [5]; figures from 0.2 to 50
+  --away            you are away while the job runs; without it you are there
+  --off <designs>   this skill with designs off, by number or name, with commas; may repeat
+                    designs: ${DESIGN_IDS.map((id, i) => `${i + 1} ${id}`).join(', ')}
+  --price <n>       USD per million tokens, above 0, in place of the model mix (parts 1, 3)
+  --switch <n>      minutes lost to one switch of context of yours, 0 to 120 [7.5] (parts 1, 3)
+  --by pay|work     the bill for pays 30 to 100, or for jobs of 0.2M to 50M
+  --json            the result as JSON (pay 40 when --pay is not given)
+  --numbers         how a number was picked, as Markdown tables
+  --check <file>    exit 0 when the regions of the file are what this prints
+  --update <file>   rewrite those regions from this output
+  --help            this text
 
 A region of a file: <!-- calculate: ARGS --> ... <!-- /calculate -->
 `;
@@ -307,23 +340,30 @@ function parseNumber(text) {
   return Number.isFinite(n) ? n : null;
 }
 
-const WITH_VALUE = new Set(['--pay', '--size', '--price', '--switch', '--set', '--by', '--check', '--update']);
-const WITHOUT_VALUE = new Set(['--json', '--numbers', '--help']);
+const WITH_VALUE = new Set(['--pay', '--work', '--off', '--price', '--switch', '--by', '--check', '--update']);
+const WITHOUT_VALUE = new Set(['--away', '--json', '--numbers', '--help']);
+// Flags of an earlier count of the four setups: the call ends with one line that says what takes their place.
+const GONE = {
+  '--size': '--size is gone: --work <n> gives the job in million tokens of work',
+  '--set': '--set is gone: the four setups come from one ledger; --off <designs> switches designs of this skill off',
+};
 
 function parseArgs(argv) {
   const opts = {
-    pay: undefined, size: 1000, price: modelPrice(), priceGiven: false, switch: GUESS.SWITCH, by: null, sets: {}, json: false, numbers: false,
-    check: null, update: null, help: false, setups: Object.fromEntries(SETUP_IDS.map((id) => [id, { ...SETUPS[id] }])),
-    given: new Set(),
+    pay: undefined, work: 5, there: true, off: [], price: modelPrice(), priceGiven: false, switch: GUESS.SWITCH, by: null, json: false, numbers: false,
+    check: null, update: null, help: false, given: new Set(),
   };
   for (let i = 0; i < argv.length; i++) {
     let flag = argv[i];
     let value;
+    const name = flag.split('=')[0];
+    if (Object.hasOwn(GONE, name)) throw new Usage(GONE[name]);
     const eq = flag.startsWith('--') ? flag.indexOf('=') : -1;
     if (eq > 0 && WITH_VALUE.has(flag.slice(0, eq))) { value = flag.slice(eq + 1); flag = flag.slice(0, eq); }
     if (WITHOUT_VALUE.has(flag) && value === undefined) {
       opts.given.add(flag);
-      if (flag === '--json') opts.json = true;
+      if (flag === '--away') opts.there = false;
+      else if (flag === '--json') opts.json = true;
       else if (flag === '--numbers') opts.numbers = true;
       else opts.help = true;
       continue;
@@ -340,12 +380,17 @@ function parseArgs(argv) {
       const n = parseNumber(value);
       if (n === null || n <= 0) throw new Usage(`--pay needs a number above 0, not "${value}"`);
       opts.pay = n;
-    } else if (flag === '--size') {
-      const m = /^(\d+\.?\d*|\.\d+)([mb])$/i.exec(value.trim());
-      const n = m ? Number(m[1]) * (m[2].toLowerCase() === 'b' ? 1000 : 1) : NaN;
-      if (!m || !Number.isFinite(n)) throw new Usage(`--size needs a number with M or B, such as 250M or 2.5B, not "${value}"`);
-      if (n < 1 || n > 1000000) throw new Usage(`--size is from 1M to 1000B, not "${value}"`);
-      opts.size = n;
+    } else if (flag === '--work') {
+      const n = parseNumber(value);
+      if (n === null || n <= 0) throw new Usage(`--work needs a number of million tokens above 0, not "${value}"`);
+      opts.work = n;
+    } else if (flag === '--off') {
+      for (const word of value.split(',').map((w) => w.trim())) {
+        const id = /^[1-5]$/.test(word) ? DESIGN_IDS[Number(word) - 1] : word;
+        if (!DESIGN_IDS.includes(id)) throw new Usage(`--off takes designs by number, 1 to 5, or by name (${DESIGN_IDS.join(', ')}), not "${word}"`);
+        if (!opts.off.includes(id)) opts.off.push(id);
+      }
+      opts.off.sort((a, b) => designNumber(a) - designNumber(b));
     } else if (flag === '--price') {
       const n = parseNumber(value);
       if (n === null || n <= 0) throw new Usage(`--price needs a number above 0, not "${value}"`);
@@ -355,18 +400,8 @@ function parseArgs(argv) {
       const n = parseNumber(value);
       if (n === null || n < 0 || n > 120) throw new Usage(`--switch needs a number from 0 to 120, not "${value}"`);
       opts.switch = n;
-    } else if (flag === '--set') {
-      const m = /^([^.=]*)\.([^.=]*)=(.*)$/.exec(value);
-      if (!m) throw new Usage(`--set needs <setup>.<factor>=<n>, not "${value}"`);
-      const [, setup, factor, raw] = m;
-      if (!SETUP_IDS.includes(setup)) throw new Usage(`--set: no setup "${setup}" (${SETUP_IDS.join(', ')})`);
-      if (!FACTORS.includes(factor)) throw new Usage(`--set: no factor "${factor}" (${FACTORS.join(', ')})`);
-      const n = parseNumber(raw);
-      if (n === null || n < 0) throw new Usage(`--set ${setup}.${factor} needs a number of 0 or more, not "${raw}"`);
-      opts.setups[setup][factor] = n;
-      opts.sets[`${setup}.${factor}`] = n;
     } else if (flag === '--by') {
-      if (value !== 'pay' && value !== 'size') throw new Usage(`--by is pay or size, not "${value}"`);
+      if (value !== 'pay' && value !== 'work') throw new Usage(`--by is pay or work, not "${value}"`);
       opts.by = value;
     } else if (flag === '--check') {
       opts.check = value;
@@ -383,14 +418,21 @@ function parseArgs(argv) {
     if (extra.length) throw new Usage(`${flag} goes with no other flag, not ${extra[0]}`);
   }
   if (g.has('--by')) {
-    const extra = others(['--by', '--pay', '--size', '--price', '--switch', '--set', '--json', '--help']);
-    if (extra.length) throw new Usage(`--by goes with --pay, --size, --price, --switch, --set and --json, not ${extra[0]}`);
+    const extra = others(['--by', '--pay', '--work', '--away', '--off', '--price', '--switch', '--json', '--help']);
+    if (extra.length) throw new Usage(`--by goes with --pay, --work, --away, --off, --price, --switch and --json, not ${extra[0]}`);
   }
   if (g.has('--numbers')) {
-    const extra = others(['--numbers', '--pay', '--size', '--price', '--switch', '--set', '--help']);
-    if (extra.length) throw new Usage(`--numbers goes with --pay, --size, --price, --switch and --set, not ${extra[0]}`);
+    const extra = others(['--numbers', '--pay', '--price', '--switch', '--help']);
+    if (extra.length) throw new Usage(`--numbers goes with --pay, --price and --switch, not ${extra[0]}`);
   }
   return opts;
+}
+
+// The result of one job, with the keys --json prints: the pay trade by `hourOf` and `questionsOf`, the four setups by `bills`.
+function jobResult({ work, there, off, price, switch: switchMinutes }, pay) {
+  const { answer, questions } = questionsOf(pay, price, switchMinutes);
+  const { setups } = bills({ work, there, pay, designs: designsOff(off) });
+  return { pay, price, switch: switchMinutes, work, there, hour: hourOf(pay, price), setups, answer, questions };
 }
 
 // What `node calculate.mjs <args>` prints, with no prompt; `pay` is the pay the prompt got, if it ran.
@@ -399,17 +441,15 @@ function render(opts, pay) {
   if (opts.numbers) return numbersText(opts);
   const p = pay ?? opts.pay ?? 40;
   if (opts.by) {
-    const rows = byRows(opts.by, { ...opts, pay: p });
+    const rows = byRows({ ...opts, pay: p });
     if (opts.json) {
-      const head = opts.by === 'pay'
-        ? { by: 'pay', size: opts.size, price: opts.price, switch: opts.switch }
-        : { by: 'size', pay: p, price: opts.price, switch: opts.switch };
-      return JSON.stringify({ ...head, rows }, null, 2) + '\n';
+      const printed = rows.map(({ setups, ...row }) => ({ ...row, bills: billsOf(setups) }));
+      return JSON.stringify({ by: opts.by, price: opts.price, switch: opts.switch, rows: printed }, null, 2) + '\n';
     }
-    return opts.by === 'pay' ? byPayText(rows, opts.size, opts.price) : bySizeText(rows, p, opts.price);
+    return opts.by === 'pay' ? byPayText(rows, opts) : byWorkText(rows, { ...opts, pay: p });
   }
-  const r = resultOf(opts.size, p, opts.price, opts.setups, opts.switch);
-  return opts.json ? JSON.stringify(r, null, 2) + '\n' : resultText(r);
+  const r = jobResult(opts, p);
+  return opts.json ? JSON.stringify(r, null, 2) + '\n' : resultText(r, opts.off);
 }
 
 // Whether the call asks for the pay: no flag gives it or makes 40 the pay.

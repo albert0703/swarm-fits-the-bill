@@ -6,7 +6,7 @@ The [README](README.md#the-cost-of-one-task)'s equation, with numbers in it. One
 node calculate.mjs
 ```
 
-It asks your pay and prints three things: what an hour of you is worth in tokens, what a job costs under four setups, and which questions to you are worth their cost. At 40 USD an hour:
+It asks your pay and prints three things: what an hour of you is worth in tokens, what a job of 5M tokens of work costs under four setups, and which questions to you are worth their cost. At 40 USD an hour:
 
 <!-- calculate: --pay 40 -->
 ```
@@ -15,18 +15,15 @@ The equation in USD: your pay 40 USD an hour, a token 0.690 USD per million.
 1. Your time in tokens
    An hour of you costs what 58M tokens cost: 5.7 agent sessions.
 
-2. A job of 1.0B tokens of work, under four setups
-                                    No skill   Light skill   Heavy skill   This skill
-   Work, tokens                         1.1B          1.0B          1.1B         1.0B
-   Reviews, tokens                         0           66M          1.4B         320M
-   Redo (work done again), tokens       1.8B          1.7B          7.1B         2.0B
-   Tokens, USD                         1,800         1,961         6,620        2,261
-   Your time                            27 h          14 h          15 h          5 h
-   Your time, USD                      1,061           572           602          206
-   The bill, USD                       2,860         2,533         7,222        2,468
-   Against this skill                  x1.16         x1.03         x2.93        x1.00
-   Right in the result                    2%            2%           80%          64%
-   The job takes                       123 h         107 h          38 h         13 h
+2. A job of 5M tokens of work, with you there, under four setups
+                         No skill   Light skill   Heavy skill   This skill
+   Tokens, USD             372.14        372.14        339.82       209.81
+   The job takes           31.2 h        29.6 h         5.5 h        8.0 h
+   Your time              704 min       611 min       183 min      245 min
+   Your time, USD          469.52        407.56        121.94       163.07
+   The bill, USD           841.66        779.69        461.76       372.88
+   Right at a check-in     87.00%        93.50%        99.96%       99.96%
+   The USD here stand at the ledger's own prices; --price and --switch move parts 1 and 3.
 
 3. When a question to you pays
    Your answer costs 1.94 USD when you are there (2.8M tokens),
@@ -42,10 +39,12 @@ How a number was picked: CALCULATION.md, or node calculate.mjs --numbers
 
 How to read it:
 
-- **Work** is the base work and what splitting it adds: the history sent again, files read again, plan files. Reviews and work done again stand in rows of their own.
-- **Tokens** are the tokens a job runs: a reply sends the history of its session again, and that counts each time. **USD** is their list price. The two do not move together: most of the tokens are history read from the cache, at a twentieth of the price of new text.
-- **Right in the result** is the share of the work that is not wrong when the job ends. The faults a job makes are what reviewers find here when they look at a piece, taken over all the pieces; the ones a setup does not find are still in its result. 100% means that a reviewer finds no more, and it is no benchmark score of a model. It is multiplied by the share of what you asked for that the session still has when it does the work: a compaction keeps a part of what the chat held, and the plan files are read again as they are. So it falls as the job grows, and most with no plan files. The row "What a compaction keeps of what you asked for" has the two shares.
-- The column "This skill" is counted in the logs of three jobs. "No skill" rests on counted sessions and on the guesses listed [below](#how-a-number-was-picked), and the two columns between them are guesses. So the table shows how the terms trade, and is no benchmark.
+- **Work** is the job's own content, counted once: not the history a reply sends again, not work done again, and not what a session starts with. `--work` sets the job's size in million tokens of work, and `--away` takes you away while it runs.
+- **Tokens, USD** is the list price of the tokens the job runs: a reply sends the history of its session again, and that counts each time. Most of those tokens are history read from the cache, at a twentieth of the price of new text, so tokens and USD do not move together.
+- **The job takes** is the job's clock: the minutes of its sessions, their waits for you and your correcting minutes. **Your time** is the minutes the job takes of you, and **the bill** is the tokens' USD and those minutes at your pay. Your waiting is not priced.
+- **Your check-ins** are counted in the four setups alike: you look about once in 30 minutes of the sessions' work, and with you away your return is your look. At a look you answer, and you say again what the sessions have lost of what you gave the job. Work built on a lost part is done again, and the bill holds it.
+- **Right at a check-in** is the share of the work that is right when you look, before you correct it. It is not the share at the job's end: your last check-in corrects what is left. A compaction can lose a part of what a session needs, so the share falls with the compactions between two looks, and more with no plan files.
+- The four columns come from one ledger of a job's terms and that one rule. "No skill" is this skill with its five designs off: one session does the whole job. The light and the heavy skill are guesses. The figures are worked out, not measured on a job, so the table shows how the terms trade, and is no benchmark.
 
 - **A, C and D** are the README's names for work done again: a miss inside one piece, work built on a wrong result, work built on a wrong reading of you. B, two pieces that do not fit, shows when they are joined, so there is no question to put to you before.
 
@@ -68,14 +67,14 @@ The README's table is a test of recall. For real work the logs here do not settl
 
 From the second row to the last the rate changes by a factor of 1.37, with 0.79 to 2.42 as its interval: no rise fits, and a doubling fits too. The low first row does not show that a small context is safer, since little of the checked text was written there. Counted per token of output the rise looks larger, 2.63 (1.74 to 4.09), but a session writes its product late in its run. With the faults whose passage was found, per new text written, it is 1.23 (0.78 to 1.89).
 
-So the calculation holds the rate level up to 300k. Over 300k the logs hold too few sessions for a rate, and there it takes the rise of the README's table, as a guess. [Guesses](#how-a-number-was-picked) shows the result with half and with twice that rise.
+So the four setups take no rise of faults with the context, neither from the README's table nor from these rows. A long session pays there for the history it sends again, and for what its compactions can lose.
 
 Claude Code compacts by itself at about 367k tokens on current models ([model configuration](https://code.claude.com/docs/en/model-config), read 2026-12-22, version 2.1.334; Anthropic can change it).
 
 ## How a number was picked
 
 <!-- calculate: --numbers -->
-A number stands here with its reason: what it is made of, or why it has its size. The counted values come from the logs of 3 jobs done with this skill on this repository (212 agent sessions, 2,456M tokens; "the jobs" below). The work done again was sorted by reading the logs. Read a value as an example of the size, not as a proof: a job of yours has its own.
+A number stands here with its reason: what it is made of, or why it has its size. The counted values come from the logs of 3 jobs done with this skill on this repository (212 agent sessions, 2,456M tokens; "the jobs" below). The work done again was sorted by reading the logs. Read a value as an example of the size, not as a proof: a job of yours has its own. Part 2 of the result, the four setups, comes from one ledger of a job's terms and the rule of your check-ins, under "The ledger" below; that rule also takes the minutes of your answer, your switch of context and what a compaction keeps from the two tables here.
 
 **What the work is made of**
 
@@ -94,85 +93,67 @@ A number stands here with its reason: what it is made of, or why it has its size
 | How often a guess proved wrong | a detail 31 of 94, a shared choice 15 of about 189, the direction 9 of 33 | A detail: 12 agents, drawn at random from the 142 that did a piece, settled 94 details by themselves (a format, a threshold, a reading of a word of their task), and 31 were changed later because they were wrong. A round of mending holds several of them, so one costs 1.51M tokens done again. A shared choice: the 12 settled 16 on which other pieces rest, so the 142 about 189; later work was done again 15 times (C above). The direction: of the human's 33 messages on what to build, 9 were first read wrong, and a wrong one costs a late D. |
 | Minutes until a fault was found | a detail 18, a shared choice 55, the direction 137 | A fault in one piece shows at that piece's own check. A fault that pieces share shows when a later piece or a reviewer meets it. A wrong direction shows when the human next looks. For the last two the minutes are lost, since other work was built in the meantime; a detail costs the mending alone. |
 | Share of the tokens per model | Opus 78%, Fable 11.5%, Sonnet 10.5% | The skill names a model per role: Opus where a session judges, Sonnet for mechanical work (implementer, test writer, helper); Fable ran a part of the main sessions. They give 0.690 USD per million tokens. |
-| Price of a million tokens, per model | Opus 0.574, Fable 1.854, Sonnet 0.276 USD | Anthropic's list price (https://platform.claude.com/docs/en/about-claude/pricing) of Opus 5.5, Fable 5.2 and Sonnet 5.5, read 2026-12-22, for the tokens the jobs ran on each: over all 94.9% are history read from the cache at the lowest price, 4.1% are written to the cache, 1.1% are output. So a million tokens of a session cost a small part of what a million output tokens cost. Fable's is higher since it ran main sessions, which write more. Of the mix, 0.18 USD per million is the history: a longer history adds tokens at that price alone, so twice the history is twice the tokens and not twice the dollars. |
+| Price of a million tokens, per model | Opus 0.574, Fable 1.854, Sonnet 0.276 USD | Anthropic's list price (https://platform.claude.com/docs/en/about-claude/pricing) of Opus 5.5, Fable 5.2 and Sonnet 5.5, read 2026-12-22, for the tokens the jobs ran on each: over all 94.9% are history read from the cache at the lowest price, 4.1% are written to the cache, 1.1% are output. So a million tokens of a session cost a small part of what a million output tokens cost. Fable's is higher since it ran main sessions, which write more. |
 
 **Guesses**
 
 | Number | Value | Why this value |
 |---|---|---|
-| A switch of context of the human | 7.5 minutes | A switch has two parts: getting into the job, which is reading what the session wrote while you were away and recalling where the job stands, and getting back into the work you left. The author puts his own at 5 to 10 minutes in one place and at about 20 in his notes. The script takes the middle of the lower one, so that the table leans less on this value; at 40 to 100 USD an hour the three answers below are the same with 20. `--switch` sets yours. An answer you give while you are there costs no switch, and one that interrupts you costs a whole one. |
-| An hour of the human's waiting | a quarter of the pay | While a build runs the human does other work, at a loss. |
-| What a compaction writes | 4k tokens | The summary, from a reply that reads the whole history once more. The logs do not list that reply, so it is added here, for each setup alike: 265k tokens a compaction for this skill, 371k with no skill. |
-| What a plain compaction loses | in 45% of them, 0.275M tokens of work | A plain summary holds a short copy of the plan, the rules and the prompt, and a session acts on the copy. The jobs ran with this skill's compaction, so the logs hold no count of the plain one. |
-| Wrong readings found late with no direction check | 16, in place of 6 | Nothing is put to you before the work, so each of the 16 is built on. The logs hold no large job without this skill. At 40 USD an hour the bill of "No skill" is under this skill's when that count is 11 or fewer. A late one is given the size counted here, where several sessions ran: a session of your own runs 27M tokens before you read its result, and a late one costs 23M. |
-| How much more often a session errs over 300k | x1.02 for sessions that run to 367k, x1.23 to 967k | Up to 300k the logs give the level and do not settle a rise: between 138k and 251k of context the tokens done again per token of work change by a factor of 1.37, with 0.79 to 2.42 as its 95% interval, so no rise fits and a doubling does too. The level is held flat there. Over 300k the logs give no rate. There the rise is the one of the README's table, a test score and no count of real work: its share of wrong answers against the one at 300k, on what a session writes over 300k alone. The work of "No skill" is then right to 58% at 367k and 49% at 967k, before what its compactions lose of what you asked for; with half the rise 58% and 54%, with twice 57% and 39%. So it says little about Claude Code as it comes, and it decides that the work of the longest sessions does not come out best. |
-| What a compaction keeps of what you asked for | 85% in the chat, 78.9% in the plan files | The next summary is written from the last one, so in the chat the loss adds up: 52.2% is left after 4 compactions and 3.9% after 20. 81% is published for real sessions (arXiv 2610.31778, section 4.2). The plan files are read again as they are: 71 of 90 points that the author made in two of the jobs stood in them. None of the jobs counted here ran without plan files. |
-| Your messages to a session of your own | 2, in one sitting | A request, and a read of what came back. With 1 the bill of "No skill" at 40 USD an hour is 2,646 USD, with 3 it is 3,074, against 2,860 with 2 and 2,468 for this skill. |
+| A switch of context of the human | 7.5 minutes | A switch has two parts: getting into the job, which is reading what the session wrote while you were away and recalling where the job stands, and getting back into the work you left. The author puts his own at 5 to 10 minutes in one place and at about 20 in his notes. The script takes the middle of the lower one, so that the table leans less on this value; at 40 to 100 USD an hour the three answers below are the same with 20. `--switch` sets yours in parts 1 and 3; part 2 does not take it. An answer you give while you are there costs no switch, and one that interrupts you costs a whole one. |
+| An hour of the human's waiting | a quarter of the pay | While a build runs the human does other work, at a loss. Part 3 counts it; the bill of part 2 leaves your waiting out. |
+| What a compaction keeps of what you asked for | 85% in the chat, 99.9% with plan files | The next summary is written from the last one, so in the chat the loss adds up: 52.2% is left after 4 compactions and 3.9% after 20. 81% is published for real sessions (arXiv 2610.31778, section 4.2). With the plan and the spec kept up during the work, the session after a compaction reads them again. 99.9% comes from one event of a loss in the logs, marked there as not sure, read back through the same rule: a guess. None of the jobs counted here ran without plan files. |
 
-**The four setups**
+**The ledger**
 
-This skill's column is counted in the jobs. "No skill" is a person who does the same work in sessions of their own, one after another, in Claude Code as it comes. 24 sessions the author typed in (17.46M of content) give its sizes: they ran with a window of 300k, so their growth is replayed, reply by reply, to the 367k at which Claude Code compacts by itself (version 2.1.334, December 2026; Anthropic can change it). Its faults are what this skill's pieces with no review met, over all the pieces. A fault that only a review finds stays in the result there: the bill does not hold it, and the row "Right in the result" does. The light and the heavy skill are guesses by the same rule.
+Part 2 of the result is one ledger of a job's terms with the rule of your check-ins: you look about once in 30 minutes of the sessions' work, and with you away your return is the check-in. The ledger is counted at four jobs of work (1M there, 5M there, 5M away, 16M away), and a job of another size from 0.2M to 50M is worked out from them. A design's switch moves the terms that design owns, and no skill is the ledger with the five off: one session does the whole job.
 
-| Number | No skill | Light skill | Heavy skill | This skill |
-|---|---|---|---|---|
-| What it is | Claude Code as it comes: your own sessions, one after another | Roles or commands in a prompt, a plan written once, no hook | A pipeline of roles with two reviewers on a piece, a small piece too; its plan is put to the human as here | This repository |
-| Reviews per piece of work | 0 | 0.1 | 2 | 0.49 |
-| Text a session carries from its start | 38k | 43k | 48k | 38k |
-| Content read again | 6.7% | 18.1% | 18.1% | 18.1% |
-| Plan files, share of the content | 0% | 0% | 2.4% | 2.4% |
-| Tokens a reply sends | 215k | 171k | 171k | 171k |
-| Size at which a session compacts | 367k | 261k | 261k | 261k |
-| Compactions per 1M of content | 2.52 | 2.17 | 2.17 | 2.17 |
-| Tokens done again per compaction | 0.124M | 0.124M | 0.124M | 0.006M |
-| Sessions running at one time | 1 | 1 | 7.53 | 7.53 |
-| Share of the tokens on Sonnet | 0% | 0% | 0% | 10.5% |
-| A, in 212 agent sessions | 9.86 | 23.68 | 148.09 | 78 |
-| B, in 212 agent sessions | 0 | 13.5 | 13.5 | 9 |
-| C, in 212 agent sessions | 29.58 | 26.63 | 3.75 | 15 |
-| D found late, in 212 agent sessions | 16 | 11 | 6 | 6 |
-| How often a session errs, by its context | 1.02 | 1 | 1 | 1 |
-| Messages that keep the work going, per agent session | 0.87 | 0.5 | 0.03 | 0.03 |
-| Messages on the agents, per agent session | 0 | 0 | 0.02 | 0.02 |
-| Messages on the direction, per agent session | 0 | 0 | 0.25 | 0.25 |
-| Messages per sitting | 2 | 2 | 10.67 | 10.67 |
+The ledger's own cells stand in shared.md. Below is what calc-core.mjs exports: what an earlier count measured that one design switched off adds (under 0: takes off), and what each column beside no skill and this skill holds.
 
-Why the guesses differ:
+| Cell | 1M there | 5M there | 5M away | 16M away | From |
+|---|---|---|---|---|---|
+| Design 1 off alone (Division by the 250k limit): tokens, USD | 5.67 | 68.81 | 68.81 | 16.3 | calc-table.md:22-60 |
+| Design 1 off alone (Division by the 250k limit): the job, minutes | 110 | 907 | 907 | 2880 | calc-table.md:22-60 |
+| Design 1 off alone (Division by the 250k limit): your time, minutes | -2.3 | -6.9 | -6.9 | -15.1 | calc-table.md:22-60 |
+| Design 2 off alone (Self-managing sessions): tokens, USD | 3.51 | 16.64 | 16.64 | 80.88 | calc-table.md:22-60 |
+| Design 2 off alone (Self-managing sessions): the job, minutes | 59.7 | 178.4 | 359.9 | 835.2 | calc-table.md:22-60 |
+| Design 2 off alone (Self-managing sessions): your time, minutes | 4.6 | 13.4 | 103.4 | 242.5 | calc-table.md:22-60 |
+| Design 3 off alone (Custom compaction): tokens, USD | 5.33 | 21.3 | 14.72 | 70.44 | calc-table.md:22-60 |
+| Design 3 off alone (Custom compaction): the job, minutes | 12.33 | 49.25 | 27.85 | 152.31 | calc-table.md:22-60 |
+| Design 3 off alone (Custom compaction): your time, minutes | 11.1 | 43.3 | 0 | 0 | calc-table.md:22-60 |
+| Design 4 off alone (Direction check): tokens, USD | 7.78 | 75.56 | 41.88 | 156.47 | calc-table.md:22-60 |
+| Design 4 off alone (Direction check): the job, minutes | -69 | 3 | 79 | 623 | calc-table.md:22-60 |
+| Design 4 off alone (Direction check): your time, minutes | -46 | -87 | 23 | 54 | calc-table.md:22-60 |
+| Light skill: set f | 0.5 | 0.5 | 0.5 | 0.5 | columns.md:143 (guess) |
+| Heavy skill: add usd | 33.12 | 125.63 | 101.05 | 210.15 | columns.md:147 (guess) |
+| Heavy skill: add usd, once a job | 4.38 | 4.38 | 4.38 | 4.38 | columns.md:147 (guess) |
+| Heavy skill: add clockOff | 15.9 | 31.81 | -49.71 | -320.4 | columns.md:147 (guess) |
+| Heavy skill: add clockOff, once a job | 17.5 | 17.5 | 17.5 | 17.5 | columns.md:147 (guess) |
+| Heavy skill: add his | 0 | 0 | -7.74 | -12.9 | columns.md:147 (guess) |
+| Heavy skill: add his, once a job | 43.5 | 43.5 | 43.5 | 43.5 | columns.md:147 (guess) |
+| Heavy skill: set waits, once a job | 60.5 | 60.5 | 0 | 0 | columns.md:117 (guess) |
+| Heavy skill: set waits | 0 | 0 | 46 | 91.29 | columns.md:117 (guess) |
+| Heavy skill: set shared, once a job | 1 | 1 | 1 | 1 | columns.md:147 (guess) |
+| Heavy skill: sessions | 5 | 20 | 20 | 40 | columns.md:147 (guess) |
 
-- **Reviews per piece of work:** No review; a review role used on one piece in ten; two reviewers on a piece; here a review where a mistake multiplies, 70 for 142 pieces. 62 of them go by the piece; the 8 of a plan or of the reading of you go by the step of a plan.
-- **Text a session carries from its start:** The harness's own prompt, the skill's text and the task. A skill's text is sent again on a reply; 5k and 10k more are guesses. Sessions here that did not load the skill started no smaller.
-- **Content read again:** What a fresh session reads that another had read, per token of the work's own content: first contexts, files, dispatches. Here 11.2% of the content are first contexts of agents and 3.4% are reads of a part another session had read. A person's own sessions are fewer and longer; the two other skills divide as this one does.
-- **Plan files, share of the content:** Written and read, per token of the work's own content. No plan file; a plan written once and kept in the history; the heavy skill is given this skill's value.
-- **Tokens a reply sends:** The mean context of the sessions. The replay of the author's own sessions gives "No skill"; compacted at 266k, as they were, it gives 171k, and the logs hold 183k.
-- **Size at which a session compacts:** What Claude Code does by itself, against the sessions of the jobs, which ran with a window of 300k and compacted near 266k.
-- **Compactions per 1M of content:** Here 162 times in 74.69M, the main sessions with them. In the replay 44 times in 17.46M: a session of a person goes on until it is full, and a piece cut to the limit compacts once or not at all.
-- **Tokens done again per compaction:** Here 1.04M over 162 compactions. The three others compact the plain way, by the guess above.
-- **Sessions running at one time:** Agents run together when their pieces wait for no other piece. It is the mean over the time when at least one ran. A person's own sessions and a command per stage run one after another; the heavy skill is given this skill's value.
-- **Share of the tokens on Sonnet:** The agent types for mechanical work run on Sonnet; without them the work runs on the model of the session.
-- **A, in 212 agent sessions:** Of this skill's 78, reviewers found 73 in 70 reviews; the other 5 came from the 72 pieces with none. With no review the 5 are taken over all 142 pieces, and what a reviewer would have found stays in the result. With a review on each piece the 73 are taken over all of them.
-- **B, in 212 agent sessions:** One session after another meets what the one before left, so its work fits: 0. Roles and stages hand work over more often, and a handover is where work stops fitting: 1.5 times, a guess.
-- **C, in 212 agent sessions:** Later work was built on a piece that no check had seen. This skill's 15, over all the pieces when none has a review; a quarter of them when each has two reviewers, a guess.
-- **D found late, in 212 agent sessions:** With no direction put to the human before the work, the 10 that were caught early here are found late too: a guess. A plan shown once catches a wrong reading made before the work starts and misses one made at a later message: half of them, a guess. A reviewer checks the work against its task, and the wrong reading is in the task: reviews leave D as it is.
-- **How often a session errs, by its context:** It multiplies A, C and the faults that stay in the result. Sessions that compact under 300k are given the level of the logs; the rise over it is the guess above.
-- **Messages that keep the work going, per agent session:** A request and a read at the end of each session of your own (one of them takes in what 2.3 agent sessions do; a guess); a command per stage, a guess; the heavy skill as here, where the main session starts the next piece itself.
-- **Messages on the agents, per agent session:** Which agents may run, on which model, and when to report: 4 of the 64 messages here. With no agents there are none.
-- **Messages on the direction, per agent session:** What the human says on what to build: 53 of the 64 messages here. Without a direction check nobody asks, and the wrong reading is found late, under D.
-- **Messages per sitting:** A sitting is a run of messages with less than 20 minutes between two, and a switch of context is paid per sitting, not per message: here 64 messages in 6. A session of your own runs for about 54 minutes, so you come once to read its result and ask for the next: 2, a guess.
+- **Light skill:** the work stands in a file, a session reads that file again after a compaction.
+- **Heavy skill:** after superpowers, heavy on the tokens; terms taken out of your minutes: m4_HA1, m4_HA3, m5_H1, m5_H5, m5_H6; the work stands in a file, a session reads that file again after a compaction, the job is cut into more than one session.
+
+A `set` cell stands in place of a figure of the state and an `add` cell is added to it: `usd` the USD of the tokens, `clockOff` the minutes of the job without its waits for you, `waits` those waits, `his` your minutes, `f` the share of what a session needs that a compaction cannot take, `shared` your acts that fall on the switch of a check-in, `sessions` the sessions the job is cut into. A cell that is once a job does not grow with the job.
 <!-- /calculate -->
 
 ## What the order of the four rests on
 
-Change a value and run it again: `--set` changes one value of one setup, and `node calculate.mjs --help` lists the names.
+Switch a design of this skill off and run it again: `--off` takes its number or its name, and `node calculate.mjs --help` lists them. Under the table it prints what that design alone changes.
 
-- **Against no skill, the bill:** the guess that, with nothing put to you before the work, each of the 16 wrong readings of you is found late. With 11 in place of 16 the two bills are about level at 40 USD an hour; with fewer, no skill is the lower one, for a result that is right to 2% in place of 64%:
+```
+node calculate.mjs --pay 40 --off 5
+```
 
-  ```
-  node calculate.mjs --pay 40 --set noskill.D=11
-  ```
-
-- **Against no skill, the USD of the tokens alone:** no skill is the cheaper one, also with all 16 late. What this skill saves on the bill is your time. For its tokens you get the result sooner, and more of it is right.
-- **Against a light skill:** its column is guesses. Under 33 USD an hour its bill is the lower one, for a result that is right to 2% in place of 64%.
-- **Against a heavy skill:** what two reviewers on a piece cost. It has the fewest faults that later work was built on, and it runs three times the tokens.
-- **Your pay:** under 22 USD an hour no skill has the lower bill, since what this skill saves is mostly your time. `node calculate.mjs --by pay` prints the bill from 30 to 100 USD an hour.
+- **Against no skill:** at the four jobs the ledger is counted at (1M and 5M of work with you there, 5M and 16M with you away), no skill takes more USD of tokens and more of your time than this skill, so no pay turns their order there. At 5M with you there and 40 USD an hour the bills are 841.66 and 372.88 USD, of which your time is 469.52 and 163.07.
+- **A small job:** at 40 USD an hour with you there, no skill has the lower bill at 0.2M and 0.25M of work, and with you away at none of the sizes that `node calculate.mjs --by work --away` prints.
+- **Design 5, the plan files:** with it off, at 5M with you there, this skill's bill goes from 372.88 to 493.06 USD, and its share right at a check-in from 99.96% to 51.28%. That is under no skill's 87.00%: no skill's job is slower, so it gets more of your looks per compaction.
+- **Against a light or a heavy skill:** their columns are guesses, so an order that rests on them is a guess.
+- **Your pay:** `node calculate.mjs --by pay` prints the bills from 30 to 100 USD an hour.
 
 ## Why you are not asked about a detail
 
@@ -182,9 +163,9 @@ The readers counted what a log shows: a detail settled inside a script, and name
 
 ## What is not in it
 
-- A fault that no check finds, and that ships, has no cost in the bill. It is in "Right in the result", and what it costs you later depends on the work.
+- A fault that no check finds, and that ships, is not counted: the four setups take it that your last check-in corrects what is left.
 - The values come from three jobs of one person on one harness: texts, models and scripts for this repository, reviewed hard. A job of yours has its own rates.
 - The price of a token is the list price. On a subscription plan what runs out is the plan's limit.
 - A cache that ran out during a pause: the history is then stored again at the price of new text. The prices per model hold the pauses of the three jobs, and the plain job is given the same.
 - The hours the agents run are printed and are not priced.
-- Four parts of the README's designs have no figure here. Design 5 keeps what you asked for in the plan files, so the next session or one after a compaction goes on from the file without asking you again. "Right in the result" counts what a compaction loses without the files; the logs hold no job without them, so the bill has your time in keeping the plan and not the tokens and hours the plan saves you. Design 3 keeps a shortened copy of your rules out of the summary; the logs hold no count of the faults such a copy makes, so "Right in the result" holds none of them. Design 2 also gives a session the context and warnings it needs when it needs them, and no log says what it would have done without. The Haiku check of design 4 is newer than the logs, so no figure holds a stop of it.
+- Some parts have no figure here, or a thin one. What plan files keep through a compaction rests on one event of the logs, marked there as not sure; the logs hold no job without them. Design 3 keeps a shortened copy of your rules out of the summary; the logs hold no count of the faults such a copy makes, and switching design 3 off leaves "Right at a check-in" at 99.96% at 5M with you there. Design 2 also gives a session the context and warnings it needs when it needs them, and no log says what it would have done without. The Haiku check of design 4 is newer than the logs, so no figure holds a stop of it. Later work built on a wrong result, and a choice that pieces share, have no term of their own in the ledger, and the main session's own bill is in it only in part.
