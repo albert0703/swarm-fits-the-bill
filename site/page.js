@@ -337,14 +337,15 @@ function drawVerdict(R, a, w) {
 // log's side's; side: the log's. The page writes "as it ran" only beside a figure a log holds.
 const bothSides = (side, x, y) => (side === 'skill' ? `without them ${x} → with them ${y}` : `without them ${y} → with them ${x}`);
 
-// One of the three figures. saving: it is a saving, and carries data-saved; without it the figure is the log's own.
+// One large figure. saving: it is a saving, and carries data-saved; without it the figure is the log's own.
 function figure(id, value, format, what, sides, saving) {
-  const kind = value === null ? ' none' : saving && sign(value, id === 'time' ? SAME_MINUTES : SAME_USD) < 0 ? ' more' : '';
+  const kind = value === null ? ' none' : saving && sign(value, id === 'bill' || id === 'tokens' ? SAME_USD : SAME_MINUTES) < 0 ? ' more' : '';
   return el('div', { class: `count${kind}`, 'data-saved': saving ? id : null, 'data-value': value },
     el('b', {}, value === null ? 'no figure' : format(value)), el('span', { class: 'what' }, what), el('span', { class: 'sides' }, sides));
 }
 
-// The three figures: what is saved on the bill, on tokens and in time. They stand while the session plays.
+// The large figures: what is saved on the bill, on tokens, of the person's time and on the job's time. With no saving to
+// print there are three, the log's own: a log holds no minutes of the person's. They stand while the session plays.
 function drawSaved(R, a, w, pay) {
   const whole = a.times.length > 1 ? (a.times.at(-1) - a.times[0]) / 60000 : 0;
   const paused = whole - R.clock >= 0.5;
@@ -358,6 +359,10 @@ function drawSaved(R, a, w, pay) {
   const { saved, ran, other } = R, ranWith = R.side === 'skill';
   const pair = (x, y) => (ranWith ? `without them ${x} → as it ran ${y}` : `as it ran ${y} → with them ${x}`);   // x: the other side, y: as it ran
   const sent = (side) => `${money(side.tokensUsd)}${side.sent === null ? '' : ` for ${millions(side.sent)} tokens`}`;
+  // On a short session the two sides of the person's time can read the same while the figure over them says more or
+  // less: then each has a tenth of a minute.
+  const alike = saved.humanLoad !== null && sign(saved.humanLoad, SAME_MINUTES) !== 0 && lasting(other.humanLoad) === lasting(ran.humanLoad);
+  const his = alike ? (m) => `${m.toFixed(1)} min` : lasting;
   $('r-saved').replaceChildren(
     figure('bill', saved.bill, money, saved.bill === null ? 'the bill: no list price for a model of this log'
       : `${word(sign(saved.bill), ranWith ? 'saved on the bill' : 'less on the bill', 'more on the bill', 'no difference on the bill')}: tokens and ${w.your} time at $${pay} an hour`,
@@ -365,6 +370,9 @@ function drawSaved(R, a, w, pay) {
     figure('tokens', saved.tokensUsd, money, saved.tokensUsd === null ? 'tokens: no list price for a model of this log'
       : `${word(sign(saved.tokensUsd), ranWith ? 'saved on tokens' : 'less for tokens', 'more for tokens', 'no difference for tokens')}, at list price`,
       saved.tokensUsd === null ? `as it ran ${millions(ran.sent)} tokens` : pair(sent(other), sent(ran)), true),
+    figure('you', saved.humanLoad, lasting, saved.humanLoad === null ? `${w.your} time: no figure for this job`
+      : word(sign(saved.humanLoad, SAME_MINUTES), `less of ${w.your} time`, `more of ${w.your} time`, `no difference in ${w.your} time`),
+      saved.humanLoad === null ? '' : bothSides(R.side, his(other.humanLoad), his(ran.humanLoad)), true),
     figure('time', saved.time, lasting, word(sign(saved.time, SAME_MINUTES), 'sooner done', 'longer on the job', 'no difference in time'),
       `${pair(lasting(other.time), lasting(ran.time))}${paused ? `; pauses of ${PAUSE} minutes or more are out: ${lasting(whole - R.clock)} of its ${lasting(whole)}` : ''}`, true));
 }
@@ -399,7 +407,8 @@ function drawLimit(R, a) {
   else if (text) line.dataset.passed = '0';
 }
 
-// The person's time and the share right on the two sides: the calculation's, on this session's clock.
+// The share right at a check-in on the two sides, and what it and the person's time above stand on: both are the
+// calculation's, on this session's clock. The minutes themselves stand among the large figures.
 function drawEtc(R, a, w) {
   if (R.state === 'outside' || R.state === 'open') {
     $('r-etc').replaceChildren(bold(`${w.Your} time and the share right`), `: no figure for this job. The log holds ${many(a.humanMessages, 'typed message')}.`);
@@ -407,9 +416,8 @@ function drawEtc(R, a, w) {
   }
   const { ran, other } = R;
   const known = ran.rightAtCheckin !== null && other.rightAtCheckin !== null;
-  $('r-etc').replaceChildren(bold(`${w.Your} time`), `: ${bothSides(R.side, lasting(other.humanLoad), lasting(ran.humanLoad))}. `,
-    bold(`Right at a check-in, before ${w.correct}`), `: ${known ? bothSides(R.side, right(other.rightAtCheckin), right(ran.rightAtCheckin)) : 'no figure for this job'}. `
-    + `${known ? 'Both are' : 'The time is'} the calculation's, set on this session's clock; a log holds the messages ${w.you} typed (${count(a.humanMessages)}) and not ${w.your} minutes.`);
+  $('r-etc').replaceChildren(bold(`Right at a check-in, before ${w.correct}`), `: ${known ? bothSides(R.side, right(other.rightAtCheckin), right(ran.rightAtCheckin)) : 'no figure for this job'}. `
+    + `${known ? `This share and ${w.your} time above are` : `${w.Your} time above is`} the page's calculation, set on this session's clock; a log holds the messages ${w.you} typed (${count(a.humanMessages)}) and not ${w.your} minutes.`);
 }
 
 // How it is counted, in one paragraph.
