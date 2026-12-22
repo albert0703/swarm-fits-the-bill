@@ -1896,40 +1896,60 @@ function wrongLoss({ value, text: said }, { out, bill, you }) {
   return wrong;
 }
 
-test('page-names 2: the block is W\'s grid: at 1440 wide the heading, the pay, the job and the switches at the left, #slip at the right from the heading\'s top with #copy-link under it, the two folds under both; at 390 one column in that order', { skip: SKIP }, async () => {
+/**
+ * The boxes of the first block's parts, in page coordinates. "pay" is the pay's field: #pay with its label and #pay-out.
+ * "block" is the switches' block with #loss: the fieldset of the switches, #designs and #loss, taken together.
+ */
+const blockBoxes = (browser) => inPage(browser, () => {
+  const el = (selector) => document.querySelector(`section#bill ${selector}`);
+  const box = (...nodes) => {
+    const rects = nodes.filter(Boolean).map((node) => node.getBoundingClientRect()).filter((rect) => rect.width > 0 && rect.height > 0);
+    return rects.length ? { top: Math.min(...rects.map((r) => r.top)) + scrollY, bottom: Math.max(...rects.map((r) => r.bottom)) + scrollY,
+      left: Math.min(...rects.map((r) => r.left)), right: Math.max(...rects.map((r) => r.right)) } : null;
+  };
+  const fold = (selector) => box(el(selector)?.closest('details') ?? el(selector));
+  const switches = [...document.querySelectorAll('section#bill #designs input[data-design]')];
+  const pay = el('#pay'), out = el('#pay-out');
+  return {
+    heading: box(el('#h-bill')), work: box(el('#work')), there: box(el('#there')), first: box(switches[0]), last: box(switches.at(-1)),
+    pay: pay && out && pay.labels.length && box(out) ? box(pay, out, ...pay.labels) : null,
+    block: box(switches[0]?.closest('fieldset'), el('#designs'), el('#loss')),
+    slip: box(el('#slip')), copy: box(el('#copy-link')), whys: fold('#whys'), questions: fold('#questions'),
+  };
+});
+
+/** Fails on the first name of the order whose box does not start under the end of the one before it. */
+function assertUnder(boxes, order, at) {
+  for (const [i, name] of order.entries()) {
+    if (i) assert.ok(boxes[name].top >= boxes[order[i - 1]].bottom - 1, `${at}: ${name} starts at ${boxes[name].top}, not under ${order[i - 1]}, which ends at ${boxes[order[i - 1]].bottom}`);
+  }
+}
+
+test('page-names 2: at 1440 wide the job and the switches stand at the left under the heading, and at the right the pay\'s field, its top level with the heading\'s (3 px), #slip under it and #copy-link under that, the two folds under both; at 390 one column: heading, job, switches, pay, #slip, #copy-link, folds', { skip: SKIP }, async () => {
   const browser = await openPage();
-  const boxes = () => inPage(browser, () => {
-    const el = (selector) => document.querySelector(`section#bill ${selector}`);
-    const box = (node) => { if (!node) return null; const { top, bottom, left, right } = node.getBoundingClientRect(); return { top: top + scrollY, bottom: bottom + scrollY, left, right }; };
-    const fold = (selector) => box(el(selector)?.closest('details') ?? el(selector));
-    const switches = [...document.querySelectorAll('section#bill #designs input[data-design]')].map(box);
-    return {
-      heading: box(el('#h-bill')), pay: box(el('form#order #pay')), work: box(el('form#order #work')), there: box(el('form#order #there')),
-      first: switches[0] ?? null, last: switches.at(-1) ?? null, slip: box(el('#slip')), copy: box(el('#copy-link')), whys: fold('#whys'), questions: fold('#questions'),
-      words: [el('#h-bill')?.textContent.replace(/\s+/g, ' ').trim(), el('#copy-link')?.textContent.replace(/\s+/g, ' ').trim()],
-      leads: document.querySelectorAll('#bill .lead').length,
-    };
-  });
-  const wide = await boxes();
-  assert.deepEqual(Object.keys(wide).filter((name) => wide[name] === null), [], 'not there');
-  assert.deepEqual(wide.words, ['Set your pay. See the bill.', 'Copy a link to this bill']);
-  assert.equal(wide.leads, 0, '#bill .lead');
-  const left = ['heading', 'pay', 'work', 'there', 'first', 'last'];
-  assert.deepEqual(left.filter((name) => wide[name].right > wide.slip.left), [], 'not left of #slip');
-  for (const [i, name] of left.entries()) if (i && i < 5) assert.ok(wide[name].top >= wide[left[i - 1]].bottom - 1, `${name} does not stand under ${left[i - 1]}`);
-  assert.ok(Math.abs(wide.slip.top - wide.heading.top) <= 3, `#slip starts at ${wide.slip.top}, the heading at ${wide.heading.top}`);
-  assert.ok(wide.copy.top >= wide.slip.bottom - 1 && wide.copy.left >= wide.slip.left - 2 && wide.copy.right <= wide.slip.right + 2, '#copy-link does not stand under #slip');
+  const words = await inPage(browser, () => ['#h-bill', '#copy-link'].map((selector) => document.querySelector(`section#bill ${selector}`)?.textContent.replace(/\s+/g, ' ').trim()));
+  assert.deepEqual(words, ['Set your pay. See the bill.', 'Copy a link to this bill']);
+  assert.deepEqual(await present(browser, ['#bill .lead']), [], 'the lead of the block');
+  const wide = await blockBoxes(browser);
+  assert.deepEqual(Object.keys(wide).filter((name) => !wide[name]), [], 'not there');
+  const left = ['heading', 'work', 'there', 'first', 'last'], right = ['pay', 'slip', 'copy'];
+  assert.ok(wide.pay.left >= wide.slip.left - 2 && wide.pay.right <= wide.slip.right + 2, `the pay's field is not in the column of #slip: ${JSON.stringify(wide.pay)}, #slip ${JSON.stringify(wide.slip)}`);
+  assert.deepEqual(left.filter((name) => wide[name].right > Math.min(...right.map((one) => wide[one].left))), [], 'not left of the right column');
+  assert.ok(Math.abs(wide.pay.top - wide.heading.top) <= 3, `the pay's field starts at ${wide.pay.top}, the heading at ${wide.heading.top}`);
+  assertUnder(wide, ['heading', 'work', 'there', 'first'], 'at 1440');
+  assertUnder(wide, right, 'at 1440');
+  assert.ok(wide.copy.left >= wide.slip.left - 2 && wide.copy.right <= wide.slip.right + 2, '#copy-link does not stand under #slip');
   assert.ok(wide.last.bottom <= 900, `the switches end at ${wide.last.bottom} px, past 900`);
   for (const name of ['whys', 'questions']) {
-    assert.ok(wide[name].top >= Math.max(wide.last.bottom, wide.copy.bottom) - 1, `${name} does not stand under both columns`);
+    assert.ok(wide[name].top >= Math.max(wide.block.bottom, wide.copy.bottom) - 1, `${name} does not stand under both columns`);
     assert.ok(Math.abs(wide[name].left - wide.heading.left) <= 4 && Math.abs(wide[name].right - wide.slip.right) <= 4, `${name} is not at the block's width: ${JSON.stringify(wide[name])}`);
   }
   await browser.viewport(390, 844);
   try {
     await openPage();
-    const narrow = await boxes();
-    const order = ['heading', 'pay', 'work', 'there', 'first', 'last', 'slip', 'copy', 'whys', 'questions'];
-    for (const [i, name] of order.entries()) if (i) assert.ok(narrow[name].top >= narrow[order[i - 1]].bottom - 1, `at 390: ${name} does not stand under ${order[i - 1]}`);
+    const narrow = await blockBoxes(browser);
+    assert.deepEqual(Object.keys(narrow).filter((name) => !narrow[name]), [], 'not there at 390');
+    assertUnder(narrow, ['heading', 'work', 'there', 'first', 'last', 'pay', 'slip', 'copy', 'whys', 'questions'], 'at 390');
   } finally {
     await browser.viewport(1440, 900);
   }
@@ -2122,4 +2142,13 @@ test('page-names 2: #whys is folded as "What each design moves, and why", says "
     // a README line with the words "what you asked for" stands in no text the page shows (page-names.md, piece 12.25)
     if (!/what you asked for/i.test(DESIGNS[i].figure)) assert.ok(design.readme, `design ${i + 1}: its part lacks the README's line`);
   }
+});
+
+test('page-names 2: at 1440x900 as the page opens, the left column\'s last box, the switches\' block with #loss, and #copy-link end within 60 px of each other', { skip: SKIP }, async (t) => {
+  const browser = await openPage();
+  const { block, copy } = await blockBoxes(browser);
+  assert.ok(block && copy, 'no switches\' block, or no #copy-link');
+  const said = `the left column ends at ${block.bottom} px, #copy-link at ${copy.bottom} px`;
+  t.diagnostic(said);
+  assert.ok(Math.abs(block.bottom - copy.bottom) <= 60, said);
 });
