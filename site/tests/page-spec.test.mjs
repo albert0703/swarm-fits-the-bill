@@ -376,7 +376,7 @@ async function replayExpected(form, agents = [], { pay = 40, there: set, lists }
   const against = { tokensUsd: base.cost * other.tokensUsd / ran.tokensUsd, time: clock * other.time / ran.time, humanLoad: other.humanLoad * level, rightAtCheckin: other.rightAtCheckin };
   for (const one of [asRan, against]) one.bill = one.tokensUsd + pay * one.humanLoad / 60;
   const [withThem, without] = side === 'skill' ? [asRan, against] : [against, asRan];
-  return { side, there, clock, cost: a.totals.cost, heldCost: held.cost, ran: asRan, other: against,
+  return { side, there, work: workOf(content, side, there), rows, clock, cost: a.totals.cost, heldCost: held.cost, ran: asRan, other: against,
     saved: { bill: without.bill - withThem.bill, tokens: without.tokensUsd - withThem.tokensUsd, time: without.time - withThem.time } };
 }
 
@@ -1634,6 +1634,43 @@ test('page-names, the replay\'s words: where the page was given the log of fewer
         for (const phrase of [/was given the log/i, /not counted/i]) if (phrase.test(text)) wrong.push(`${name}: the line holds "${phrase.source}": "${text}"`);
       }
       if (/left a log/i.test(text)) wrong.push(`${name}: the line holds "left a log": "${text}"`);
+      return wrong;
+    });
+  }
+});
+
+/** A made log without the skill whose job is one of the calculation's own runs (1M): neither side is read off a line. */
+async function logOnARun(t) {
+  const contexts = cycles(9, UNDER);
+  const { work, there } = await replayExpected(madeLog(t, { contexts }).form);
+  contexts[contexts.length - 1] += Math.round((1 - work) / (await exported('workOf'))(1, 'noskill', there) * 1e6);   // the last reply's context, to 1M of work
+  return madeLog(t, { contexts });
+}
+
+test('page-names, how it is counted: where a side is read off a line between two runs, it says "the calculation\'s runs of one session" with the two sizes, with no "its runs" and no sentence that the side is read off the line, and the sentence on the mark stays; a job on a run has none of these words', { skip: SKIP }, async (t) => {
+  const session = (await sampleModule()).sampleSession();
+  const plain = plainLog(t), onRun = await logOnARun(t);
+  // [the case, the log to drop (none: the sample), what replayExpected() reads it as, the two sizes of its line]
+  const cases = [
+    ['the sample', null, await replayExpected(session.main, Object.values(session.agents)), [0.82, 1]],
+    ['a dropped log without the skill', plain, await replayExpected(plain.form), [2, 3]],
+    ['a dropped log whose job is one of the runs', onRun, await replayExpected(onRun.form), null],
+  ];
+  for (const [name, log, expected, sizes] of cases) {
+    assert.deepEqual(['noskill', 'skill'].map((id) => expected.rows[id].lineBetween ?? null), [sizes, null], `control: ${name}: the line of each side's row, at ${expected.work}M of work`);
+    const browser = await openPage();
+    if (log) await giveLog(browser, log.path, log.replies);
+    await eventually(async () => {
+      const text = await shownText(browser, '#r-how');
+      if (!/the job in it/i.test(text)) return [`control: ${name}: #r-how does not say how it is counted: "${text}"`];
+      const own = /the calculation['’]s runs of one session/i;
+      if (!sizes) return own.test(text) ? [`${name}: #r-how speaks of runs of one session with no side read off a line: "${text}"`] : [];
+      const sentence = text.split(/(?<=[.!?])\s+/).find((one) => own.test(one));
+      const wrong = sentence === undefined ? [`${name}: #r-how does not hold "the calculation's runs of one session": "${text}"`]
+        : sizes.filter((size) => !new RegExp(`(?<![\\d.])${String(size).replace('.', '\\.')}M\\b`).test(sentence)).map((size) => `${name}: the sentence on those runs does not give ${size}M: "${sentence}"`);
+      if (/\bits runs\b/i.test(text)) wrong.push(`${name}: #r-how holds "its runs": "${text}"`);
+      if (/\bside(?: (?:with|without)(?: the)?(?: five)? designs)? is read off\b/i.test(text)) wrong.push(`${name}: #r-how still says the side is read off the line: "${text}"`);
+      if (name === 'the sample' && !/its figures extend the 5M job['’]s and are no figure of a run/i.test(text)) wrong.push(`${name}: the sentence on the mark is gone: "${text}"`);
       return wrong;
     });
   }
