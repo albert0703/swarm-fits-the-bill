@@ -169,7 +169,7 @@ test('an answer can be taken back or given in part, with the options SKILL.md na
 });
 
 test('the size question of SKILL.md has leaving the size as it is for its first answer', () => {
-  assert.match(readFileSync(join(HERE, 'SKILL.md'), 'utf8'), /leave it as it is \(the first answer\); 250k; 300k/);
+  assert.match(readFileSync(join(HERE, 'SKILL.md'), 'utf8'), /leave it as it is \(the first answer\); 250k, which compacts near 220k; 300k, which compacts near 270k\./);
 });
 
 test('the author\'s rules, once taken, stay at a later setup for a size, and the show names what is in place and what goes out', () => {
@@ -258,7 +258,7 @@ test('what the user has set up by hand stays: a compaction at 300k, a CLAUDE.md 
   });
   const before = tree(dir);
   const out = ok(dir, '--apply');
-  assert.match(out, /compacts: left as it is \(300k\)/);
+  assert.match(out, /compacts: left as it is \(300k; claude-opus-5-6 has 900k of its own\)/);
   assert.match(out, /names the skill already/);
   assert.doesNotMatch(out, /Note:/);
   assert.deepEqual(tree(dir), before);
@@ -291,4 +291,119 @@ test('an undo with nothing to undo, and arguments that are wrong', () => {
     assert.ok(!r.err.includes('    at '), 'no stack');
   }
   assert.deepEqual(tree(dir), tree(home(USED)));
+});
+
+// ---- the files a read and a write, a refusal or a lost copy could damage ---------------------------------------------
+
+const BLOCK = /<!-- agent-swarm: \/agent-swarm:setup[\s\S]*<!-- agent-swarm: end -->\r?\n/;
+const kept = (dir) => join(dir, '.agent-swarm/setup');
+
+test('a file that is not UTF-8 is refused before a write, at the apply and at the undo, and keeps its bytes', () => {
+  const latin = Buffer.from('# Mine\ncaf\xe9 r\xe8gles\n', 'latin1');
+  for (const [rel, bytes, args] of [['.claude/CLAUDE.md', latin, []], ['.claude/settings.json', Buffer.from('{ "note": "caf\xe9" }', 'latin1'), ['--compact', '250k']],
+    ['.claude/CLAUDE.md', Buffer.from('\uFEFF# Mine\n', 'utf16le').swap16(), []]]) {
+    const dir = home({ [rel]: bytes });
+    const before = tree(dir);
+    const r = run(dir, '--apply', ...args);
+    assert.equal(r.status, 1, rel);
+    assert.match(r.err, /is not saved as UTF-8/);
+    assert.deepEqual(tree(dir), before);
+  }
+  const dir = home({ '.claude/CLAUDE.md': '# Mine\n' });
+  ok(dir, '--apply');
+  const asSetUp = readFileSync(join(dir, '.claude/CLAUDE.md'));
+  const added = Buffer.concat([asSetUp, latin]);
+  writeFileSync(join(dir, '.claude/CLAUDE.md'), added);
+  const r = run(dir, '--undo');
+  assert.equal(r.status, 1);
+  assert.match(r.err, /is not saved as UTF-8/);
+  assert.deepEqual(readFileSync(join(dir, '.claude/CLAUDE.md')), added);
+  writeFileSync(join(dir, '.claude/CLAUDE.md'), Buffer.concat([asSetUp, Buffer.from(latin.toString('latin1'))])); // the added lines saved as UTF-8
+  ok(dir, '--undo');
+  assert.ok(file(dir, '.claude/CLAUDE.md').includes('café règles') && !file(dir, '.claude/CLAUDE.md').includes('agent-swarm'));
+});
+
+test('a size a model has of its own is said by the show, and a pick that it wins over gets a note', () => {
+  const dir = home({ '.claude/settings.json': '{ "modelSettings": { "claude-opus-5-6": { "autoCompactWindow": 300000 } } }' });
+  assert.match(ok(dir), /compacts: left as it is \(claude-opus-5-6 has 300k of its own\)\./);
+  const picked = ok(dir, '--compact', '250k');
+  assert.match(picked, /\(before: no size at the top\)/);
+  assert.match(picked, /claude-opus-5-6 has a value of its own, 300k, and keeps it\. To change it, run \/autocompact 250k /);
+  assert.doesNotMatch(ok(dir, '--compact', '300k'), /Note:/);
+  const variable = home({ '.claude/settings.json': '{ "env": { "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000" } }' });
+  assert.match(ok(variable), /left as it is \(the variable CLAUDE_CODE_AUTO_COMPACT_WINDOW is 400000\)/);
+});
+
+test('SKILL.md runs the show with the picked size before it asks for the yes, and that run prints the change of settings.json with its notes', () => {
+  const skill = readFileSync(join(HERE, 'SKILL.md'), 'utf8');
+  const [show, yes, apply] = ['`setup.mjs --compact <size>`', 'whether to make the changes', '`setup.mjs --apply`'].map((part) => skill.indexOf(part));
+  assert.ok(show > -1 && show < yes && yes < apply, `${show} ${yes} ${apply}`);
+  const dir = home({ '.claude/CLAUDE.md': 'Load agent-swarm:agent-swarm first.\n', '.claude/settings.json': '{ "env": { "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000" } }' });
+  const before = tree(dir);
+  assert.match(ok(dir, '--compact', '250k'), /by setting its window to 250k[\s\S]*settings\.json\r?\n +Note: The variable/);
+  assert.deepEqual(tree(dir), before);
+});
+
+test('a run that stops at a file that is refused a write says which file it changed or put back before', () => {
+  const dir = home(USED);
+  const before = tree(dir);
+  const rules = join(dir, '.claude/CLAUDE.md');
+  chmodSync(rules, 0o444);
+  const first = run(dir, '--apply', '--compact', '250k');
+  chmodSync(rules, 0o666);
+  if (first.status === 0) return; // a user whom no read-only file stops (root)
+  assert.match(first.err, /CLAUDE\.md cannot be written/);
+  assert.match(first.out, /settings\.json: changed already\. \/agent-swarm:setup undo puts it back\./);
+  ok(dir, '--apply');
+  chmodSync(rules, 0o444);
+  const second = run(dir, '--undo');
+  chmodSync(rules, 0o666);
+  assert.equal(second.status, 1);
+  assert.match(second.out, /settings\.json: as it was before the setup, byte for byte\./);
+  ok(dir, '--undo');
+  assert.deepEqual(tree(dir), before);
+});
+
+test('with no record, or with the marks twice, the undo does not say that the setup did not write its own marked lines', () => {
+  const lost = home({ '.claude/CLAUDE.md': '# Mine\n' });
+  ok(lost, '--apply');
+  rmSync(join(lost, '.agent-swarm'), { recursive: true });
+  const out = ok(lost, '--undo');
+  assert.match(out, /holds no record of a change by the setup[\s\S]*still holds lines between the setup's two agent-swarm marks/);
+  assert.doesNotMatch(out, /did not write|changed no file/);
+  const twice = home({ '.claude/CLAUDE.md': '# Mine\n' });
+  ok(twice, '--apply');
+  writeFileSync(join(twice, '.claude/CLAUDE.md'), `${file(twice, '.claude/CLAUDE.md')}${BLOCK.exec(file(twice, '.claude/CLAUDE.md'))[0]}`);
+  assert.match(ok(twice, '--undo'), /still holds lines between/);
+});
+
+test('a file whose writes were all refused is left alone by the undo: a size taken out stays out, a file taken away stays away', () => {
+  for (const change of [(at) => writeFileSync(at, '{ "model": "opus" }'), (at) => rmSync(at)]) {
+    const dir = home({ '.claude/settings.json': '{ "autoCompactWindow": "auto" }' });
+    const at = join(dir, '.claude/settings.json');
+    chmodSync(at, 0o444);
+    const r = run(dir, '--apply', '--compact', '250k');
+    chmodSync(at, 0o666);
+    if (r.status === 0) return; // root
+    change(at);
+    const after = existsSync(at) ? file(dir, '.claude/settings.json') : null;
+    assert.doesNotMatch(ok(dir, '--undo'), /setup's part is out|copy from before the setup is back/);
+    assert.equal(existsSync(at) ? file(dir, '.claude/settings.json') : null, after);
+  }
+});
+
+test('with a copy gone and its record there, neither the undo nor a second setup deletes or empties a file of the user', () => {
+  for (const next of [['--undo'], ['--apply', '--compact', '300k']]) {
+    const dir = home(USED);
+    ok(dir, '--apply', '--compact', '250k');
+    for (const name of readdirSync(kept(dir))) if (name !== 'state.json') rmSync(join(kept(dir), name));
+    const out = ok(dir, ...next);
+    assert.ok(file(dir, '.claude/CLAUDE.md').includes('Answer in French.'), next[0]);
+    assert.equal(settings(dir).model, 'opus', next[0]);
+    if (next[0] === '--undo') {
+      assert.match(out, /copy from before the setup is missing/);
+      assert.ok(!file(dir, '.claude/CLAUDE.md').includes('agent-swarm'));
+      assert.equal(settings(dir).autoCompactWindow, 250000);
+    }
+  }
 });
