@@ -5,9 +5,11 @@
 // blocks below (each block names its file and lines; shared-out.txt is sha256 2da90462651bbad3), single figures typed
 // beside a test with the line they are from, and the 128 states in calc-spec.states.json (a copy of shared-states.json,
 // sha256 de0e687ecfa0e027). The pay trade's figures, which stay, are what calc-core.mjs at d93e8b1 gives.
-// Tolerances: a field of a state to 1e-6; a printed figure to its printed digit; no skill's hours and his minutes under
-// 1M to 0.1 hour (the function takes what he gave from cells, the ledger from a count); a bill at a job that is not one
-// of R's four to 0.011 USD for the same cause, and with him away under 5M to 0.5 USD (calc-design.md:278).
+// Tolerances: a field of a state to 1e-6; a printed figure to half its printed digit. Where the function and the ledger
+// may differ (it takes what he gave from cells, the ledger from a count) the gap allowed stands on top of that half:
+// no skill's hours and his minutes under 1M 0.1 hour, its time lower at 0.25M, 0.43M and 0.44M 0.2 of a point, this
+// skill's minutes at 0.2M away 0.5. A bill at a job that is not one of R's four: 0.011 USD, and with him away under 5M
+// 0.5 USD (calc-design.md:278), both with the half digit in them.
 // Run: node --test calc-spec.test.mjs  (at the root)
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -458,6 +460,26 @@ describe('the row and the arguments', () => {
     for (const o of [{ design: 'nope' }, { design: 'division', work: -1 }, { design: 'division', picks: { nope: 1 } }]) assert.throws(() => S.termOf(o), wrongArgument, JSON.stringify(o));
   });
 
+  // 4.1 "What throws": an argument name the function does not hold throws a TypeError that names it. bill holds work,
+  // there, pay, setup, designs, picks; bills all but setup; termOf work, there, picks, design. Wrong build: the name
+  // dropped with no word and the default billed; one list of names for the three.
+  test('an argument name bill, bills or termOf does not hold throws a TypeError that names it', () => {
+    assert.equal(bill({ work: 5, there: true, pay: 40, setup: 'skill', designs: {}, picks: {} }).state, 'ok');
+    assert.ok(need('bills')({ work: 5, there: true, pay: 40, designs: {}, picks: {} }).setups.skill);
+    assert.equal(need('termOf')({ work: 5, there: true, picks: {}, design: 'division' }).state, 'ok');
+    const calls = [
+      ['bill', { designs5: { planFiles: false } }, 'designs5'],
+      ['bill', { Work: 5 }, 'Work'],
+      ['bills', { wrk: 5 }, 'wrk'],
+      ['bills', { setup: 'noskill' }, 'setup'],
+      ['termOf', { design: 'division', pay: 40 }, 'pay'],
+      ['termOf', { design: 'division', designs: {} }, 'designs'],
+    ];
+    for (const [fn, o, name] of calls) {
+      assert.throws(() => S[fn](o), (e) => e instanceof TypeError && e.message.includes(name), `${fn}(${JSON.stringify(o)})`);
+    }
+  });
+
   // 4.1 `o.pay`: 0 or more. Wrong build: `pay || 40`.
   test('pay 0 is a pay: the bill is the tokens', () => {
     const r = bill({ pay: 0 });
@@ -637,16 +659,16 @@ describe('a job of another size (SPEC-16 B3: 0.2M and 26M)', () => {
         const r = bill({ work: row.work, there: row.there, ...o });
         const [, hours, minutes, usd] = row[side];
         const loose = side === 'noskill' && row.work < 1;
-        cmp(bad, `${at} ${side} hours`, r.time / 60, hours, loose ? 0.1 + 1e-9 : half(1));
-        cmp(bad, `${at} ${side} his minutes`, r.humanLoad, minutes, loose ? 6 : half(0));
+        cmp(bad, `${at} ${side} hours`, r.time / 60, hours, loose ? 0.1 + half(1) : half(1));
+        cmp(bad, `${at} ${side} his minutes`, r.humanLoad, minutes, loose ? 6 + half(0) : half(0));
         cmp(bad, `${at} ${side} bill`, r.bill, usd, R_SIZE(row) ? half(2) : 0.011);
       }
     }
     none(bad);
   });
 
-  // shared-out.txt:248-270, "lower": this skill under no skill. Time on the three lines under 0.5M has 0.2 of a point,
-  // since what he gave comes from cells there (calc-design.md, decision 4).
+  // shared-out.txt:248-270, "lower": this skill under no skill. Time on the three lines under 0.5M may differ by 0.2 of
+  // a point, since what he gave comes from cells there (calc-design.md, decision 4), on top of the half printed digit.
   test('how far this skill is under no skill: tokens, time, the bill', () => {
     const bad = [];
     for (const row of sized()) {
@@ -654,7 +676,7 @@ describe('a job of another size (SPEC-16 B3: 0.2M and 26M)', () => {
       const none_ = bill({ work: row.work, there: row.there, setup: 'noskill' });
       const loose = [0.25, 0.43, 0.44].includes(row.work);
       ['tokensUsd', 'time', 'bill'].forEach((f, i) => cmp(bad, `${row.work}M ${row.there ? 'there' : 'away'} ${f} lower %`,
-        ((none_[f] - skill[f]) / none_[f]) * 100, row.lower[i], f === 'time' && loose ? 0.2 + 1e-9 : half(1)));
+        ((none_[f] - skill[f]) / none_[f]) * 100, row.lower[i], f === 'time' && loose ? 0.2 + half(1) : half(1)));
     }
     none(bad);
   });
@@ -779,7 +801,7 @@ describe('a job of another size (SPEC-16 B3: 0.2M and 26M)', () => {
     for (const [o, his, clock] of [[{}, 11.8, 11.4], [{ designs: off(5) }, 12.6, 12.1]]) {
       const r = bill({ work: 0.2, there: false, ...o });
       assert.ok(r.humanLoad > r.time, `his ${r.humanLoad} on a clock of ${r.time}`);
-      assert.ok(Math.abs(r.humanLoad - his) <= 0.5 && Math.abs(r.time - clock) <= 0.5, `his ${r.humanLoad} for ${his}, clock ${r.time} for ${clock}`);
+      assert.ok(Math.abs(r.humanLoad - his) <= 0.5 + half(1) && Math.abs(r.time - clock) <= 0.5 + half(1), `his ${r.humanLoad} for ${his}, clock ${r.time} for ${clock}`);
     }
   });
 
@@ -1272,7 +1294,30 @@ describe('a pick turned gives the other reading (SPEC-16 R9)', () => {
     none(bad);
   });
 
-  // 4.4: the two picks with no printed line are names the function holds; the values as taken turn nothing.
+  // calc-design.md:282: price5 'A' and oneSessionDrift 'beside' turned. Tokens before the rule as the ledger prints the
+  // two readings (shared-out.txt:37, :93, :149, :204 at price A; :36, :92, :148, :203 beside); the two bills at 5M there
+  // are a review's run of the function (review-calc-design.md F13). Wrong build: the pick held and not read.
+  test('price5 "A" turned: this skill\'s tokens at the four jobs and its bill at 5M there', () => {
+    const picks = { price5: 'A' };
+    const want = { S1: 33.33, S2t: 206.4, S2a: 245.94, S3: 1206.47 };
+    const bad = [];
+    for (const job of JOB_NAMES) cmp(bad, `${job} parts.usd`, bill({ ...JOBS[job], picks }).parts.usd, want[job], half(2));
+    cmp(bad, '5M there bill', bill({ ...JOBS.S2t, picks }).bill, 369.47, half(2));
+    none(bad);
+  });
+  test('oneSessionDrift "beside" turned: no skill\'s tokens at the four jobs and its bill at 5M there', () => {
+    const picks = { oneSessionDrift: 'beside' };
+    const want = { S1: 55.17, S2t: 387.41, S2a: 387.41, S3: 1528.84 };
+    const bad = [];
+    for (const job of JOB_NAMES) {
+      cmp(bad, `${job} no skill parts.usd`, bill({ ...JOBS[job], setup: 'noskill', picks }).parts.usd, want[job], half(2));
+      cmp(bad, `${job} this skill parts.usd`, bill({ ...JOBS[job], picks }).parts.usd, STATES[job]['11111'].usd, 1e-6);
+    }
+    cmp(bad, '5M there no skill bill', bill({ ...JOBS.S2t, setup: 'noskill', picks }).bill, 873.37, half(2));
+    none(bad);
+  });
+
+  // 4.4: the two picks with no printed design 5 line are names the function holds; the values as taken turn nothing.
   test('the values as taken turn nothing, and price5 and oneSessionDrift are held', () => {
     assert.deepEqual(bill({ picks: S.PICKS }), bill({}));
     for (const picks of [{ price5: 'A' }, { oneSessionDrift: 'beside' }]) assert.equal(bill({ picks }).state, 'ok', JSON.stringify(picks));
@@ -1327,6 +1372,59 @@ describe('the job of a log (workOf)', () => {
     need('workOf');
     for (const a of [['1', 'skill', true], [0, 'skill', true], [-1, 'skill', true], [1, 'heavy', true], [1, 'skill', 'yes']]) {
       assert.throws(() => S.workOf(...a), wrongArgument, JSON.stringify(a));
+    }
+  });
+});
+
+// calc-design.md 4.1 and 4.5, page-names.md:19: a log's content is the tokens its sessions took in, less a start of
+// 37292 a session and 27904 a compaction, in million tokens; null at 0 or less.
+describe('the content of a log\'s job (contentOf)', () => {
+  test('the two sizes are exported: 37292 a session\'s start, 27904 after a compaction', () => {
+    assert.equal(S.START_TOKENS, 37292);
+    assert.equal(S.AFTER_COMPACTION_TOKENS, 27904);
+  });
+
+  // Wrong build: the two sizes swapped; one start whatever the sessions; tokens in place of millions.
+  test('contentOf takes each session\'s start and each compaction\'s context off the tokens, in millions', () => {
+    const contentOf = need('contentOf');
+    for (const [fresh, sessions, compactions, want] of [[10000000, 3, 7, 9.692796], [1000000, 1, 0, 0.962708], [37293, 1, 0, 0.000001]]) {
+      const got = contentOf({ fresh, sessions, compactions });
+      assert.ok(Math.abs(got - want) < 1e-12, `${fresh}, ${sessions}, ${compactions}: ${got} for ${want}`);
+    }
+  });
+
+  // Wrong build: `< 0` for `<= 0`, so a content of 0 reaches workOf, which throws; a negative content.
+  test('a log no larger than its sessions\' starts and compaction contexts has null content', () => {
+    const contentOf = need('contentOf');
+    for (const [fresh, sessions, compactions] of [[37292, 1, 0], [102488, 2, 1], [100, 1, 0], [0, 1, 0]]) {
+      assert.equal(contentOf({ fresh, sessions, compactions }), null, `${fresh}, ${sessions}, ${compactions}`);
+    }
+  });
+
+  // fresh: a finite number of 0 or more; sessions: a whole number of 1 or more; compactions: a whole number of 0 or more.
+  test('a fresh or a count outside its range throws RangeError', () => {
+    const contentOf = need('contentOf');
+    const good = { fresh: 1000000, sessions: 2, compactions: 1 };
+    assert.equal(typeof contentOf(good), 'number');
+    const outside = [['fresh', -1], ['fresh', NaN], ['fresh', Infinity], ['fresh', '1000000'], ['fresh', undefined],
+      ['sessions', 0], ['sessions', 1.5], ['sessions', '2'], ['sessions', undefined], ['compactions', -1], ['compactions', 0.5], ['compactions', NaN]];
+    for (const [name, value] of outside) assert.throws(() => contentOf({ ...good, [name]: value }), RangeError, `${name} ${String(value)}`);
+  });
+
+  // 4.1 "What throws".
+  test('an argument name contentOf does not hold throws a TypeError that names it', () => {
+    const contentOf = need('contentOf');
+    assert.throws(() => contentOf({ fresh: 1000000, sessions: 1, compactions: 0, agents: 2 }), (e) => e instanceof TypeError && e.message.includes('agents'));
+  });
+
+  // calc-design.md bar 19, decision 8: the sample's first drawn session, 36,235,080 tokens, 81 sessions, 88
+  // compactions; the work is the W with W x (1 + redo at W) = content, the redo from the ledger's states.
+  test('the sample\'s counts give 30.758876 of content: 21.371M of work with him there, 14.359M away', () => {
+    const content = need('contentOf')({ fresh: 36235080, sessions: 81, compactions: 88 });
+    assert.ok(Math.abs(content - 30.758876) < 1e-9, `content ${content}`);
+    for (const [there, work] of [[true, 21.371], [false, 14.359]]) {
+      const got = need('workOf')(content, 'skill', there);
+      assert.ok(Math.abs(got - work) <= half(3), `${there ? 'there' : 'away'}: ${got} for ${work}`);
     }
   });
 });
