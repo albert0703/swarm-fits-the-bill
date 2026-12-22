@@ -1,4 +1,5 @@
-// replay-core.mjs: what the replay of a log says, from the numbers log-core.mjs reads. No page, no network.
+// replay-core.mjs: what the replay of a log says, from the numbers log-core.mjs reads; compare() sets them beside two rows
+// of the calculation, which its caller gives it. No page, no network.
 //
 // A reply sends its context: a part the session had sent before (again) and a part that is new (fresh).
 // again = cacheRead + cold. cold: history that was no longer in the cache, so it was stored again at the price of new text.
@@ -218,4 +219,58 @@ export function sittingsSpan(a) {
     last = t;
   }
   return last === null ? 0 : (span + last - first) / 60000;
+}
+
+// The states of a row whose column has no figure yet. A row in another state than `ok` and these is outside the jobs.
+const NO_COLUMN = ['open', 'refused'];
+// Whether a row of the calculation holds figures. A row that names no state counts as one that does.
+const hasFigures = (row) => Boolean(row) && (row.state ?? 'ok') === 'ok';
+
+// What the five designs and the 250k limit save on one log, by two rows of the calculation for its job.
+// log:   { cost, minutes, sent }: the log's tokens at list price (USD), its clock (minutes), tokens sent (M)
+// held:  { cost, sent } of hold(a, 250000) on the log, or null
+// ran:   the calculation's row for the setup the session ran in; other: its row for the side the log is set against
+// pay:   USD an hour. ranWith: 'skill' or 'noskill', the setup of `ran`. unpriced: a model of the log has no list price.
+//
+// 1. The log gives the level of the side it ran on: its dollars of tokens and its clock.
+// 2. His minutes are the rows', on the log's clock: a row's humanLoad times (the log's clock / the ran row's time), and on
+//    the side it ran on no more than the log's clock.
+// 3. A log that ran without the skill is first held at 250k: the ratio of the two rows is applied to the held log's dollars.
+//    The limit's part (the log less the held log) and the designs' part (the held log less the other side) add up to the
+//    saving on tokens. The clock is not held.
+// 4. A log that ran with the skill: the ratio is applied to the log as it ran. What hold() finds on it is in no saved figure.
+// 5. A count of tokens sent is given for the other side when the two rows carry `tokens`; no ratio of dollars stands for one.
+//
+// Returns { state, mark, ran, other, without, withThem, saved, limit }: `ran` is the log's side and `other` the side set
+// against it, `without` and `withThem` the same two by what they hold, `saved` is `without` less `withThem`, under 0 where
+// they cost more, and `limit` is { sent, usd, inSum }. A figure that cannot be had is null. When a row holds no figures the
+// state is `open` or `outside`, `ran` holds the log's own, and `other`, `saved` and `mark` are null.
+export function compare({ log, held = null, ran, other, pay, ranWith, unpriced = false }) {
+  const priced = !unpriced && log.cost > 0;
+  const bill = (tokensUsd, humanLoad) => (tokensUsd === null || humanLoad === null ? null : tokensUsd + pay * humanLoad / 60);
+  const inSum = ranWith === 'noskill' && held !== null;
+  const limit = held === null ? null : { sent: log.sent - held.sent, usd: priced ? log.cost - held.cost : null, inSum };
+  const asRan = { tokensUsd: priced ? log.cost : null, sent: log.sent, time: log.minutes, humanLoad: null, rightAtCheckin: null, bill: null };
+  if (!hasFigures(ran) || !hasFigures(other)) {
+    const state = [ran, other].some((row) => NO_COLUMN.includes(row?.state)) ? 'open' : 'outside';
+    return { state, ran: asRan, other: null, saved: null, limit, mark: null };
+  }
+
+  const level = ran.time > 0 ? log.minutes / ran.time : null;
+  const his = (row) => (level === null || row.humanLoad === null || row.humanLoad === undefined ? null : row.humanLoad * level);
+  const ratio = (f) => (ran[f] > 0 && other[f] !== null && other[f] !== undefined ? other[f] / ran[f] : null);
+  const kt = ratio('tokensUsd'), kc = ratio('time'), kn = ratio('tokens'), base = inSum ? held : log;
+  asRan.humanLoad = his(ran) === null ? null : Math.min(his(ran), log.minutes);
+  asRan.rightAtCheckin = ran.rightAtCheckin ?? null;
+  asRan.bill = bill(asRan.tokensUsd, asRan.humanLoad);
+  const set = { tokensUsd: priced && kt !== null ? base.cost * kt : null, sent: kn === null ? null : base.sent * kn,
+    time: kc === null ? null : log.minutes * kc, humanLoad: his(other), rightAtCheckin: other.rightAtCheckin ?? null };
+  set.bill = bill(set.tokensUsd, set.humanLoad);
+
+  const [withThem, without] = ranWith === 'skill' ? [asRan, set] : [set, asRan];
+  const less = (f) => (without[f] === null || withThem[f] === null ? null : without[f] - withThem[f]);
+  const tokensUsd = less('tokensUsd');
+  return { state: priced ? 'ok' : 'unpriced', mark: ran.mark ?? other.mark ?? null, ran: asRan, other: set, withThem, without, limit,
+    saved: { bill: less('bill'), tokensUsd, sent: less('sent'), time: less('time'), humanLoad: less('humanLoad'),
+      designsUsd: tokensUsd === null ? null : tokensUsd - (inSum ? limit.usd : 0) } };
 }
