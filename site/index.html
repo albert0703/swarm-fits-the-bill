@@ -89,9 +89,9 @@
 <section id="log" aria-labelledby="h-log">
   <div class="wrap">
     <div class="head">
-      <h2 id="h-log">Play it back.</h2>
+      <h2 id="h-log">One real session.<br>What the five designs save.</h2>
       <div>
-        <p class="lead">Drop a Claude Code session of your own anywhere on this page, or open one, and see it reply by reply. It is read here, in your browser, and the page is locked against sending anything out.</p>
+        <p class="lead">A session of the author's, picked by a seeded draw and shown without its text. Drop a Claude Code session of your own anywhere on this page, or open one, and read the same for yours. It is read here, in your browser, and the page is locked against sending anything out.</p>
         <p class="phone">On a phone? Your sessions are on the computer that runs Claude Code: open this page there to play one of yours.</p>
         <p class="give">
           <input class="sr" type="file" id="log-folder" webkitdirectory multiple><label class="button primary" for="log-folder">Open a folder</label>
@@ -105,25 +105,26 @@
       <p class="which"><b id="log-name"></b></p>
       <label id="session-pick" hidden>Session <select id="sessions"></select></label>
     </div>
-    <p id="log-badge" class="note" hidden></p>
     <p id="log-error" role="alert"></p>
     <p id="missing" class="missing" hidden></p>
 
     <div class="replay paper" id="replay">
-      <div class="counters" aria-hidden="true">
-        <div class="big"><b id="c-sent"></b><span id="c-sent-label">tokens sent so far</span></div>
-        <div><b id="c-again"></b><span>of them history, sent again</span></div>
-        <div><b id="c-context"></b><span>context now</span></div>
-        <div><b id="c-cost"></b><span>at list price</span></div>
-        <div><b id="c-time"></b><span>since the start</span></div>
-        <label class="check" hidden><input type="checkbox" id="hold"> <span id="hold-label"></span></label>
+      <div aria-live="polite">
+        <p id="r-verdict"></p>
+        <div class="saved" id="r-saved"></div>
+        <p id="r-limit" hidden></p>
+        <p id="r-etc"></p>
       </div>
-      <div class="plot"><canvas id="chart" role="img" aria-label="The session as bars, one per reply, as tall as its context"></canvas><div class="tip" id="tip" hidden></div></div>
-      <canvas id="agents" role="img" aria-label="The agents of the session, each as its own group of bars"></canvas>
       <div class="play"><button type="button" id="play">Play</button>
-        <input type="range" id="playhead" min="0" max="1" step="1" value="0" aria-label="Reply of the session"></div>
+        <input type="range" id="playhead" min="0" max="1" step="1" value="0" aria-label="Minute of the session"></div>
       <p id="ticker" class="num"></p>
-      <ul class="key"><li><i></i>history, sent again</li><li><i class="new"></i>new in this reply</li><li><i class="tear"></i><span id="key-cut">a compaction</span></li><li id="key-agents">below: its agents, at the same scale</li></ul>
+      <div class="note" id="r-how">
+        <p id="r-how-text"></p>
+        <label class="check" id="r-there-label" hidden><input type="checkbox" id="r-there"> I was there for it</label>
+        <a href="#bill" id="r-how-link">The block at the top of the page counts usual jobs, not this session, so its figures differ from these: see it design by design.</a>
+      </div>
+      <details id="r-log"><summary>The two sides row by row, and the log's own counts</summary>
+        <table id="r-bill"></table><table id="totals"></table><p class="note" id="r-log-note"></p></details>
     </div>
   </div>
 </section>

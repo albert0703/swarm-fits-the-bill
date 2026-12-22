@@ -394,6 +394,49 @@ async function wrongReplay(browser, expected) {
   return wrong;
 }
 
+/** The counts of tokens a text prints: "61,000", "61k" and "0.061M" are each read as 61000. */
+const countsIn = (text) => [...text.replace(/(\d),(?=\d{3})/g, '$1').matchAll(/(\d+(?:\.\d+)?)\s?(k|M)?\b/g)]
+  .map((m) => Number(m[1]) * (m[2] === 'k' ? 1e3 : m[2] === 'M' ? 1e6 : 1));
+
+/**
+ * What #r-limit lacks of the row of page-names.md for the session `a`, by what hold() finds on it: where it passes no
+ * reply, the line stands with data-passed="0", no data-value and no sum, and says the largest context; where it passes
+ * one or more, the line holds the limit's part in data-value.
+ */
+async function wrongLimit(browser, a) {
+  const { hold } = await replayCore();
+  const held = hold(a, 250_000);
+  const line = await inPage(browser, () => {
+    const el = document.querySelector('#r-limit');
+    if (!el) return null;
+    const all = [el, ...el.querySelectorAll('*')];
+    const attribute = (name) => all.map((one) => one.getAttribute(name)).filter((value) => value !== null);
+    return { visible: window.__visible(el), text: el.innerText.replace(/\s+/g, ' ').trim(), passed: attribute('data-passed'), values: attribute('data-value') };
+  });
+  if (!line) return ['no #r-limit'];
+  const wrong = line.visible ? [] : ['#r-limit is hidden'];
+  if (held.passed === 0) {
+    if (!line.passed.length || line.passed.some((value) => value !== '0')) wrong.push(`#r-limit data-passed [${line.passed}], not "0"`);
+    if (line.values.length) wrong.push(`#r-limit holds a data-value [${line.values}] where hold() passes no reply`);
+    if (/\$\s?\d/.test(line.text)) wrong.push(`#r-limit prints a sum where hold() passes no reply: "${line.text}"`);
+    if (!countsIn(line.text).some((count) => Math.abs(count - a.totals.top) <= 0.01 * a.totals.top)) wrong.push(`#r-limit does not say the largest context, ${a.totals.top}: "${line.text}"`);
+  } else {
+    if (line.passed.includes('0')) wrong.push(`#r-limit data-passed="0" where hold() passes ${held.passed}`);
+    // The part by hold(): its dollars, or its tokens sent (in million tokens or as a count), with either sign.
+    const sent = a.totals.sent - held.sent;
+    const part = [a.totals.cost - held.cost, sent / 1e6, sent].map(Math.abs);
+    if (!line.values.some((value) => part.some((one) => near(String(Math.abs(Number(value))), one)))) wrong.push(`#r-limit data-value [${line.values}] is none of the limit's part [${part}]`);
+  }
+  return wrong;
+}
+
+/** The sample as analyse() reads it. */
+async function sampleRead() {
+  const { analyse } = await replayCore();
+  const session = (await sampleModule()).sampleSession();
+  return analyse(session.main, Object.values(session.agents));
+}
+
 /** The page with a made log dropped on it, after the page's own count of its cost matched the test's. */
 async function openWith(t, log) {
   const browser = await openPage();
@@ -708,14 +751,12 @@ test('R9: on the sample #r-saved holds three visible counts, bill, tokens and ti
   const { saved } = await readReplay(browser);
   assert.deepEqual(saved.map((count) => count.k), ['bill', 'tokens', 'time'], 'the counts of #r-saved');
   assert.deepEqual(saved.filter((count) => !count.visible || count.value === null || !Number.isFinite(Number(count.value))), [], 'counts with no figure to see');
-  const hidden = await inPage(browser, () => ['#r-verdict', '#r-limit', '#r-etc'].filter((selector) => {
+  const hidden = await inPage(browser, () => ['#r-verdict', '#r-etc'].filter((selector) => {
     const el = document.querySelector(selector);
     return !window.__visible(el) || !el.innerText.trim();
   }));
-  assert.deepEqual(hidden, [], 'not visible, or empty, on a session with logs past the limit');
-  const { analyse, hold } = await replayCore();
-  const session = (await sampleModule()).sampleSession();
-  assert.ok(hold(analyse(session.main, Object.values(session.agents)), 250_000).passed > 0, 'control: a log of the sample ran past the limit');
+  assert.deepEqual(hidden, [], 'not visible, or empty');
+  assert.deepEqual(await wrongLimit(browser, await sampleRead()), [], 'the limit\'s line on the sample');
 });
 
 test('R9, page-names 3: #r-bill holds the two sides and #totals the nine counts, each with data-value', { skip: SKIP }, async () => {
@@ -839,7 +880,7 @@ test('R9: a dropped log that ran without the skill is set against the five desig
   assert.deepEqual([expected.side, expected.there], ['noskill', true], 'control: the made log ran without the skill, with him there');
   assert.ok(near(String(expected.heldCost), expected.cost), 'control: the log stays under the limit');
   await eventually(() => wrongReplay(browser, expected));
-  assert.ok(await inPage(browser, () => window.__visible(document.querySelector('#r-limit'))), '#r-limit is hidden on a log that ran without the skill');
+  assert.deepEqual(await wrongLimit(browser, (await replayCore()).analyse(log.form)), [], 'the limit\'s line on a log under the limit');
   await setRange(browser, '#pay', 100);
   await eventually(async () => wrongReplay(browser, await replayExpected(log.form, [], { pay: 100 })));
   await setCheck(browser, '#r-how input#r-there', false);
@@ -854,17 +895,21 @@ test('R9: a dropped log without the skill that ran past 250k is held at 250k bef
   // The limit's part can go either way: history not sent again, less what the new sessions' starts cost.
   assert.ok(Math.abs(expected.heldCost - expected.cost) > 0.05 * expected.cost, `control: the limit moves the log's ${expected.cost} to ${expected.heldCost}`);
   await eventually(() => wrongReplay(browser, expected));
-  assert.ok(await inPage(browser, () => window.__visible(document.querySelector('#r-limit'))), '#r-limit is hidden');
+  const a = (await replayCore()).analyse(log.form);
+  assert.ok((await replayCore()).hold(a, 250_000).passed > 0, 'control: the made log ran past the limit');
+  assert.deepEqual(await wrongLimit(browser, a), [], 'the limit\'s line on a log past the limit');
 });
 
-test('R9: a dropped log that ran with the skill has data-ran="skill", its figures against no skill, and no limit\'s line when no log passed the limit', { skip: SKIP }, async (t) => {
+test('R9: a dropped log that ran with the skill has data-ran="skill", its figures against no skill, and the limit\'s line with data-passed="0" when no log passed the limit', { skip: SKIP }, async (t) => {
   const log = plainLog(t, { type: 'agent-swarm:agent-swarm-helper', calls: 2 });
   const browser = await openWith(t, log);
   assert.deepEqual(await lacking(browser, SIDES), []);
   const expected = await replayExpected(log.form);
   assert.equal(expected.side, 'skill', 'control: both agent calls are this plugin\'s');
   await eventually(() => wrongReplay(browser, expected));
-  assert.equal(await inPage(browser, () => window.__visible(document.querySelector('#r-limit'))), false, '#r-limit is visible');
+  const a = (await replayCore()).analyse(log.form);
+  assert.equal((await replayCore()).hold(a, 250_000).passed, 0, 'control: no log of the made session ran past the limit');
+  assert.deepEqual(await wrongLimit(browser, a), [], 'the limit\'s line on a skill session under the limit');
 });
 
 test('R9: where the designs cost more than they save, as on a short session, the figure comes out under 0', { skip: SKIP }, async (t) => {

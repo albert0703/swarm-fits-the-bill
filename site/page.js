@@ -246,140 +246,287 @@ if (hash) document.getElementById(location.hash.slice(1).split('&')[0])?.scrollI
 
 // ---- A session ----
 
-let A = null, H = null;                                  // the analysis, the replay at the limit
-let line = null, held = false, head = 0, playing = 0, chartScale = null;
-let limit = 250000, shown = '';                          // shown: the name of the session on the page
+// The size the played log is also held at; a stretch this long with nothing in the log is out of its clock (minutes);
+// a saving this close to 0, of a dollar and of a minute, is printed as no difference.
+const LIMIT = 250000, PAUSE = 15, SAME_USD = 0.005, SAME_MINUTES = 0.5;
+let H = null;                                            // the session on the page
+let head = 0, playing = 0, shown = '';                   // head: a minute of its clock; shown: its name
 
-// Running sums at each reply of the main session; an agent's replies count from the time they were sent.
-function timeline(a, lists, end, reread = 0) {
-  const n = a.main.length, sums = { cost: new Float64Array(n), sent: new Float64Array(n), again: new Float64Array(n), lit: lists.slice(1).map(() => new Int32Array(n)) };
-  const at = lists.map(() => 0), run = { cost: 0, sent: 0, again: 0 };
-  for (let i = 0; i < n; i++) {
-    const t = a.main[i].t ?? 0;
-    lists.forEach((list, j) => {
-      const real = j ? a.agents[j - 1] : a.main;
-      const go = j ? () => at[j] < list.length && (i === n - 1 || (real[at[j]].t ?? 0) <= t) : () => at[j] <= i;
-      while (go()) { const r = list[at[j]++]; run.cost += r.cost; run.sent += r.context; run.again += r.again; }
-      if (j) sums.lit[j - 1][i] = at[j];
-    });
-    sums.cost[i] = run.cost; sums.sent[i] = run.sent; sums.again[i] = run.again;
+// What the page prints of a log: its job for the calculation, the two sides and what stands between them. The one place
+// the page makes them. a: analyse() of the log. set: whether the person was there, when the visitor has said it; else
+// it is read from the messages typed.
+function replayOf(a, pay, set) {
+  const side = S.ranWithSkill(a) ? 'skill' : 'noskill';
+  const clock = S.workingMinutes(a, PAUSE);
+  const there = set ?? S.sittingsSpan(a) / clock >= 0.5;
+  // Million tokens the log's sessions took in, less what their starts and compactions put there; null: none is left.
+  const content = S.contentOf({ fresh: a.totals.fresh, sessions: 1 + a.agents.length, compactions: a.compactionCount });
+  const work = content === null ? null : S.workOf(content, side, there);  // null: no job, and so no row
+  // A row the calculation throws on is one with no figure yet.
+  const row = (setup) => {
+    if (work === null) return null;
+    try { return S.bill({ work, there, pay, setup }); } catch (e) { console.warn(e); return { setup, state: 'open' }; }
+  };
+  const rows = [row(side), row(side === 'skill' ? 'noskill' : 'skill')];
+  const held = S.hold(a, LIMIT);
+  const result = S.compare({ log: { cost: a.totals.cost, minutes: clock, sent: a.totals.sent / 1e6 }, held: { cost: held.cost, sent: held.sent / 1e6 },
+    ran: rows[0], other: rows[1], pay, ranWith: side, unpriced: a.unpriced });
+  return { ...result, side, there, clock, work, rows, hold: held };
+}
+
+// A log with a model of no list price, or with no dollar in it, has no bill.
+const priced = (a) => !a.unpriced && a.totals.cost > 0;
+
+// The figures of the replay as a visitor reads them. A saving under 0 is said by its words and its colour, so these
+// drop the sign. null: the side has no such figure.
+const said = (format) => (x) => (x === null ? 'no figure' : format(x));
+const money = said((x) => `$${Math.abs(x) >= 100 ? count(Math.abs(x)) : Math.abs(x).toFixed(2)}`);
+const lasting = said((m) => (Math.abs(m) < 90 ? `${Math.round(Math.abs(m))} min` : `${(Math.abs(m) / 60).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} h`));
+const millions = (n) => (n === null ? 'no count' : tokens(Math.abs(n) * 1e6));             // n: million tokens; 8k, 1.6M, 812M
+const right = said((x) => `${x > 0.995 ? (Math.floor(x * 1000) / 10).toFixed(1) : Math.round(x * 100)}%`);   // a share under 1 does not print as 100
+const signedUsd = said((x) => `${x <= -SAME_USD ? '-' : ''}${money(x)}`);
+const sign = (x, same = SAME_USD) => (x === null ? null : Math.abs(x) < same ? 0 : Math.sign(x));
+const word = (way, saved, lost, same) => (way > 0 ? saved : way < 0 ? lost : same);
+const many = (n, one, more = `${one}s`) => `${count(n)} ${n === 1 ? one : more}`;
+const bold = (text) => el('b', {}, text);
+
+// Who the page speaks of: the sample is the author's session, any other log the visitor's own.
+const whose = (sample) => (sample
+  ? { Your: 'The author\'s', your: 'the author\'s', you: 'the author', correct: 'he corrects' }
+  : { Your: 'Your', your: 'your', you: 'you', correct: 'you correct' });
+
+// The job in words: its size, and whether the person was there.
+function jobSays(R, w) {
+  const size = R.work === null ? 'no work to count' : R.work < 0.01 ? 'under 0.01M tokens of work' : `about ${R.work.toFixed(R.work < 1 ? 2 : 1)}M tokens of work`;
+  const work = el('span', { 'data-job': 'work', 'data-value': R.work }, size);
+  const there = el('span', { 'data-job': 'there', 'data-value': String(R.there) }, R.there ? `${w.you} there` : `${w.you} away for most of it`);
+  return [work, ' with ', there];
+}
+
+// The sentence over the three figures: what is set against what, that it is a calculation, and which way it goes.
+function drawVerdict(R, a, w) {
+  const unpriced = priced(a) ? '' : 'No bill: a model of this log has no list price on this page. ';
+  let parts;
+  if (R.state === 'open') parts = [bold(`${unpriced}The page has no figure for this job yet.`), ' As it ran:'];
+  else if (R.state === 'outside') {
+    if (R.work === null || R.work < S.RANGE[0]) {
+      const holds = R.work === null ? ['no more than what its starts and compactions put in its context'] : jobSays(R, w).map((x) => x.textContent ?? x);
+      parts = [bold(`${unpriced}The page's calculation has no figure for a job this small.`), ' This session holds ', ...holds,
+        `, and the calculation starts at ${S.RANGE[0]}M. To see a saving, open a larger session: of a folder, the largest plays first. This one, as it ran:`];
+    } else if (R.work > S.RANGE[1]) {
+      parts = [bold(`${unpriced}The page's calculation has no figure for a job this large.`), ' This session holds ', ...jobSays(R, w).map((x) => x.textContent ?? x), '. As it ran:'];
+    } else parts = [bold(`${unpriced}The page's calculation has no figure for this log.`), ' As it ran:'];
+  } else {
+    const way = R.saved.bill === null ? sign(R.saved.time, SAME_MINUTES) : sign(R.saved.bill);
+    if (R.side === 'skill') {
+      parts = [unpriced ? bold(unpriced) : '', `By the page's calculation the five designs ${way > 0 ? 'saved' : way < 0 ? 'cost' : 'made no difference'}:`];
+    } else {
+      // What the page reads is which agents ran, not whether the skill was there. A log with no reply past the limit's
+      // mark is not said to have been held at it.
+      const agents = a.ownAgentCalls ? 'Under half of this session\'s agent calls were this skill\'s. ' : 'No agent of this skill ran in this session. ';
+      const limit = R.hold.passed ? ` and a ${k(LIMIT)} limit` : '';
+      parts = [bold(unpriced || agents),
+        `With the five designs${limit}, by the page's calculation, it would have ${way > 0 ? 'saved you' : way < 0 ? 'cost you more' : 'cost you the same'}:`];
+    }
   }
-  // The replies that hand over at the added cuts.
-  sums.cost[n - 1] = end; sums.sent[n - 1] += reread; sums.again[n - 1] += reread;
-  return sums;
+  if (a.missing) parts.unshift(`The bill here is too low by what ${many(a.missing, 'agent')} sent, whose logs are missing. `);
+  $('r-verdict').replaceChildren(...parts);
+}
+
+// One of the three figures. saving: it is a saving, and carries data-saved; without it the figure is the log's own.
+function figure(id, value, format, what, sides, saving) {
+  const kind = value === null ? ' none' : saving && sign(value, id === 'time' ? SAME_MINUTES : SAME_USD) < 0 ? ' more' : '';
+  return el('div', { class: `count${kind}`, 'data-saved': saving ? id : null, 'data-value': value },
+    el('b', {}, value === null ? 'no figure' : format(value)), el('span', { class: 'what' }, what), el('span', { class: 'sides' }, sides));
+}
+
+// The three figures: what is saved on the bill, on tokens and in time. They stand while the session plays.
+function drawSaved(R, a, w, pay) {
+  const whole = a.times.length > 1 ? (a.times.at(-1) - a.times[0]) / 60000 : 0;
+  const paused = whole - R.clock >= 0.5;
+  if (R.state === 'outside' || R.state === 'open') {
+    $('r-saved').replaceChildren(
+      figure('bill', priced(a) ? a.totals.cost : null, money, 'of tokens, at list price', 'the log\'s own'),
+      figure('tokens', a.totals.sent / 1e6, millions, 'tokens sent', 'the log\'s own'),
+      figure('time', R.clock, lasting, 'from its first line to its last', paused ? `the log's own, pauses of ${PAUSE} minutes or more out` : 'the log\'s own'));
+    return;
+  }
+  const { saved, ran, other } = R, ranWith = R.side === 'skill';
+  const pair = (x, y) => (ranWith ? `without them ${x} → as it ran ${y}` : `as it ran ${y} → with them ${x}`);   // x: the other side, y: as it ran
+  const sent = (side) => `${money(side.tokensUsd)}${side.sent === null ? '' : ` for ${millions(side.sent)} tokens`}`;
+  $('r-saved').replaceChildren(
+    figure('bill', saved.bill, money, saved.bill === null ? 'the bill: no list price for a model of this log'
+      : `${word(sign(saved.bill), ranWith ? 'saved on the bill' : 'less on the bill', 'more on the bill', 'no difference on the bill')}: tokens and ${w.your} time at $${pay} an hour`,
+      saved.bill === null ? '' : pair(money(other.bill), money(ran.bill)), true),
+    figure('tokens', saved.tokensUsd, money, saved.tokensUsd === null ? 'tokens: no list price for a model of this log'
+      : `${word(sign(saved.tokensUsd), ranWith ? 'saved on tokens' : 'less for tokens', 'more for tokens', 'no difference for tokens')}, at list price`,
+      saved.tokensUsd === null ? `as it ran ${millions(ran.sent)} tokens` : pair(sent(other), sent(ran)), true),
+    figure('time', saved.time, lasting, word(sign(saved.time, SAME_MINUTES), 'sooner done', 'longer on the job', 'no difference in time'),
+      `${pair(lasting(other.time), lasting(ran.time))}${paused ? `; pauses of ${PAUSE} minutes or more are out: ${lasting(whole - R.clock)} of its ${lasting(whole)}` : ''}`, true));
+}
+
+// The 250k limit's part, as hold() counts it on the log, for a session of either side: in the three figures for a log
+// that ran without the skill, and past them for one that ran with it. hold() counts the history not sent again less what
+// the new sessions' starts cost, and no accuracy. Where no log ran past the mark there is no part, and the line says so
+// by the log's largest context, in data-passed="0". data-value: the part in USD at list price, under 0 when it costs.
+function drawLimit(R, a) {
+  const hold = R.hold, lim = R.limit, without = R.side === 'noskill', figures = R.state === 'ok', line = $('r-limit');
+  let text = '';
+  if (priced(a) && !hold.passed) {
+    text = `The ${k(LIMIT)} limit: no reply of this session${hold.each.length > 1 ? ' or its agents' : ''} ran past ${k(hold.mark)}, where its count starts. `
+      + `The largest context was ${k(a.totals.top)}.${without && figures ? ' The figures above are the five designs\'.' : ''}`;
+  } else if (priced(a)) {
+    const tokensLess = `${millions(lim.sent)} ${lim.sent < 0 ? 'more' : 'fewer'} tokens sent`;
+    const usdLess = `${money(lim.usd)} ${sign(lim.usd) < 0 ? 'more' : 'less'} at list price`;
+    const logs = hold.each.length === 1 ? 'its one log' : `${hold.passed} of its ${count(hold.each.length)} logs, its own and its agents',`;
+    const measure = 'That is the history a call does not send again, less what starting a new session costs: what a smaller context does for the accuracy of the work is not counted in it.';
+    if (!without) text = `${logs} still ran past ${k(hold.mark)}. Held at ${k(LIMIT)} they send ${millions(lim.sent)} ${lim.sent < 0 ? 'more' : 'fewer'} tokens, ${usdLess}. ${measure} It is not in the figures above.`;
+    else if (figures) text = `Of this, the ${k(LIMIT)} limit alone: ${tokensLess} and ${usdLess} (${logs} ran past ${k(hold.mark)}). ${measure} The five designs: ${money(R.saved.designsUsd)} ${sign(R.saved.designsUsd) < 0 ? 'more' : 'less'}. The time is the designs' alone: holding a session at ${k(LIMIT)} moves no clock in a log.`;
+    else text = `Held at ${k(LIMIT)} alone: ${tokensLess} and ${usdLess}. ${measure}`;
+  }
+  line.textContent = text; line.hidden = !text;
+  delete line.dataset.value; delete line.dataset.passed;
+  if (text && hold.passed) line.dataset.value = String(lim.usd);
+  else if (text) line.dataset.passed = '0';
+}
+
+// The person's time and the share right on the two sides: the calculation's, on this session's clock.
+function drawEtc(R, a, w) {
+  if (R.state === 'outside' || R.state === 'open') {
+    $('r-etc').replaceChildren(bold(`${w.Your} time and the share right`), `: no figure for this job. The log holds ${many(a.humanMessages, 'typed message')}.`);
+    return;
+  }
+  const { ran, other } = R;
+  const pair = (x, y) => (R.side === 'skill' ? `without them ${x} → as it ran ${y}` : `as it ran ${y} → with them ${x}`);
+  const known = ran.rightAtCheckin !== null && other.rightAtCheckin !== null;
+  $('r-etc').replaceChildren(bold(`${w.Your} time`), `: ${pair(lasting(other.humanLoad), lasting(ran.humanLoad))}. `,
+    bold(`Right at a check-in, before ${w.correct}`), `: ${known ? pair(right(other.rightAtCheckin), right(ran.rightAtCheckin)) : 'no figure for this job'}. `
+    + `${known ? 'Both are' : 'The time is'} the calculation's, set on this session's clock; a log holds the messages ${w.you} typed (${count(a.humanMessages)}) and not ${w.your} minutes.`);
+}
+
+// How it is counted, in one paragraph.
+function drawHow(R, a, w) {
+  const figures = R.state === 'ok' || R.state === 'unpriced';
+  const calls = !a.agentCallCount ? 'it called no agent' : `${count(a.ownAgentCalls)} of its ${many(a.agentCallCount, 'agent call')} ${a.ownAgentCalls === 1 ? 'is' : 'are'} this skill's`;
+  if (!figures) $('r-how-text').replaceChildren('The job in it: ', ...jobSays(R, w), `; ${calls}.`);
+  else {
+    // The smallest job the calculation ran with the person there, or away.
+    const from = Math.min(...Object.values(S.R_JOBS).filter((job) => job.there === R.there).map((job) => job.work));
+    // The jobs it ran with the person there and away differ, and a side read off a line has runs of its own, so the
+    // sentence says which jobs it means.
+    const ranWhere = `the jobs the calculation ran with ${w.you} ${R.there ? 'there' : 'away'}`;
+    const mark = R.mark === 'above' ? ` This job is larger than ${ranWhere}: its figures take the largest job's per 1M of work.`
+      : R.mark === 'below' ? ` This job is smaller than ${ranWhere} (from ${from}M): its figures extend the ${from}M job's and are no figure of a run.` : '';
+    const between = R.rows.filter((row) => row.lineBetween).map((row) => ` The side ${row.setup === 'skill' ? 'with' : 'without'} the designs is read off a straight line between its runs at ${row.lineBetween[0]}M and ${row.lineBetween[1]}M of work.`);
+    $('r-how-text').replaceChildren(`How this is counted.${mark}${between.join('')} `
+      + `As it ran: ${priced(a) ? 'the dollars of tokens and the clock are' : 'the clock is'} the log's own (${calls}). The job in it: `, ...jobSays(R, w),
+    `. The other side is ${R.side === 'skill' ? 'the log\'s own figure' : `the log, held at ${k(LIMIT)},`} times what the page's calculation gives for the two sides on a job of that size, with the five designs on. ${w.Your} time and the share right are the calculation's.`);
+  }
+  $('r-how-link').hidden = !figures;
+}
+
+// The folded part: the two sides row by row, and the log's own counts.
+function drawLog(R, a, w) {
+  if (R.state === 'ok' || R.state === 'unpriced') {
+    const rows = [['Tokens, at list price', 'tokensUsd', money], ['Tokens sent', 'sent', millions], ['The job\'s time', 'time', lasting], [`${w.Your} time`, 'humanLoad', lasting],
+      ['Right at a check-in', 'rightAtCheckin', right], ['The bill', 'bill', money]];
+    const body = el('tbody', {}, rows.map(([name, field, format]) => el('tr', {}, el('th', {}, name),
+      ['ran', 'other'].map((side) => el('td', { 'data-side': side, 'data-field': field, 'data-value': R[side][field] }, format(R[side][field]))))));
+    if (R.limit.inSum && R.hold.passed) {
+      body.append(el('tr', {}, el('th', {}, `Of the saving, the ${k(LIMIT)} limit`), el('td', {}, `${millions(R.limit.sent)} tokens`), el('td', {}, signedUsd(R.limit.usd))),
+        el('tr', {}, el('th', {}, 'Of the saving, the five designs'), el('td', {}, 'no count'), el('td', {}, signedUsd(R.saved.designsUsd))));
+    }
+    const against = R.side === 'skill' ? 'Without the five designs' : `With the five designs${R.hold.passed ? ` and ${k(LIMIT)}` : ''}`;
+    $('r-bill').replaceChildren(el('thead', {}, el('tr', {}, el('td'), el('th', {}, 'As it ran'), el('th', {}, against))), body);
+  } else $('r-bill').replaceChildren();
+
+  const totals = [['calls', 'Replies', a.totals.calls], ['sent', 'Tokens sent', a.totals.sent], ['fresh', 'of them new, sent by the session for the first time', a.totals.fresh], ['cacheWrite', 'of them stored in the cache', a.raw.cacheWrite],
+    ['cacheRead', 'of them read from the cache, the start of a session included', a.raw.cacheRead], ['output', 'Tokens written', a.totals.output], ['compactions', 'Compactions', a.compactionCount],
+    ['agentCalls', 'Agent calls', a.agentCallCount], ['cost', 'Cost at list price, USD', priced(a) ? a.totals.cost : null]];
+  const whole = a.times.length > 1 ? (a.times.at(-1) - a.times[0]) / 60000 : 0;
+  $('totals').replaceChildren(el('tbody', {},
+    totals.map(([id, name, v]) => el('tr', {}, el('td', {}, name), el('td', { 'data-total': id, 'data-value': v }, v === null ? 'no figure' : id === 'cost' ? v.toFixed(4) : count(v)))),
+    [['Minutes from the first line to the last', whole.toFixed(1)], [`Of them in pauses of ${PAUSE} minutes or more, left out of the clock`, (whole - R.clock).toFixed(1)],
+      ['Messages typed, and the sittings they fall into', `${count(a.humanMessages)}, ${count(a.sittings)}`], ['Whether the work was right', 'a log does not say']]
+      .map(([name, v]) => el('tr', {}, el('td', {}, name), el('td', {}, v)))));
+  $('r-log-note').textContent = [`Models: ${a.models.join(', ') || 'none in the price list'}.`,
+    a.unpriced ? 'A model of this log is not in the price list of this page, so its replies have no price here and the page prints no bill.' : ''].filter(Boolean).join(' ');
+}
+
+// Draws the replay again: after a new session, a change of the pay, or of whether the person was there.
+function draw() {
+  const { a, sample } = H, pay = Number($('pay').value), R = replayOf(a, pay, H.there), w = whose(sample);
+  $('replay').dataset.state = R.state; $('replay').dataset.ran = R.side;
+  $('r-there-label').hidden = sample; $('r-there').checked = R.there;
+  drawVerdict(R, a, w); drawSaved(R, a, w, pay); drawLimit(R, a); drawEtc(R, a, w); drawHow(R, a, w); drawLog(R, a, w);
+}
+
+// Where each reply, agent call and typed message of a session stands on its clock: the minutes since its first line, the
+// long pauses left out. A line with no time counts at the end. logs: the main session and its agents', as read.
+// The agents started: the agent calls that name their log; a session whose calls name none counts its calls.
+function meter(a, logs) {
+  const calls = logs.flatMap((log) => log.agentCalls), named = calls.filter((c) => c.agentId);
+  const at = new Map();
+  let minute = 0;
+  a.times.forEach((t, i) => {
+    if (i && t - a.times[i - 1] < PAUSE * 60000) minute += (t - a.times[i - 1]) / 60000;
+    at.set(t, minute);
+  });
+  const of = (t) => at.get(t) ?? Infinity;
+  return { replies: [a.main, ...a.agents].flat().map((r) => ({ at: of(r.t), usd: r.cost })), agents: (named.length ? named : calls).map((c) => of(c.t)), typed: a.typed.map(of) };
+}
+
+// The session's counts at a minute of its clock.
+function setHead(minute) {
+  if (!H) return;
+  const { a, marks, clock } = H, range = $('playhead'), end = Number(range.max);
+  head = Math.max(0, Math.min(end, Math.round(minute)));
+  range.value = String(head);
+  range.setAttribute('aria-valuetext', `Minute ${head} of ${end}`);
+  $('replay').dataset.ended = String(head === end);
+  if (head === end) {
+    $('ticker').textContent = `The session, ${lasting(clock)}: ${many(a.totals.calls, 'reply', 'replies')}, ${many(marks.agents.length, 'agent')}, ${priced(a) ? `${money(a.totals.cost)} of tokens` : 'no list price for its tokens'}, ${many(a.humanMessages, 'message')} typed.`;
+    return;
+  }
+  const done = marks.replies.filter((r) => r.at <= head), agents = marks.agents.filter((x) => x <= head).length, typed = marks.typed.filter((x) => x <= head).length;
+  $('ticker').textContent = `${lasting(head)} of ${lasting(clock)}: ${count(done.length)} of ${many(a.totals.calls, 'reply', 'replies')}, ${count(agents)} of ${many(marks.agents.length, 'agent')} started, `
+    + `${priced(a) ? `${money(done.reduce((n, r) => n + r.usd, 0))} of ${money(a.totals.cost)} spent on tokens` : 'no list price for its tokens'}, ${count(typed)} of ${many(a.humanMessages, 'message')} typed.`;
 }
 
 // Puts a session on the page; false when the log holds no reply, and the page then keeps the one it has.
 function show(session, agents, name, sample) {
   const a = S.analyse(session, agents);
   if (!a.main.length) { $('log-error').textContent = 'No reply of a model stands in this file. A session is a .jsonl under ~/.claude/projects.'; return false; }
-  A = a; shown = name; stop(); held = false; $('hold').checked = false;
+  const clock = S.workingMinutes(a, PAUSE);
+  H = { a, sample, clock, marks: meter(a, [session, ...agents]), there: undefined }; shown = name; stop();
   $('log-error').textContent = '';
   $('log-name').textContent = name; $('log-name').dataset.sample = String(sample);
-  $('log-badge').hidden = !sample; $('back').hidden = sample;
-  // The words on what the sample is hold for the session in sample.mjs: a new draw needs them read again.
-  $('log-badge').textContent = sample ? `The author's own session, run with this plugin and shown without its text: ${count(a.main.length)} replies of the main session, ${count(a.totals.calls)} with its ${count(a.agents.length)} agents, ${count(a.compactionCount)} compactions, ${hours(a.minutes)}, ${usd(a.totals.cost)} at list price.` : '';
+  $('back').hidden = sample;
   const m = $('missing');
   m.hidden = !a.missing; m.dataset.value = String(a.missing);
   m.textContent = a.missing ? `The tokens of ${count(a.missing)} agent${a.missing > 1 ? 's are' : ' is'} missing here, and they can be most of what was sent. This session started them, and their logs lie in another folder: the one with the session's name, beside its file, under subagents. Open the project's folder, or drop the file and that folder together.` : '';
-  H = S.hold(A, limit);
-  $('hold-label').textContent = `Play it held at ${k(limit)}`;
-  drawSession();
-  setHead(a.main.length - 1);
+  draw();
+  $('playhead').max = String(Math.max(1, Math.round(clock)));
+  setHead(Infinity);
   return true;
-}
-
-function drawSession() {
-  const a = A, t = a.totals;
-  line = timeline(a, [a.main, ...a.agents], t.cost);
-  $('playhead').max = String(a.main.length - 1);
-  $('key-agents').hidden = $('agents').hidden = !a.agents.length;
-  $('key-agents').textContent = `below: ${count(a.agents.length)} agent${a.agents.length === 1 ? '' : 's'} side by side, on a scale of their own`;
-}
-
-const EVENT = (a, i) => {
-  const r = a.main[i], now = held ? H.list[i] : r;
-  const c = held && now.begins ? `A new session takes over with ${k(now.context)}. ` : now.context < (held ? H.list : a.main)[i - 1]?.context && r.starts ? `A compaction: the context fell to ${k(now.context)}. ` : '';
-  const tool = r.tools.map((x) => [x.name, x.target].filter(Boolean).join(' ')).slice(0, 2).join('; ');
-  return `${c}Reply ${count(i + 1)} of ${count(a.main.length)}${a.agents.length ? ', its agents\' own not counted' : ''}: ${tokens(now.context)} sent to add ${tokens(now.fresh)}, ${usd(now.cost)}. ${tool ? `It called ${tool}${r.tools.length > 2 ? ` and ${r.tools.length - 2} more` : ''}.` : ''}`;
-};
-
-function setHead(i) {
-  if (!A) return;
-  const a = A, last = a.main.length - 1;
-  head = Math.max(0, Math.min(last, Math.round(i)));
-  const list = held ? H.list : a.main;
-  $('playhead').value = String(head);
-  $('playhead').setAttribute('aria-valuetext', `Reply ${head + 1} of ${last + 1}`);
-  $('replay').dataset.ended = String(head === last);
-  $('c-cost').textContent = usd(line.cost[head]); $('c-sent').textContent = tokens(line.sent[head]);
-  $('key-cut').textContent = held ? 'a new session, or a compaction' : 'a compaction';
-  $('c-sent-label').textContent = held ? `tokens sent so far, held at ${k(limit)}` : 'tokens sent so far';
-  $('c-again').textContent = percent(line.sent[head] ? line.again[head] / line.sent[head] : 0);
-  $('c-context').textContent = tokens(list[head].context);
-  $('c-time').textContent = minutes(((a.main[head].t ?? 0) - (a.main[0].t ?? 0)) / 60000);
-  $('ticker').textContent = EVENT(a, head);
-  drawChart();
-}
-
-function drawChart() {
-  if (!A || !line) return;
-  const a = A, { g, w, h, dpr } = sheet($('chart')), max = Math.max(...a.main.map((r) => r.context), 1) * 1.06, box = { x: 0, y: 0, w, h, max, slots: a.main.length, dpr };
-  chartScale = bars(g, a.main, { ...box, lit: held ? 0 : head + 1 });
-  if (held) bars(g, H.list.slice(0, head + 1), box);
-  g.fillStyle = colour('new');
-  (held ? H.list : a.main).forEach((r, i) => { if (i && i <= head && (held ? r.begins || (a.main[i].starts && !r.begins && r.context < H.list[i - 1].context) : r.starts)) g.fillRect(Math.round(chartScale.xOf(i - 0.5)) - 1, 0, 1.5, h); });
-  if (limit < max && held) {
-    const y = h - limit / max * h;
-    g.strokeStyle = colour('ink-2'); g.setLineDash([5, 4]); g.lineWidth = 1; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); g.setLineDash([]);
-  }
-  g.font = `13px ${colour('text')}`; g.textBaseline = 'top'; g.fillStyle = colour('ink-2'); g.textAlign = 'left';
-  g.lineWidth = 6; g.lineJoin = 'round'; g.strokeStyle = colour('paper'); // so that no compaction mark runs through it
-  g.strokeText(k(max / 1.06), 2, 0); g.fillText(k(max / 1.06), 2, 0);
-  if (!a.agents.length) return;
-  const s = sheet($('agents')), shown = a.agents.map((l, j) => ({ l, j })).filter((x) => x.l.length).sort((p, q) => (p.l[0].t ?? 0) - (q.l[0].t ?? 0));
-  const n = shown.reduce((m, x) => m + x.l.length, 0), gap = Math.min(8, s.w * 0.25 / shown.length), room = s.w - gap * (shown.length - 1);
-  const top = Math.max(...shown.map((x) => x.l.reduce((m, r) => Math.max(m, r.context), 0)));
-  let x = 0;
-  for (const { l, j } of shown) {
-    const width = Math.max(1 / s.dpr, l.length / n * room);
-    bars(s.g, held ? H.each[j + 1].list : l, { x, y: 0, w: width, h: s.h, max: top, lit: line.lit[j][head], dpr: s.dpr });
-    x += width + gap;
-  }
 }
 
 function stop() { cancelAnimationFrame(playing); playing = 0; $('play').textContent = 'Play'; }
 function play() {
   if (playing) { stop(); return; }
-  const last = A.main.length - 1, from = head >= last ? 0 : head, time = Math.min(16000, 5000 + last * 30) * (last - from) / Math.max(1, last), t0 = performance.now();
+  const end = Number($('playhead').max), from = head >= end ? 0 : head, time = Math.min(16000, 5000 + end * 30) * (end - from) / end, t0 = performance.now();
   $('play').textContent = 'Pause';
   const step = (t) => {
     const p = Math.min(1, (t - t0) / time);
-    setHead(from + (last - from) * p);
+    setHead(from + (end - from) * p);
     if (p < 1) playing = requestAnimationFrame(step); else stop();
   };
   playing = requestAnimationFrame(step);
 }
 $('play').addEventListener('click', play);
 $('playhead').addEventListener('input', (e) => { stop(); setHead(Number(e.target.value)); });
-$('hold').addEventListener('change', (e) => {
-  held = e.target.checked;
-  line = held ? timeline(A, H.each.map((h) => h.list), H.cost, H.reread) : timeline(A, [A.main, ...A.agents], A.totals.cost);
-  setHead(head);
-});
-$('chart').addEventListener('pointerdown', (e) => { stop(); setHead(chartScale.at(e.offsetX)); });
-$('chart').addEventListener('pointermove', (e) => {
-  if (!A || !chartScale) return;
-  const i = chartScale.at(e.offsetX), r = (held ? H.list : A.main)[i], tip = $('tip'), w = $('chart').clientWidth;
-  if (!r) return;
-  tip.hidden = false;
-  tip.replaceChildren(el('b', {}, `Reply ${count(i + 1)}: ${usd(r.cost)}`), `${tokens(r.context)} sent, ${tokens(r.fresh)} of it new. ${tokens(r.output)} written.`);
-  const x = chartScale.xOf(i);
-  tip.style.left = `${Math.max(0, Math.min(w - tip.offsetWidth, x + 14 + tip.offsetWidth > w ? x - tip.offsetWidth - 14 : x + 14))}px`;
-  tip.style.top = '12px';
-});
-$('chart').addEventListener('pointerleave', () => { $('tip').hidden = true; });
-onPaint($('chart'), drawChart);
+$('pay').addEventListener('input', () => { if (H) draw(); });
+$('r-there').addEventListener('change', (e) => { H.there = e.target.checked; draw(); });
 
 // ---- Files ----
 
@@ -501,8 +648,8 @@ if (!still && 'IntersectionObserver' in globalThis) {
     if (!e.some((x) => x.isIntersecting)) return;
     seen.disconnect();
     if ($('log-name').dataset.sample === 'true' && !playing) play();
-  }, { threshold: 0.6 });
-  seen.observe($('chart'));
+  }, { threshold: 0.5 });
+  seen.observe($('replay'));
 }
 document.body.dataset.ready = 'true';
 })();
