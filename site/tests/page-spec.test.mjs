@@ -444,7 +444,7 @@ async function wrongLimit(browser, a) {
     const isMark = (count) => Math.abs(count - held.mark) <= 500;
     if (over && countsIn(line.text).some(isMark)) wrong.push(`#r-limit holds the mark's number, ${held.mark}: "${line.text}"`);
     if (over && !countsIn(line.folded).some(isMark)) wrong.push(`no folded part of the replay holds the mark, ${held.mark}`);
-    const theirs = line.text.search(/figures above are the five designs/i);       // said where those three are a saving
+    const theirs = line.text.search(/figures above are the five designs/i);       // said where the counts above are a saving
     if (line.state === 'ok') {
       if (theirs < 0 || theirs < Math.max(line.text.indexOf('$0'), line.text.search(/largest context/i))) wrong.push(`#r-limit does not say after its reason that the figures above are the five designs': "${line.text}"`);
     } else if (theirs >= 0) wrong.push(`#r-limit calls the figures above the five designs' with data-state="${line.state}", where they are the log's own: "${line.text}"`);
@@ -776,10 +776,10 @@ test('R9, page-names 3: #replay holds its parts in their order, with data-state 
   assert.deepEqual(seen, { lacks: [], disordered: [], state: 'ok', ran: 'skill', folded: false }, 'on the sample, which ran with this skill');
 });
 
-test('R9, page-names #r-limit at 0: on the sample #r-saved holds three visible counts, bill, tokens and time, with data-value, and the verdict, the limit\'s line and his time stand', { skip: SKIP }, async () => {
+test('R9, page-names #r-saved: on the sample it holds four visible counts, bill, tokens, his time and the time, in that order, with data-value, and the verdict, the limit\'s line and #r-etc stand', { skip: SKIP }, async () => {
   const browser = await openPage();
   const { saved } = await readReplay(browser);
-  assert.deepEqual(saved.map((count) => count.k), ['bill', 'tokens', 'time'], 'the counts of #r-saved');
+  assert.deepEqual(saved.map((count) => count.k), ['bill', 'tokens', 'you', 'time'], 'the counts of #r-saved');
   assert.deepEqual(saved.filter((count) => !count.visible || count.value === null || !Number.isFinite(Number(count.value))), [], 'counts with no figure to see');
   const hidden = await inPage(browser, () => ['#r-verdict', '#r-etc'].filter((selector) => {
     const el = document.querySelector(selector);
@@ -812,7 +812,7 @@ test('R9: what #r-saved prints is the side without the designs less the side wit
   const seen = await readReplay(browser);
   assert.equal(seen.ran, 'skill', 'the sample ran with this skill');
   const wrong = [];
-  for (const [k, field] of [['bill', 'bill'], ['tokens', 'tokensUsd'], ['time', 'time']]) {
+  for (const [k, field] of [['bill', 'bill'], ['tokens', 'tokensUsd'], ['you', 'humanLoad'], ['time', 'time']]) {
     const shown = seen.saved.find((count) => count.k === k)?.value ?? null;
     const difference = Number(billCell(seen, 'other', field) ?? NaN) - Number(billCell(seen, 'ran', field) ?? NaN);
     if (!near(shown, difference)) wrong.push(`saved ${k}: data-value ${shown}, #r-bill gives ${difference}`);
@@ -976,7 +976,7 @@ test('R9, page-names 3: a session too small for the function has data-state="out
   assert.ok(await inPage(browser, () => window.__visible(document.querySelector('#r-verdict'))), 'no sentence in #r-verdict');
 });
 
-test('R9, page-names 3: a log with a model of no list price prints "no figure" for the bill and the tokens, the time, and no $0.00', { skip: SKIP }, async (t) => {
+test('R9, page-names #r-saved: a log with a model of no list price has its four counts, "no figure" for the bill and the tokens, his time and the time as figures, and no $0.00', { skip: SKIP }, async (t) => {
   const log = plainLog(t, { model: 'claude-zeta-9-1' });
   const browser = await openPage();
   await giveLog(browser, log.path, log.replies);
@@ -984,11 +984,17 @@ test('R9, page-names 3: a log with a model of no list price prints "no figure" f
     const seen = await readReplay(browser);
     const wrong = [];
     if (seen.state !== 'unpriced') wrong.push(`#replay data-state="${seen.state}", not "unpriced"`);
-    const [bill, tokens, time] = seen.saved;
-    for (const [name, count] of [['bill', bill], ['tokens', tokens]]) {
+    const order = seen.saved.map((count) => count.k);
+    if (order.join() !== 'bill,tokens,you,time') wrong.push(`#r-saved counts [${order}], not [bill,tokens,you,time]`);
+    const at = (k) => seen.saved.find((count) => count.k === k);
+    for (const name of ['bill', 'tokens']) {
+      const count = at(name);
       if (!count || count.value !== null || !/no figure/i.test(count.text)) wrong.push(`#r-saved ${name}: data-value ${count?.value}, "${count?.text}"`);
     }
-    if (!time || !Number.isFinite(Number(time.value ?? 'none'))) wrong.push(`#r-saved time: data-value ${time?.value}`);
+    // the made log ran without the skill: the side without the designs is the log's own
+    const his = Number(billCell(seen, 'ran', 'humanLoad') ?? NaN) - Number(billCell(seen, 'other', 'humanLoad') ?? NaN);
+    if (!near(at('you')?.value, his)) wrong.push(`#r-saved you: data-value ${at('you')?.value}, #r-bill gives ${his}`);
+    if (!Number.isFinite(Number(at('time')?.value ?? 'none'))) wrong.push(`#r-saved time: data-value ${at('time')?.value}`);
     return wrong;
   });
   assert.equal(await inPage(browser, () => window.__visible(document.querySelector('#r-limit'))), false, '#r-limit is visible');
@@ -1366,7 +1372,14 @@ function figureBeside(line, side, figure) {
   return new RegExp(figure).exec(part.slice(at)) ?? [...part.slice(0, at).matchAll(new RegExp(figure, 'g'))].at(-1) ?? null;
 }
 
-const DOLLARS = /\$\s?(\d+(?:[.,]\d+)*)/, PERCENT = /(\d+(?:\.\d+)?)\s?%/, DURATION = /(\d+(?:\.\d+)?)\s*(min|h)\b/;
+const DOLLARS = /\$\s?(\d+(?:[.,]\d+)*)/, PERCENT = /(\d+(?:\.\d+)?)\s?%/;
+/** A length of time a text prints: "45 min", "45 minutes", "1.2 h", "1 h 12 min". */
+const DURATION = /(\d+(?:\.\d+)?)\s*h(?:ours?|rs?)?\b(?:\s*(\d+)\s*m(?:in(?:utes?|s)?)?\b)?|(\d+(?:\.\d+)?)\s*min(?:utes?|s)?\b/g;
+/** Whether a DURATION a text prints is `minutes`, to the rounding of its unit (a figure in hours has one decimal or none). */
+function shows(match, minutes) {
+  const [, hours, more, alone] = match, shown = alone !== undefined ? Number(alone) : 60 * Number(hours) + Number(more ?? 0);
+  return Math.abs(shown - Math.abs(minutes)) <= (alone !== undefined || more !== undefined ? 1 : Math.max(3.1, 0.01 * Math.abs(minutes)));
+}
 
 const shownText = (browser, selector) => inPage(browser, (selector) => document.querySelector(selector)?.innerText.replace(/\s+/g, ' ').trim() ?? '', selector);
 
@@ -1385,20 +1398,19 @@ async function bothSides(t, check) {
   }
 }
 
-test('page-names, the replay\'s words: #r-etc reads "without them" and "with them", each beside its side\'s figures, and holds no "as it ran"', { skip: SKIP }, async (t) => {
+test('page-names #r-etc: it holds the share right of the two sides beside "without them" and "with them", no "as it ran", and no minutes of his', { skip: SKIP }, async (t) => {
   await bothSides(t, async (browser, { name, withThem, without }) => {
     await eventually(async () => {
       const text = await shownText(browser, '#r-etc');
       const wrong = /as it ran/i.test(text) ? [`${name}: #r-etc holds "as it ran": "${text}"`] : [];
-      const sentences = text.split(/(?<=[.!?])\s+/);
-      const times = sentences.find((sentence) => /time\b/i.test(sentence) && /without them/i.test(sentence)) ?? '';
-      const rights = sentences.find((sentence) => PERCENT.test(sentence)) ?? '';
+      const rights = text.split(/(?<=[.!?])\s+/).find((sentence) => PERCENT.test(sentence)) ?? '';
       for (const [side, one] of [['without them', without], ['with them', withThem]]) {
-        const minutes = figureBeside(times, side, DURATION), share = figureBeside(rights, side, PERCENT);
-        const shown = minutes && Number(minutes[1]) * (minutes[2] === 'h' ? 60 : 1);
-        if (!minutes || Math.abs(shown - one.humanLoad) > Math.max(3, 0.05 * one.humanLoad)) wrong.push(`${name}: his time beside "${side}" is ${minutes?.[0] ?? 'not there'}, not ${one.humanLoad.toFixed(1)} min: "${text}"`);
+        const share = figureBeside(rights, side, PERCENT);
         if (!share || Math.abs(Number(share[1]) - 100 * one.rightAtCheckin) > 0.6) wrong.push(`${name}: the share right beside "${side}" is ${share?.[0] ?? 'not there'}, not ${(100 * one.rightAtCheckin).toFixed(1)}%: "${text}"`);
       }
+      const his = [without.humanLoad, withThem.humanLoad, without.humanLoad - withThem.humanLoad];
+      const held = [...text.matchAll(DURATION)].filter((match) => his.some((minutes) => shows(match, minutes)));
+      if (held.length) wrong.push(`${name}: #r-etc holds minutes of his (${held.map((match) => match[0]).join(', ')}): "${text}"`);
       return wrong;
     });
   });
@@ -1522,4 +1534,57 @@ test('page-names, the page\'s words for the share right: the small text of the r
   const small = await inPage(browser, () => document.querySelector('#slip [data-field="rightAtCheckin"]')?.closest('tr')?.querySelector('th small')?.innerText.replace(/\s+/g, ' ').trim() ?? null);
   assert.notEqual(small, null, 'no small text in the head of the row of the share right');
   assert.deepEqual([/\blook\b/i, /\bsession['’]s content\b|\bcontent of (the|a|each) session/i].filter((words) => !words.test(small)).map(String), [], `the small text is "${small}"`);
+});
+
+// ---- page-names #r-saved: his time is the third of four counts (after the tests above, whose numbers stand) ----
+
+/** His minutes without the designs less with them, from what replayExpected() gives for the two sides. */
+const hisSaved = ({ side, ran, other }) => (side === 'skill' ? other.humanLoad - ran.humanLoad : ran.humanLoad - other.humanLoad);
+
+/** What the count of his time lacks of `minutes` in its data-value. */
+async function wrongYou(browser, minutes) {
+  const counts = (await readReplay(browser)).saved;
+  const found = counts.filter((count) => count.k === 'you');
+  if (found.length !== 1) return [`#r-saved has ${found.length} counts with data-saved="you", not 1: [${counts.map((count) => count.k)}]`];
+  return near(found[0].value, minutes) ? [] : [`the count of his time has data-value ${found[0].value}, the two sides give ${minutes}`];
+}
+
+test('page-names #r-saved, his time: the count "you" is his minutes without the designs less those with them, gives both sides as "without them" and "with them" with no "as it ran", and says whose time it is', { skip: SKIP }, async (t) => {
+  await bothSides(t, async (browser, { name, withThem, without }) => {
+    const saved = without.humanLoad - withThem.humanLoad;
+    const whose = name.startsWith('the sample') ? /\bauthor['’]s\b/i : /\byour\b/i;
+    await eventually(async () => {
+      const wrong = (await wrongYou(browser, saved)).map((what) => `${name}: ${what}`);
+      const count = (await readReplay(browser)).saved.find((one) => one.k === 'you');
+      if (!count) return wrong;
+      const { text, visible } = count;
+      if (!visible) wrong.push(`${name}: the count of his time is hidden`);
+      if (![...text.matchAll(DURATION)].some((match) => shows(match, saved))) wrong.push(`${name}: the count of his time does not print ${saved.toFixed(1)} min: "${text}"`);
+      for (const [side, one] of [['without them', without], ['with them', withThem]]) {
+        const beside = figureBeside(text, side, DURATION);
+        if (!beside || !shows(beside, one.humanLoad)) wrong.push(`${name}: his time beside "${side}" is ${beside?.[0] ?? 'not there'}, not ${one.humanLoad.toFixed(1)} min: "${text}"`);
+      }
+      if (/as it ran/i.test(text)) wrong.push(`${name}: the count of his time holds "as it ran": "${text}"`);
+      if (!whose.test(text)) wrong.push(`${name}: the count of his time does not say whose time it is (${whose}): "${text}"`);
+      return wrong;
+    });
+  });
+});
+
+test('page-names #r-saved, his time: on a short session where the designs take more of his time than they give back, the count "you" has its data-value under 0', { skip: SKIP }, async (t) => {
+  const log = madeLog(t, { contexts: cycles(2, UNDER) });
+  const minutes = hisSaved(await replayExpected(log.form));
+  assert.ok(minutes < -0.5, `control: the function gives this session more of his time with the designs, ${minutes} min saved`);
+  const browser = await openWith(t, log);
+  await eventually(() => wrongYou(browser, minutes));
+});
+
+test('page-names #r-saved, his time: the count "you" of a dropped log follows #r-there', { skip: SKIP }, async (t) => {
+  const log = plainLog(t);
+  const there = hisSaved(await replayExpected(log.form)), away = hisSaved(await replayExpected(log.form, [], { there: false }));
+  assert.ok(Math.abs(there - away) > 0.5, `control: his time saved differs with him there (${there} min) and away (${away} min)`);
+  const browser = await openWith(t, log);
+  await eventually(() => wrongYou(browser, there));
+  await setCheck(browser, '#r-how input#r-there', false);
+  await eventually(() => wrongYou(browser, away));
 });
