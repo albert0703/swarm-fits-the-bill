@@ -199,42 +199,6 @@ function numberIn(text) {
   return number ? Number(number[1]) * (number[2] ? 1000 : 1) : null;
 }
 
-const verdictText = (browser) => inPage(browser, () => ['#verdict', '#verdict-more'].map((selector) => document.querySelector(selector))
-  .filter((el) => window.__visible(el)).map((el) => el.innerText).join(' ').replace(/\s+/g, ' ').trim());
-
-/** The figures of money, of hours and of percent a text prints. */
-function figuresIn(text) {
-  const clean = text.replace(/(\d),(?=\d{3})/g, '$1');
-  return {
-    percent: [...clean.matchAll(/(\d+(?:\.\d+)?)\s?%/g)].map((m) => Number(m[1])),
-    usd: [...clean.matchAll(/\$\s?(\d+(?:\.\d+)?)(\s?k\b)?/gi)].map((m) => Number(m[1]) * (m[2] ? 1000 : 1)),
-    hours: [...clean.matchAll(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b(?:\s*(\d+)\s*m)?/gi)].map((m) => Number(m[1]) + (m[2] ? Number(m[2]) / 60 : 0)),
-  };
-}
-
-/**
- * What the verdict lacks of this skill's saving against another column whose row is ok: the bill as a sum of money, the
- * tokens (their price) as a sum or a share, the time as hours or a share.
- */
-function wrongVerdict(text, rows) {
-  const others = ['noskill', 'light', 'heavy'].filter((setup) => rows[setup].state === 'ok').map((setup) => rows[setup]);
-  const saved = (field, per = 1) => others.map((row) => Math.abs(row[field] - rows.skill[field]) / per);
-  const share = (field) => others.map((row) => 100 * Math.abs(row[field] - rows.skill[field]) / row[field]);
-  const said = figuresIn(text);
-  const holds = (figures, wanted, least, part) => wanted.some((value) => figures.some((f) => Math.abs(f - value) <= Math.max(least, part * value)));
-  const wrong = [];
-  if (!holds(said.usd, saved('bill'), 1, 0.03)) wrong.push(`no saving on the bill (${saved('bill').map((v) => v.toFixed(2))} USD) in "${text}"`);
-  if (!holds(said.usd, saved('tokensUsd'), 1, 0.03) && !holds(said.percent, share('tokensUsd'), 1, 0)) {
-    wrong.push(`no saving on tokens (${saved('tokensUsd').map((v) => v.toFixed(2))} USD) in "${text}"`);
-  }
-  if (!/token/i.test(text)) wrong.push(`the word "token" is not in "${text}"`);
-  const hours = [...saved('time', 60), ...saved('humanLoad', 60)];
-  if (!holds(said.hours, hours, 0.5, 0.05) && !holds(said.percent, [...share('time'), ...share('humanLoad')], 1, 0)) {
-    wrong.push(`no saving in time (${hours.map((v) => v.toFixed(1))} hours) in "${text}"`);
-  }
-  return wrong;
-}
-
 // ---- logs written by the test ----
 
 /**
@@ -1869,7 +1833,7 @@ async function blockWords() {
   return ['Set your pay. See the bill.', 'Your pay', '$40 an hour', 'The job, million tokens', 'You are there while it runs',
     'The five designs of agent-swarm. Take one out.', ...DESIGNS.map((design) => `${design.number}. ${design.name}`), LOSS_ON,
     'The bill', 'No skill', 'Light skill', 'Heavy skill', 'This skill', 'The bill, USD', 'tokens and your time', 'Tokens, USD', 'The job takes',
-    'Your time', 'Right at a check-in', 'before you correct it', 'Calculated, not measured', 'Copy a link to this bill',
+    'Your time', 'Right at a check-in', 'before you correct it', 'Copy a link to this bill',
     'What each design moves, and why', 'An agent has a question. Should it ask you?'];
 }
 
@@ -1898,7 +1862,7 @@ const wordsInView = (browser) => inPage(browser, () => {
     groups.set(own, `${groups.get(own) ?? ''}${node.data}`);
   }
   return [...groups].map(([el, text]) => ({ text: text.replace(/\s+/g, ' ').trim(), tag: el.tagName.toLowerCase(),
-    inSlip: Boolean(el.closest('#slip')), inTable: Boolean(el.closest('#slip table')), inCounted: Boolean(el.closest('#counted')) }));
+    inSlip: Boolean(el.closest('#slip')), inTable: Boolean(el.closest('#slip table')) }));
 });
 
 /** The words the groups show beyond the strings wanted, and the wanted words they lack, each counted as often as it stands. */
@@ -2041,30 +2005,29 @@ test('page-names 2: #slip\'s words are its title "The bill" with no line under i
   assert.deepEqual(seen.heads, ['No skill', 'Light skill', 'Heavy skill', 'This skill'], 'the column heads');
   assert.deepEqual(seen.rows, [['The bill, USD', 'tokens and your time'], ['Tokens, USD', ''], ['The job takes', ''], ['Your time', ''], ['Right at a check-in', 'before you correct it']], 'the row names');
   assert.deepEqual(seen.smalls, ['tokens and your time', 'before you correct it'], 'the small lines of the table');
-  assert.deepEqual((await wordsInView(browser)).filter((group) => group.inSlip && !group.inTable && !group.inCounted).map((group) => group.text), ['The bill'], 'what #slip says outside its table and its fold');
+  assert.deepEqual((await wordsInView(browser)).filter((group) => group.inSlip && !group.inTable).map((group) => group.text), ['The bill'], 'what #slip says outside its table');
 });
 
-test('page-names 2: details#counted stands in #slip under the table, closed, "Calculated, not measured", with the sentence on the equation, the link "Which ones" and #slip-note in it', { skip: SKIP }, async () => {
+test('page-names 2: details#counted is not on the page: #slip holds no fold, and the page\'s words hold no "not measured" and no "partly guesses"', { skip: SKIP }, async () => {
   const browser = await openPage();
-  const seen = await inPage(browser, () => {
-    const fold = document.querySelector('#slip details#counted'), table = document.querySelector('#slip table');
-    if (!fold) return null;
-    const words = (said) => said.replace(/\s+/g, ' ').trim();
-    const link = [...fold.querySelectorAll('a')].find((a) => words(a.textContent) === 'Which ones');
-    return { open: fold.open, summary: words(fold.querySelector(':scope > summary')?.textContent ?? ''), said: words(fold.textContent),
-      href: link?.getAttribute('href') ?? null, note: Boolean(fold.querySelector('#slip-note')),
-      under: Boolean(table) && !table.contains(fold) && Boolean(table.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING) };
+  assert.deepEqual(await lacking(browser, ['#slip table']), [], 'control: #slip has its table');
+  assert.deepEqual(await present(browser, ['#counted', '#slip details', '#slip summary']), [], 'on the page');
+  // every word of the page: folds closed or open, hidden text, the head's title and metas, the attributes a visitor is read
+  const said = await inPage(browser, () => {
+    const body = document.body.cloneNode(true);
+    for (const el of body.querySelectorAll('script, style')) el.remove();
+    const attributes = [...body.querySelectorAll('[title], [alt], [aria-label]')].flatMap((el) => ['title', 'alt', 'aria-label'].map((name) => el.getAttribute(name)));
+    const metas = [...document.querySelectorAll('meta[content]')].map((meta) => meta.getAttribute('content'));
+    return [document.title, ...metas, ...attributes, body.textContent].filter(Boolean).join(' ').replace(/\s+/g, ' ');
   });
-  assert.notEqual(seen, null, 'no details#counted in #slip');
-  assert.deepEqual([seen.open, seen.summary, seen.note, seen.under], [false, 'Calculated, not measured', true, true], 'open, its summary, #slip-note in it, under the table');
-  const sentence = 'This comes from the equation, not from runs side by side, and the columns of no skill, the light skill and the heavy skill are partly guesses.';
-  assert.ok(seen.said.includes(sentence), `the fold says "${seen.said}"`);
-  assert.match(seen.href ?? '', /CALCULATION\.md#how-a-number-was-picked$/, 'the link "Which ones"');
+  assert.ok(said.includes('Set your pay. See the bill.'), 'control: the words of the page are in the text read');
+  assert.deepEqual(said.match(/.{0,60}(not measured|partly guesses).{0,40}/gi) ?? [], [], 'the words of the fold');
 });
 
-test('page-names 2: #slip-note in details#counted holds one [data-note] line per fact of the rows shown, mark, line and one-session, and is empty when none holds', { skip: SKIP }, async () => {
+test('page-names 2: #slip-note is the last child of #whys, in its fold, and holds one [data-note] line per fact of the rows shown, mark, line and one-session, and is empty when none holds', { skip: SKIP }, async () => {
   const browser = await openPage();
-  assert.deepEqual(await lacking(browser, ['details#counted #slip-note']), [], 'no #slip-note in the fold');
+  assert.deepEqual(await inPage(browser, () => [document.querySelectorAll('#slip-note').length, Boolean(document.querySelector('#whys > #slip-note:last-child')),
+    Boolean(document.querySelector('#slip-note')?.closest('details'))]), [1, true, true], 'the number of #slip-note, whether it is #whys\'s last child, and whether a fold holds it');
   // [the job in M, he is there]
   const jobs = [[5, true], [16, false], [16, true], [0.5, true], [8, false]];
   const facts = [];
