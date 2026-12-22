@@ -140,7 +140,7 @@ Considered: zero redo. Solved: $60 to $100 of the human's time would save $4 to 
 
 ## Design 5. A session runs against a clock, and what is left becomes smaller pieces
 
-Pieces with no tie start in one message, up to the size of the pool. A timer runs on the wall clock for a called session: at 30 minutes the session proposes a split, at 60 it returns what it has, and the rest becomes smaller pieces, with no replay of the large one.
+Pieces with no tie start in one message, up to the size of the pool. A timer runs on the wall clock for a called session, a wait at an API error or a usage limit left out: at 30 minutes the session proposes a split, at 60 it returns what it has, and the rest becomes smaller pieces, with no replay of the large one.
 
 **Not a session with no clock.** gstack's review says of a deadline `/review sets none; only an invoker-supplied EARLIER_UTC counts.` The author does not choose it: a session left to finish a large piece runs into a second compaction, or stalls with no sign.
 
