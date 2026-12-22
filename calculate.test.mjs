@@ -1,23 +1,23 @@
-// Tests for ./calculate.mjs, the interactive script that computes with the equation of the README.
+// Tests for ./calculate.mjs, the interactive script that prints the calculation of the README and of the page.
 //
-// The surface the tests call (the options `node calculate.mjs --help` lists, and the output CALCULATION.md shows), run at the repository's root
-// with `node calculate.mjs`:
+// The surface the tests call (run at the repository's root with `node calculate.mjs`):
 //   no flag      prompt `Your pay, USD an hour [40]: `, one line of stdin (an empty line or the end of the input is 40); a line that is no
 //                number above 0 prints `A number above 0, please.` and the prompt again; the third such line ends the run with exit 2.
-//   --pay <n>  --size <n>{M|B}  --price <n>  --switch <n> (0 to 120, the minutes of one switch of context of the user; 5 by default)
-//   --set <setup>.<factor>=<n> (repeatable)  --by pay|size  --json  --numbers
-//   --check <file>  --update <file>  --help
+//   --pay <n>  --work <million tokens of work> (5 by default)  --away (the job with the user away)  --off <design numbers or ids, joined
+//   by commas>  --price <n>  --switch <n> (0 to 120, the minutes of one switch of context; 7.5 by default)
+//   --by pay|work  --json  --numbers  --check <file>  --update <file>  --help
 //   An argument error: one line on stderr that names it, exit 2, nothing on stdout.
 //
-// The expected values are not copied from the script. The model below is this file's own code for the formula of the equation in numbers
-// (the block between "model begin" and "model end"), and the formats below it are this file's reading of how the script prints a token
-// count, a USD amount, a time and a ratio. A number in a test is the model's. The JSON numbers are held to 1e-6 relative; a text line is
-// held word for word, with the runs of spaces made one (the count of spaces between two cells is not held), and the blank lines are not held.
+// The result has three parts. Part 1 (the hour of the user) and part 3 (when a question to him pays) are the pay trade: their expected
+// values are this file's own code of that formula (between "pay trade begin" and "pay trade end"). Part 2, the line of a switched-off
+// design and the two --by tables are the four setups of the job: their expected values are read from calc-core.mjs's bill, bills and
+// termOf when the test runs, and none is typed here, so that the command is held to the one function the page calls. A setup's figure
+// prints as USD with two decimals and commas at the thousands, the job in hours with one decimal, the user's time in whole minutes and
+// the share right at a check-in in percent with two decimals.
 //
 // Where they run: the script is run from this file's folder (the root), with the stdin of a run either given or left open and never
-// closed, so that a script that reads stdin where it must not waits there and the run is killed after 20 s. A test that writes a file
-// writes it in a temp folder, which is removed when the file ends. The test named "the page is not made yet" reads CALCULATION.md of the
-// root and fails until that page holds regions of the script's output.
+// closed, so that a script that reads stdin where it must not waits there and the run is killed. A test that writes a file writes it in
+// a temp folder, which is removed when the file ends.
 // Run: node --test calculate.test.mjs  (at the root)
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,6 +26,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as core from './calc-core.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(ROOT, 'calculate.mjs');
@@ -33,134 +34,33 @@ const PROMPT = 'Your pay, USD an hour [40]: ';
 const BAD_LINE = 'A number above 0, please.';
 const SETUP_IDS = ['noskill', 'light', 'heavy', 'skill'];
 const SETUP_NAMES = ['No skill', 'Light skill', 'Heavy skill', 'This skill'];
-const SETUP_KEYS = ['work', 'reviews', 'redo', 'tokens', 'tokensUsd', 'humanMinutes', 'humanUsd', 'bill', 'ratio', 'runMinutes', 'time', 'humanLoad', 'accuracy', 'held', 'redoRate', 'tokensAsRight'];
+const PAYS = [30, 40, 50, 60, 70, 80, 90, 100];
 
-// ---- model begin: the formula --------------------------------------------------------------------------------------------
+// ---- pay trade begin: the formula of parts 1 and 3 -----------------------------------------------------------------------
 
 const JOB_TOKENS = 2456.05;
-const AGENTS = 212;
 const PIECES = 142;
 const REVIEWS = 70;
 const WORK_TOKENS = JOB_TOKENS - REVIEWS * 8.51;     // the jobs' tokens less their reviews
 const REVIEW_SIZE = 8.51 / (WORK_TOKENS / PIECES);   // a review against a piece with its share of the main session
-const REDO_SIZE = { A: 552.62 / 78, B: 52.64 / 9, C: 348.42 / 15, D: 136.76 / 6 };
-const EARLY = 20.25 / 10;                            // a wrong reading of the user found before agents built on it
-const ALL_D = 16;
-const ANSWER_MIN = 186.6 / 64; // a: FOCUS / INTERACTIONS
+const ANSWER_MIN = 186.6 / 64;                       // FOCUS / INTERACTIONS
 const SESSION = 10.10;
 const SESSION_MIN = 20.4;
 const AT_ONCE = 7.53;
-const AGENT_SHARE = 0.872;
-const PER_AGENT = JOB_TOKENS / AGENTS;               // an agent session with its share of the main session
-const REPLIES = 59.9;
-const TEXT = 38;
-const CONTEXT = 171;
-const RUN = JOB_TOKENS / 74.69;                      // tokens run per token of content
-const OWN = 1 - 0.112 - 0.034 - 0.004 - 0.020;       // the share of the content that is the work's own
-const AGAIN = (0.112 + 0.034 + 0.004) / OWN;
-const PLAN = 0.020 / OWN;
-const SWITCH = 7.5; // the default of --switch, minutes of one switch of context of the user
+const SWITCH = 7.5;                                  // the default of --switch, minutes of one switch of context of the user
 const WAIT = 0.25;
-// USD per million tokens: Opus, Fable, Sonnet at the jobs' mix, and the part of it that is history read from the cache
-const mix = (o, f, x, sonnet) => 0.115 * f + sonnet * x + (1 - 0.115 - sonnet) * o;
-const PRICE = mix(0.5735, 1.8543, 0.2755, 0.105);
-/** A compaction reads the history once more and writes 4k tokens: million tokens of that, per million tokens the content is run. */
-const summaryShare = (s) => s.compactions * (s.full + 4) / 1000 / RUN;
-/** USD per million tokens run: the history at the cache's price, the content at the rest, the summaries, and what a session starts again with after one. */
-const usdPerToken = (s, history) => {
-  const read = mix(0.1909, 0.1811, 0.0952, s.sonnet);
-  const usd = RUN * (history + summaryShare(s)) * read + RUN * (mix(0.5735, 1.8543, 0.2755, s.sonnet) - read)
-    + s.compactions * 0.004 * (mix(20, 40, 10, s.sonnet) - read) + (s.compactions - 162 / 74.69) * 0.077 * (mix(5, 10, 2.5, s.sonnet) - read);
-  return usd / (RUN * (history + summaryShare(s)));
-};
+// USD per million tokens: Opus, Fable, Sonnet at the jobs' mix
+const PRICE = 0.115 * 1.8543 + 0.105 * 0.2755 + (1 - 0.115 - 0.105) * 0.5735;
 const REDONE = (1 + REVIEWS / PIECES * REVIEW_SIZE) / (1 - (552.62 + 52.64 + 348.42 + 136.76 + 20.25) / WORK_TOKENS - 1.04 / JOB_TOKENS); // a token of redone work, with its reviews and its own redo
-const NO_REVIEW = PIECES / (PIECES - REVIEWS);       // all the pieces, per piece that had no review in the jobs
-const KEEP = 0.85;                                   // of what the user asked for, the share a compaction keeps in the chat
-const MAIN_COMPACTIONS = 72 / 105.45;                // the compactions of the main sessions per million tokens of content
-const IN_FILES = 71 / 90;                            // of what the user asked for, the share the plan and spec files held
-/** The share of what the user asked for that is still held, as a mean over a job with k compactions: what each one leaves, added one by one. */
-function heldShare(k, files) {
-  let chat = 0;
-  if (Number.isFinite(k)) for (let i = 0; i < k; i++) chat += KEEP ** i * Math.min(1, k - i); // a job with no end holds nothing in the chat
-  const inChat = k > 0 ? chat / k : 1;
-  return files ? IN_FILES + (1 - IN_FILES) * inChat : inChat;
-}
-const SKILL = {
-  reviews: REVIEWS / PIECES, reviewSize: REVIEW_SIZE, text: 38, again: AGAIN, plan: PLAN, context: 171, full: 261, compactions: 162 / 74.69, drift: 1.04 / 162,
-  atOnce: 7.53, sonnet: 0.105, A: 78, B: 9, C: 15, D: 6, errs: 1, interactions: 7 / 212, steering: 4 / 212, questions: 53 / 212, perSitting: 64 / 6,
-};
-const DEFAULTS = {
-  noskill: {
-    reviews: 0, reviewSize: REVIEW_SIZE, text: 38, again: 0.063 / 0.937, plan: 0, context: 215, full: 367, compactions: 44 / 17.46, drift: 0.45 * 0.275,
-    atOnce: 1, sonnet: 0, A: 5 * NO_REVIEW, B: 0, C: 15 * NO_REVIEW, D: 16, errs: 1.018, interactions: 2 * PER_AGENT / (638.9 / 24), steering: 0, questions: 0, perSitting: 2,
-  },
-  light: {
-    ...SKILL, reviews: 0.1, text: 43, plan: 0, drift: 0.45 * 0.275, atOnce: 1, sonnet: 0,
-    A: 5 * NO_REVIEW * 0.9 + 73 * 0.1 * PIECES / REVIEWS, B: 13.5, C: 15 * NO_REVIEW * 0.9, D: 11, interactions: 0.5, steering: 0, questions: 0, perSitting: 2,
-  },
-  heavy: { ...SKILL, reviews: 2, text: 48, drift: 0.45 * 0.275, sonnet: 0, A: 73 * PIECES / REVIEWS, B: 13.5, C: 15 / 4, D: 6 },
-  skill: SKILL,
-};
-const MADE = 73 * PIECES / REVIEWS;                  // the faults of all the pieces, had each of them met a reviewer
 const SAMPLE = { details: 94, wrong: 31, choices: 16 }; // 12 agents of the 142 that did a piece
 const LEVELS = [
-  // the minutes until a detail is found are not lost: no other work was built on it
   { id: 'detail', p: SAMPLE.wrong / SAMPLE.details, size: 552.62 / (SAMPLE.wrong / 12 * PIECES), late: 0, human: false },
   { id: 'choice', p: 15 / Math.round(SAMPLE.choices / 12 * PIECES), size: 348.42 / 15, late: 54.5, human: false },
   { id: 'direction', p: 9 / 33, size: 136.76 / 6, late: 137.4, human: true },
 ];
 
-/** W in millions of tokens, pay in USD an hour, price in USD per million tokens, sw in minutes (--switch), set = { 'noskill.D': 2 }.
- *  `flaw` is for the tests that show a case separates the right formula from a wrong one: it leaves one part of the formula out. */
-function model({ W = 1000, pay = 40, price = PRICE, sw = SWITCH, set = {}, flaw = {} } = {}) {
-  const sets = {};
-  for (const id of SETUP_IDS) sets[id] = { ...DEFAULTS[id] };
-  for (const [key, v] of Object.entries(set)) {
-    const [id, factor] = key.split('.');
-    sets[id][factor] = v;
-  }
-  const capped = (size) => (flaw.noCaps ? size : Math.min(size, W));
-  const setups = {};
-  for (const id of SETUP_IDS) {
-    const s = sets[id];
-    const history = s.context / CONTEXT * (1 + (s.text - TEXT) * REPLIES / (SESSION * 1000));
-    const work = W * (1 + s.again + s.plan) / (1 + AGAIN + PLAN) * (history + summaryShare(s)) / (1 + summaryShare(SKILL));
-    const reviews = work * s.reviews * s.reviewSize;
-    const rate = (s.errs * (s.A * capped(REDO_SIZE.A) + s.C * capped(REDO_SIZE.C)) + s.B * capped(REDO_SIZE.B) + s.D * capped(REDO_SIZE.D)
-      + Math.max(0, ALL_D - s.D) * capped(EARLY)) / WORK_TOKENS + s.compactions * capped(s.drift) * CONTEXT / (RUN * s.context);
-    // the redone work is a job of its own: its redo is redone at the same rate, and so on; summed here term by term
-    const run = (r) => {
-      let sum = 0;
-      if (r >= 0.99) return Infinity; // over a hundred times the first pass: no end
-      for (let term = work + reviews; term > 1e-13 * (work + reviews); term *= r) { sum += term; if (flaw.redoOnce && sum > work + reviews) break; }
-      return sum;
-    };
-    const tokens = run(rate);
-    // the faults nobody found stay in the result; mended until as few are left as with this skill, they are redone work too
-    const left = (x) => Math.max(0, MADE - x.A - x.C) * x.errs * capped(REDO_SIZE.A) / WORK_TOKENS;
-    const tokensAsRight = run(rate + Math.max(0, left(s) - left(sets.skill)));
-    const redo = tokens - work - reviews;
-    const n = tokens / PER_AGENT;
-    const together = Math.min(s.atOnce, Math.max(1, n));
-    const runMinutes = tokens * (together > 1 ? AGENT_SHARE : 1) / (SESSION / SESSION_MIN) / together;
-    // the next piece waits for the user, who serves the sessions that wait one at a time
-    const service = n * s.interactions * (sw / s.perSitting + ANSWER_MIN);
-    const time = Math.max(service, runMinutes + service / together);
-    const inter = Math.max(1, n * (s.interactions + s.steering + s.questions));
-    const sittings = Math.max(1, inter / s.perSitting);
-    const extra = flaw.noExtra ? 0 : Math.max(0, n * (s.D - sets.skill.D) / AGENTS);
-    const raw = (sw === 0 ? 0 : sittings * sw) + inter * ANSWER_MIN + extra * (sw + ANSWER_MIN);
-    const capRun = flaw.noRunCap ? raw : Math.min(raw, time + sw);
-    const humanMinutes = flaw.noFloor ? capRun : Math.max(sw + ANSWER_MIN, capRun);
-    const tokensUsd = price * usdPerToken(s, history) / usdPerToken(SKILL, 1) * tokens;
-    const humanUsd = pay * humanMinutes / 60;
-    // what the user asked for is held by the main session where agents run side by side, else by the chat the work is done in
-    const content = tokens / (RUN * (history + summaryShare(s)) / (1 + summaryShare(SKILL)));
-    const held = heldShare(content * (s.atOnce > 1 ? MAIN_COMPACTIONS : s.compactions), s.plan > 0);
-    setups[id] = { work, reviews, redo, tokens, tokensUsd, humanMinutes, humanUsd, bill: tokensUsd + humanUsd, ratio: 0, runMinutes, time, humanLoad: humanMinutes, accuracy: held * (1 - left(s)), held, redoRate: rate,tokensAsRight, usdAsRight: tokensUsd / tokens * tokensAsRight };
-  }
-  for (const id of SETUP_IDS) setups[id].ratio = setups[id].bill / setups.skill.bill;
-  const hourTokens = pay / price;
+/** pay in USD an hour, price in USD per million tokens, sw in minutes (--switch). */
+function trade({ pay = 40, price = PRICE, sw = SWITCH } = {}) {
   const present = ANSWER_MIN * pay / 60;
   const interrupt = (sw + ANSWER_MIN) * pay / 60;
   const questions = LEVELS.map((l) => {
@@ -170,7 +70,7 @@ function model({ W = 1000, pay = 40, price = PRICE, sw = SWITCH, set = {}, flaw 
     return { id: l.id, risk, riskTokens: risk / price, answer };
   });
   return {
-    W, pay, price, sw, setups, hourTokens, hourSessions: hourTokens / SESSION,
+    pay, price, sw, hourTokens: pay / price, hourSessions: pay / price / SESSION,
     answer: { present, interrupt, presentTokens: present / price, interruptTokens: interrupt / price }, questions,
   };
 }
@@ -185,11 +85,10 @@ function breakEven(levelId, slope, { price = PRICE, sw = SWITCH } = {}) {
 }
 const interruptSlope = (sw = SWITCH) => (sw + ANSWER_MIN) / 60;
 
-// ---- model end ---------------------------------------------------------------------------------------------------------------------
+// ---- pay trade end -------------------------------------------------------------------------------------------------------
 
-// ---- the formats of the text result ----------------------------------------------------------------------------------------------------
+// ---- the formats of parts 1 and 3 ------------------------------------------------------------------------------------------
 
-const comma = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 function fmtTokens(x) {
   if (x === 0) return '0';
   if (x < 10) return `${x.toFixed(1)}M`;
@@ -197,57 +96,182 @@ function fmtTokens(x) {
   if (x < 10000) return `${(x / 1000).toFixed(1)}B`;
   return `${Math.round(x / 1000)}B`;
 }
-function fmtUsd(x) {
-  if (x < 10) return x.toFixed(1);
-  if (x < 100) return String(Math.round(x));
-  if (x < 10000) return comma(Math.round(x));
-  if (x < 1e6) return `${Math.round(x / 1000)}k`;
-  return `${(x / 1e6).toFixed(2)}M`;
-}
-const fmtTime = (m) => (m >= 120 ? `${Math.round(m / 60)} h` : `${Math.round(m)} min`);
 const usd2 = (x) => x.toFixed(2);
 const ANSWER_WORDS = { guess: 'guess', 'ask-present': 'ask when you are there', 'ask-interrupt': 'ask, also by an interruption' };
 const LEVEL_LABELS = ['A detail that one piece rests on (A)', 'A choice that pieces share (C)', 'The direction of the job or step (D)'];
 
-/** The nonblank lines of the text result for a model run, as a test compares them: runs of spaces made one. */
-function expectedLines(m) {
-  const row = (label, f) => ` ${label} ${SETUP_IDS.map((id) => f(m.setups[id])).join(' ')}`;
-  const lines = [
-    `The equation in USD: your pay ${m.pay} USD an hour, a token ${m.price.toFixed(3)} USD per million.`,
-    '1. Your time in tokens',
-    ` An hour of you costs what ${fmtTokens(m.hourTokens)} tokens cost: ${m.hourSessions.toFixed(1)} agent sessions.`,
-    `2. A job of ${fmtTokens(m.W)} tokens of work, under four setups`,
-    ` ${SETUP_NAMES.join(' ')}`,
-    row('Work, tokens', (s) => fmtTokens(s.work)),
-    row('Reviews, tokens', (s) => fmtTokens(s.reviews)),
-    row('Redo (work done again), tokens', (s) => fmtTokens(s.redo)),
-    row('Tokens, USD', (s) => fmtUsd(s.tokensUsd)),
-    row('Your time', (s) => fmtTime(s.humanMinutes)),
-    row('Your time, USD', (s) => fmtUsd(s.humanUsd)),
-    row('The bill, USD', (s) => fmtUsd(s.bill)),
-    row('Against this skill', (s) => `x${s.ratio.toFixed(2)}`),
-    row('Right in the result', (s) => `${Math.round(s.accuracy * 100)}%`),
-    row('The job takes', (s) => fmtTime(s.time)),
-    '3. When a question to you pays',
-    // the cost of an answer is one sentence on two lines, the second beginning `and ` (as CALCULATION.md shows it)
-    ` Your answer costs ${usd2(m.answer.present)} USD when you are there (${fmtTokens(m.answer.presentTokens)} tokens),`,
-    ` and ${usd2(m.answer.interrupt)} USD when it interrupts you (${fmtTokens(m.answer.interruptTokens)} tokens).`,
-    ' A guess risks So',
-    ...m.questions.map((q, i) => ` ${LEVEL_LABELS[i]} ${usd2(q.risk)} USD (${fmtTokens(q.riskTokens)} tokens) ${ANSWER_WORDS[q.answer]}`),
-    'How a number was picked: CALCULATION.md, or node calculate.mjs --numbers',
-  ];
-  return lines;
-}
-
 const collapse = (s) => s.replace(/ {2,}/g, ' ').replace(/ +$/, '');
 const nonblank = (text) => text.split('\n').map(collapse).filter((l) => l.trim() !== '');
-const resultPart = (stdout) => {
+
+/** The nonblank lines of parts 1 and 3 for a pay trade, as a test compares them: runs of spaces made one. */
+function tradeLines(m) {
+  return {
+    one: [
+      `The equation in USD: your pay ${m.pay} USD an hour, a token ${m.price.toFixed(3)} USD per million.`,
+      '1. Your time in tokens',
+      ` An hour of you costs what ${fmtTokens(m.hourTokens)} tokens cost: ${m.hourSessions.toFixed(1)} agent sessions.`,
+    ],
+    three: [
+      '3. When a question to you pays',
+      // the cost of an answer is one sentence on two lines, the second beginning `and `
+      ` Your answer costs ${usd2(m.answer.present)} USD when you are there (${fmtTokens(m.answer.presentTokens)} tokens),`,
+      ` and ${usd2(m.answer.interrupt)} USD when it interrupts you (${fmtTokens(m.answer.interruptTokens)} tokens).`,
+      ' A guess risks So',
+      ...m.questions.map((q, i) => ` ${LEVEL_LABELS[i]} ${usd2(q.risk)} USD (${fmtTokens(q.riskTokens)} tokens) ${ANSWER_WORDS[q.answer]}`),
+      'How a number was picked: CALCULATION.md, or node calculate.mjs --numbers',
+    ],
+  };
+}
+
+/** The result cut into its three parts, as raw lines: part 1 ends with the hour of the user, part 3 begins with its title. */
+function partsOf(stdout) {
   const at = stdout.indexOf('The equation in USD:');
   assert.ok(at >= 0, `no line "The equation in USD: ..." in stdout: ${JSON.stringify(stdout.slice(0, 300))}`);
-  return stdout.slice(at);
-};
+  const lines = stdout.slice(at).split('\n').map((l) => l.replace(/\s+$/, ''));
+  const hour = lines.findIndex((l) => collapse(l).startsWith(' An hour of you costs what '));
+  const three = lines.findIndex((l) => collapse(l).trim() === '3. When a question to you pays');
+  assert.ok(hour >= 0 && three > hour, `part 1's line of the hour and part 3's title, in this order: ${JSON.stringify(lines.slice(0, 12))}`);
+  return { one: lines.slice(0, hour + 1), two: lines.slice(hour + 1, three), three: lines.slice(three) };
+}
 
-// ---- the runs ------------------------------------------------------------------------------------------------------------------------
+/** Parts 1 and 3 word for word. */
+function checkTradeText(stdout, m, what = '') {
+  const parts = partsOf(stdout);
+  const want = tradeLines(m);
+  assert.deepEqual(nonblank(parts.one.join('\n')), want.one, `${what} part 1`);
+  assert.deepEqual(nonblank(parts.three.join('\n')), want.three, `${what} part 3`);
+}
+
+// ---- a setup's figure -----------------------------------------------------------------------------------------------------
+
+const toNumber = (s) => parseFloat(s.replace(/,/g, ''));
+/** How a setup's figure prints: its form, the half unit of its last digit, and the unit the printed number is in. */
+const SHAPES = {
+  usd: { form: 'USD with two decimals, commas at the thousands (1,311.54)', re: /^(-?\d{1,3}(?:,\d{3})*\.\d\d)$/, half: 0.005, of: (x) => x },
+  hours: { form: 'hours with one decimal (8.0 h)', re: /^(-?[\d,]+\.\d) h$/, half: 0.05, of: (min) => min / 60 },
+  minutes: { form: 'whole minutes (245 min)', re: /^(-?[\d,]+) min$/, half: 0.5, of: (min) => min },
+  percent: { form: 'percent with two decimals (99.96%)', re: /^(\d+\.\d\d)%$/, half: 0.005, of: (share) => 100 * share },
+};
+function checkFigure(cell, value, kind, what) {
+  const shape = SHAPES[kind];
+  const m = shape.re.exec(cell);
+  assert.ok(m, `${what}: printed as ${shape.form}, got "${cell}"; the function gives ${shape.of(value)}`);
+  assert.ok(Math.abs(toNumber(m[1]) - shape.of(value)) <= shape.half + 1e-9, `${what}: "${cell}" is not the function's ${shape.of(value)}`);
+}
+
+// ---- part 2 ----------------------------------------------------------------------------------------------------------------
+
+const rowsOf = ({ work = 5, there = true, pay = 40, designs } = {}) => core.bills({ work, there, pay, ...(designs ? { designs } : {}) }).setups;
+
+/** The six rows of part 2: the label, the field of the function's row and how its figure prints. */
+const TABLE = [
+  { name: 'Tokens, USD', label: /^\s*Tokens,? USD\b/, field: 'tokensUsd', kind: 'usd' },
+  { name: 'The job takes', label: /^\s*The job takes\b/, field: 'time', kind: 'hours' },
+  { name: 'Your time', label: /^\s*Your time(?!,? USD)\b/, field: 'humanLoad', kind: 'minutes' },
+  { name: 'Your time, USD', label: /^\s*Your time,? USD\b/, field: 'humanUsd', kind: 'usd' },
+  { name: 'The bill, USD', label: /^\s*The bill(,? USD)?(?=\s)/, field: 'bill', kind: 'usd' },
+  { name: 'Right at a check-in', label: /^\s*Right at a check-in\b/, field: 'rightAtCheckin', kind: 'percent' },
+];
+
+function checkNames(header) {
+  let at = -1;
+  for (const name of SETUP_NAMES) {
+    const found = header.indexOf(name, at + 1);
+    assert.ok(found > at, `the header names ${name} after the one before: ${header}`);
+    at = found;
+  }
+}
+const isHeader = (l) => SETUP_NAMES.every((n) => l.includes(n));
+
+/** The four cells of each row of part 2's table. */
+function tableOf(stdout, what) {
+  const { two } = partsOf(stdout);
+  const header = two.find(isHeader);
+  assert.ok(header, `${what}: a header line that names the four setups in part 2: ${JSON.stringify(two)}`);
+  checkNames(header);
+  const cells = {};
+  for (const row of TABLE) {
+    const found = two.find((l) => row.label.test(l)); // the table stands first in part 2
+    assert.ok(found, `${what}: a row "${row.name}" in part 2: ${JSON.stringify(two)}`);
+    cells[row.field] = found.replace(row.label, '').trim().split(/\s{2,}/);
+    assert.equal(cells[row.field].length, 4, `${what}: four cells in "${row.name}": ${found}`);
+  }
+  return cells;
+}
+
+/** The printed cells against the function's four rows: the figure as the row has it, "values wait" for a column that waits. */
+function checkTable(stdout, rows, what) {
+  const cells = tableOf(stdout, what);
+  for (const row of TABLE) {
+    SETUP_IDS.forEach((id, i) => {
+      const r = rows[id];
+      const at = `${what}: "${row.name}" of ${id}`;
+      if (r.state === 'open') assert.equal(cells[row.field][i], 'values wait', `${at} (the column waits)`);
+      else if (r.state === 'ok') checkFigure(cells[row.field][i], r[row.field], row.kind, at);
+    });
+  }
+}
+
+/** The lines of part 2 under its table, which ends with the row "Right at a check-in". */
+function underTable(stdout) {
+  const { two } = partsOf(stdout);
+  const last = two.findIndex((l) => TABLE.at(-1).label.test(l));
+  assert.ok(last >= 0, `part 2 has a table: ${JSON.stringify(two)}`);
+  return two.slice(last + 1);
+}
+
+/** The numbers of a text with their units, percentages left out. `value` is in USD or minutes, `half` is half a unit of the last digit. */
+function numbersOf(text) {
+  const bare = text.replace(/[+-]?\d+(\.\d+)?\s*%/g, ' ');
+  const out = [];
+  for (const m of bare.matchAll(/([+-]?)(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s*(k|M|min|h|USD)\b)?/g)) {
+    const [, sign, whole, frac = '', unit = ''] = m;
+    const scale = { k: 1e3, M: 1e6, h: 60 }[unit] ?? 1;
+    const places = frac.length ? frac.length - 1 : 0;
+    const value = (sign === '-' ? -1 : 1) * parseFloat(whole.replace(/,/g, '') + frac) * scale;
+    out.push({ value, unit, places, half: 0.5 * 10 ** -places * scale + 1e-9 });
+  }
+  return out;
+}
+const UNITS = { usd: ['', 'USD', 'k', 'M'], min: ['', 'min', 'h'] };
+const reads = (n, want, kind) => UNITS[kind].includes(n.unit) && Math.abs(n.value - want) <= n.half;
+
+const DESIGN = (id) => core.DESIGNS.find((d) => d.id === id);
+const namesDesign = (line, d) => line.includes(d.name) || new RegExp(`\\b${d.id}\\b`).test(line) || new RegExp(`\\bdesign\\s*${d.number}\\b`, 'i').test(line);
+const isLineOf = (line, d) => namesDesign(line, d) && numbersOf(line).length >= 4;
+/** The ids of the designs that have a line of their own in part 2. */
+const linedDesigns = (lines) => core.DESIGNS.filter((d) => lines.some((l) => isLineOf(l, d))).map((d) => d.id);
+
+/** A switched-off design's line: the first line under the table that names the design and holds four numbers or more. */
+function lineOf(stdout, id, what) {
+  const under = underTable(stdout);
+  const at = under.findIndex((l) => isLineOf(l, DESIGN(id)));
+  assert.ok(at >= 0, `${what}: a line under part 2 that names the design ${id} and holds its four numbers: ${JSON.stringify(under)}`);
+  return { at, under, line: under[at] };
+}
+
+/** The four numbers of a design's line, in order: the field of the row, its unit and its places. */
+const LINE = [
+  { field: 'tokensUsd', units: ['', 'USD'], places: 2, kind: 'usd' },
+  { field: 'time', units: ['h'], places: 1, kind: 'min' },
+  { field: 'humanLoad', units: ['min'], places: 0, kind: 'min' },
+  { field: 'bill', units: ['', 'USD'], places: 2, kind: 'usd' },
+];
+
+/** The line of design `id` switched off: its last four numbers are bill(that design off) less the row with the five on. */
+function checkDesignLine(stdout, id, job, what) {
+  const on = rowsOf(job).skill;
+  const off = core.bill({ work: 5, there: true, pay: 40, ...job, designs: { [id]: false } });
+  const { line } = lineOf(stdout, id, what);
+  const last = numbersOf(line).slice(-4);
+  LINE.forEach(({ field, units, places, kind }, i) => {
+    const want = off[field] - on[field];
+    assert.ok(units.includes(last[i].unit) && last[i].places === places, `${what}: number ${i + 1} of the line, ${field}, has ${places} decimals and the unit ${units.join(' or ') || 'none'}: ${line}`);
+    assert.ok(reads(last[i], want, kind), `${what}: number ${i + 1} of the line is ${field} off less on, ${want}; the line: ${line}`);
+  });
+}
+
+// ---- the runs --------------------------------------------------------------------------------------------------------------
 
 const temps = [];
 after(() => {
@@ -293,6 +317,23 @@ async function json(args, opts) {
   return undefined;
 }
 
+/** A run that must be an argument error: exit 2, nothing on stdout, one line on stderr. */
+function assertUsageError(r, what) {
+  assert.ok(!r.timedOut, `${what}: the run did not end: ${shown(r)}`);
+  assert.equal(r.status, 2, `${what}: exit 2 expected: ${shown(r)}`);
+  assert.equal(r.stdout, '', `${what}: nothing on stdout: ${shown(r)}`);
+  assert.equal(r.stderr.split('\n').filter((l) => l.trim() !== '').length, 1, `${what}: one line on stderr: ${JSON.stringify(r.stderr)}`);
+}
+/** `bad` is a list of [args, names]: the line on stderr holds one of the names. */
+async function checkBadCalls(bad) {
+  for (const [args, names] of bad) {
+    const r = await run(args);
+    assertUsageError(r, args.join(' '));
+    assert.ok(names.some((n) => r.stderr.includes(n)), `the line names the fault (one of ${names.join(' | ')}) for ${args.join(' ')}: ${JSON.stringify(r.stderr)}`);
+    assertAscii(r.stderrBuf, `stderr of ${args.join(' ')}`);
+  }
+}
+
 /** A test that fails first on the missing script. */
 function t(name, fn) {
   test(name, async (ctx) => {
@@ -306,19 +347,14 @@ function near(actual, expected, what) {
   assert.equal(typeof actual, 'number', `${what}: a number expected, got ${JSON.stringify(actual)}`);
   assert.ok(Math.abs(actual - expected) <= tol(expected), `${what}: ${actual} is not ${expected} (within 1e-6 relative)`);
 }
-const relDiff = (a, b) => Math.abs(a - b) / Math.abs(b);
 
-/** The JSON of `--json` against the model, in full. */
-function checkJson(j, m, what) {
+/** The pay trade's fields of `--json`, held to this file's formula. */
+function checkTradeJson(j, m, what) {
   near(j.pay, m.pay, `${what} pay`);
   near(j.price, m.price, `${what} price`);
   near(j.switch, m.sw, `${what} switch (minutes)`);
-  near(j.size, m.W, `${what} size (millions of tokens)`);
   near(j.hour?.tokens, m.hourTokens, `${what} hour.tokens`);
   near(j.hour?.sessions, m.hourSessions, `${what} hour.sessions`);
-  for (const id of SETUP_IDS) {
-    for (const k of SETUP_KEYS) near(j.setups?.[id]?.[k], m.setups[id][k], `${what} setups.${id}.${k}`);
-  }
   for (const k of ['present', 'interrupt', 'presentTokens', 'interruptTokens']) near(j.answer?.[k], m.answer[k], `${what} answer.${k}`);
   assert.equal(j.questions?.length, 3, `${what}: three questions`);
   m.questions.forEach((q, i) => {
@@ -328,10 +364,6 @@ function checkJson(j, m, what) {
     assert.equal(j.questions[i].answer, q.answer, `${what} questions[${i}].answer`);
   });
 }
-function checkBills(bills, rowModel, what) {
-  for (const id of SETUP_IDS) near(bills?.[id], rowModel.setups[id].bill, `${what} bills.${id}`);
-}
-const setArgs = (set) => Object.entries(set).flatMap(([k, v]) => ['--set', `${k}=${v}`]);
 
 function assertAscii(buf, what) {
   const at = [...buf].findIndex((b) => b > 127);
@@ -339,146 +371,362 @@ function assertAscii(buf, what) {
   assert.equal(buf.includes(13), false, `${what}: it holds a CR byte; the line ends are \\n`);
 }
 
-// ---- 1. the bills, at the pays, the sizes and the price (JSON, held to the model) -------------------------------------------------
+// ---- 1. part 2: the four setups, printed from bills -----------------------------------------------------------------------
 
-t('JSON, 1B at pay 40: the four setups, the hour of the user, the answer and the three questions', async () => {
-  const j = await json(['--json', '--pay', '40']);
-  checkJson(j, model({ W: 1000, pay: 40 }), '1B pay 40');
+t('part 2 at the default job, 5M with him there: the six rows of the four columns hold the figures of bills', async () => {
+  const r = await runOk(['--pay', '40']);
+  checkTable(r.stdout, rowsOf(), '5M there');
 });
 
-t('JSON, 1B at pay 60: the bills move with the pay and the questions with them', async () => {
-  const j = await json(['--json', '--pay', '60', '--size', '1B']);
-  const m60 = model({ W: 1000, pay: 60 });
-  checkJson(j, m60, '1B pay 60');
-  const m40 = model({ W: 1000, pay: 40 });
-  assert.ok(relDiff(m60.setups.skill.bill, m40.setups.skill.bill) > 0.02 && relDiff(m60.setups.light.bill, m40.setups.light.bill) > 0.05, 'the two pays give other bills (a check of this test)');
+t('part 2 at 16M with him away (--work 16 --away): the figures are those of bills at that job, which are not those of the default job', async () => {
+  const rows = rowsOf({ work: 16, there: false });
+  assert.notEqual(rows.skill.bill.toFixed(2), rowsOf().skill.bill.toFixed(2), 'the two jobs print other bills (a check of this test)');
+  const r = await runOk(['--pay', '40', '--work', '16', '--away']);
+  checkTable(r.stdout, rows, '16M away');
 });
 
-t('JSON, the default size is 1B and the pay of --json without --pay is 40, with no prompt and no read of stdin', async () => {
-  const j = await json(['--json']);
-  checkJson(j, model({ W: 1000, pay: 40 }), 'default');
+t('part 2 with --away alone is the job of 5M with him away', async () => {
+  const rows = rowsOf({ there: false });
+  assert.notEqual(Math.round(rows.skill.humanLoad), Math.round(rowsOf().skill.humanLoad), 'there and away print other times of his (a check of this test)');
+  const r = await runOk(['--pay', '40', '--away']);
+  checkTable(r.stdout, rows, '5M away');
 });
 
-t('JSON, 10M at pay 40: a job under 22M caps the redo of a late D and of a C, and the human floor shows', async () => {
-  const j = await json(['--json', '--pay', '40', '--size', '10M']);
-  const m = model({ W: 10, pay: 40 });
-  checkJson(j, m, '10M pay 40');
-  // the case separates the capped redo from the uncapped one: a check of this test
-  assert.ok(relDiff(model({ W: 10, flaw: { noCaps: true } }).setups.noskill.tokens, m.setups.noskill.tokens) > 0.05, 'a cap changes the tokens at 10M');
+t('part 2 follows --pay: at 100 USD an hour the figures are those of bills at that pay', async () => {
+  const rows = rowsOf({ pay: 100 });
+  assert.notEqual(rows.skill.bill.toFixed(2), rowsOf().skill.bill.toFixed(2), 'the two pays print other bills (a check of this test)');
+  const r = await runOk(['--pay', '100']);
+  checkTable(r.stdout, rows, 'pay 100');
 });
 
-t('JSON, sizes under 22M (3M, 15M) and the size 1M: redo capped at the size of the job, human minutes at the floor of a switch and an answer where the sessions start themselves', async () => {
-  for (const [label, W] of [['3M', 3], ['15M', 15], ['1M', 1]]) {
-    const j = await json(['--json', '--pay', '40', '--size', label]);
-    const m = model({ W, pay: 40 });
-    checkJson(j, m, `${label} pay 40`);
-    assert.ok(relDiff(model({ W, flaw: { noCaps: true } }).setups.skill.tokens, m.setups.skill.tokens) > 0.01, `a cap changes the tokens at ${label}`);
+t('part 2 follows the pay read at the prompt', async () => {
+  const r = await runOk([], { input: '100\n' });
+  checkTable(r.stdout, rowsOf({ pay: 100 }), 'pay 100 from the prompt');
+});
+
+t('part 2 holds no row of the old count: no work, reviews, redo, ratio or right-in-the-result row', async () => {
+  const { two } = partsOf((await runOk(['--pay', '40'])).stdout);
+  const old = two.filter((l) => /^\s*(Work, tokens|Reviews, tokens|Redo \(|Against this skill|Right in the result)/.test(l));
+  assert.deepEqual(old, []);
+});
+
+// ---- 2. --work and --away --------------------------------------------------------------------------------------------------
+
+t('--work is the job in million tokens of work: at 0.2, 1, 1.5 and 50 part 2 holds the figures of bills at that size', async () => {
+  for (const work of [0.2, 1, 1.5, 50]) {
+    const rows = rowsOf({ work });
+    assert.equal(rows.skill.state, 'ok', `${work}M has figures (a check of this test)`);
+    const r = await runOk(['--pay', '40', '--work', String(work)]);
+    checkTable(r.stdout, rows, `--work ${work}`);
   }
-  // 1M: the floor, one switch and one answer (186.6 / 64). Where the job stands still for the user, it lasts a moment longer, and so may he.
-  const j1 = await json(['--json', '--pay', '40', '--size', '1M']);
-  for (const id of ['heavy', 'skill']) near(j1.setups[id].humanMinutes, SWITCH + 186.6 / 64, `1M ${id} humanMinutes at the floor`);
-  for (const id of ['noskill', 'light']) assert.ok(j1.setups[id].humanMinutes >= SWITCH + 186.6 / 64 && j1.setups[id].humanMinutes < SWITCH + 186.6 / 64 + 1, `1M ${id}: ${j1.setups[id].humanMinutes}`);
-  assert.ok(model({ W: 1, flaw: { noFloor: true } }).setups.skill.humanMinutes < SWITCH + 186.6 / 64, 'without the floor the minutes are lower at 1M (a check of this test)');
 });
 
-t('JSON, the human minutes stop at the end of the job plus one switch: with many messages an agent session, at 1B, at 100M and with --switch 20', async () => {
+t('--work is 5 by default: --work 5 prints what the run without it prints', async () => {
+  const plain = await runOk(['--pay', '40']);
+  const five = await runOk(['--pay', '40', '--work', '5']);
+  assert.equal(five.stdout, plain.stdout);
+});
+
+t('--work and --away leave parts 1 and 3 as they are', async () => {
+  const r = await runOk(['--pay', '40', '--work', '16', '--away']);
+  checkTradeText(r.stdout, trade({ pay: 40 }), '16M away');
+});
+
+t('--work with no value, 0, -1 or a word is an argument error', async () => {
+  await runOk(['--pay', '40', '--work', '16']); // the control: the flag itself is taken
+  await checkBadCalls([
+    [['--pay', '40', '--work'], ['--work']],
+    [['--pay', '40', '--work', '0'], ['--work', 'work', '0']],
+    [['--pay', '40', '--work', '-1'], ['--work', 'work', '-1']],
+    [['--pay', '40', '--work', 'abc'], ['--work', 'abc']],
+  ]);
+});
+
+t('--size is gone: exit 2 with one line that names --work', async () => {
+  await checkBadCalls([
+    [['--pay', '40', '--size', '5M'], ['--work']],
+    [['--json', '--size', '1B'], ['--work']],
+    [['--by', 'pay', '--size', '10M'], ['--work']],
+  ]);
+});
+
+// ---- 3. a job with no figure -----------------------------------------------------------------------------------------------
+
+t('a job with no figure (--work 0.1, --work 51, away, and with --off): exit 0, parts 1 and 3 print, and part 2 is the why of the row, with no row of figures and no line of a design', async () => {
   const cases = [
-    { id: 'heavy', args: ['--size', '1B', '--set', 'heavy.interactions=5'], o: { set: { 'heavy.interactions': 5 } }, sw: SWITCH, minGain: 0.05 },
-    { id: 'skill', args: ['--size', '100M', '--set', 'skill.interactions=5'], o: { W: 100, set: { 'skill.interactions': 5 } }, sw: SWITCH, minGain: 0.02 },
-    { id: 'skill', args: ['--size', '1B', '--switch', '20', '--set', 'skill.interactions=5'], o: { sw: 20, set: { 'skill.interactions': 5 } }, sw: 20, minGain: 0.05 },
-    { id: 'noskill', args: ['--size', '1B', '--set', 'noskill.atOnce=7'], o: { set: { 'noskill.atOnce': 7 } }, sw: SWITCH, minGain: 0.05 },
+    [['--work', '0.1'], { work: 0.1 }], [['--work', '51'], { work: 51 }], [['--work', '0.1', '--away'], { work: 0.1, there: false }],
+    [['--work', '0.1', '--off', '1'], { work: 0.1 }],
   ];
-  for (const { id, args, o, sw, minGain } of cases) {
-    const j = await json(['--json', '--pay', '40', ...args]);
-    const m = model({ W: 1000, pay: 40, ...o });
-    const label = `${id} with ${args.join(' ')}`;
-    assert.ok(Math.abs(m.setups[id].humanMinutes - (m.setups[id].time + sw)) < 1e-9, `in the model the job's end caps ${label} (a check of this test)`);
-    assert.ok(model({ W: 1000, ...o, flaw: { noRunCap: true } }).setups[id].humanMinutes > m.setups[id].humanMinutes * (1 + minGain), `without the cap ${label} has more minutes (a check of this test)`);
-    near(j.setups[id].humanMinutes - j.setups[id].time, sw, `humanMinutes less time is the switch (${sw} minutes) for ${label}`);
-    near(j.setups[id].humanMinutes, m.setups[id].humanMinutes, `humanMinutes for ${label}`);
-    near(j.setups[id].humanUsd, m.setups[id].humanUsd, `humanUsd for ${label}`);
+  for (const [args, job] of cases) {
+    const row = rowsOf(job).skill;
+    assert.equal(row.state, 'outside', `${args.join(' ')} is outside (a check of this test)`);
+    const r = await runOk(['--pay', '40', ...args]);
+    checkTradeText(r.stdout, trade({ pay: 40 }), args.join(' '));
+    const { two } = partsOf(r.stdout);
+    assert.ok(two.join(' ').replace(/\s+/g, ' ').includes(row.why), `${args.join(' ')}: part 2 holds "${row.why}": ${JSON.stringify(two)}`);
+    assert.deepEqual(two.filter((l) => TABLE.some((x) => x.label.test(l)) && /\d/.test(l)), [], `${args.join(' ')}: no row of figures`);
+    assert.deepEqual(linedDesigns(two), [], `${args.join(' ')}: no line of a design`);
   }
 });
 
-t('--price replaces the price: the bills, the hour of the user in tokens and the risk of a question follow it', async () => {
+// ---- 4. --off --------------------------------------------------------------------------------------------------------------
+
+t('--off 1 and --off 5 switch a design of this skill off: its column holds the row of that state, the three others stand', async () => {
+  for (const [arg, id] of [['1', 'division'], ['5', 'planFiles']]) {
+    const rows = rowsOf({ designs: { [id]: false } });
+    assert.notEqual(rows.skill.bill.toFixed(2), rowsOf().skill.bill.toFixed(2), `${id} off prints another bill (a check of this test)`);
+    const r = await runOk(['--pay', '40', '--off', arg]);
+    checkTable(r.stdout, rows, `--off ${arg}`);
+  }
+});
+
+t('--off takes the numbers or the ids, several joined by commas or by the flag repeated: --off division is --off 1, --off 1,5 is --off division,planFiles and --off 1 --off 5', async () => {
+  for (const [one, other] of [[['1'], ['division']], [['1,5'], ['division,planFiles']], [['1,5'], ['1', '--off', '5']], [['1,5'], ['division', '--off', '5']]]) {
+    const a = await runOk(['--pay', '40', '--off', ...one]);
+    const b = await runOk(['--pay', '40', '--off', ...other]);
+    assert.equal(b.stdout, a.stdout, `--off ${other.join(' ')} is --off ${one.join(' ')}`);
+  }
+  const r = await runOk(['--pay', '40', '--off', '1', '--off', '5']);
+  checkTable(r.stdout, rowsOf({ designs: { division: false, planFiles: false } }), '--off 1 --off 5');
+});
+
+t('the line of a switched-off design is bill with that design off less the row with the five on: tokens USD, the job\'s time, your time, the bill, for each of the five', async () => {
+  for (const d of core.DESIGNS) {
+    const r = await runOk(['--pay', '40', '--off', String(d.number)]);
+    checkDesignLine(r.stdout, d.id, {}, `--off ${d.number}`);
+  }
+});
+
+t('a switched-off design\'s line is taken at the job and pay asked: --off 2 and --off 5 with --work 16 --away --pay 60', async () => {
+  for (const id of ['selfManaging', 'planFiles']) {
+    const r = await runOk(['--pay', '60', '--work', '16', '--away', '--off', id]);
+    checkDesignLine(r.stdout, id, { work: 16, there: false, pay: 60 }, `--off ${id} at 16M away, pay 60`);
+  }
+});
+
+t('with two designs off each has its own line, one design off at a time, not the two together', async () => {
+  const r = await runOk(['--pay', '40', '--off', '1,5']);
+  checkDesignLine(r.stdout, 'division', {}, '--off 1,5, design 1');
+  checkDesignLine(r.stdout, 'planFiles', {}, '--off 1,5, design 5');
+});
+
+t('the lines of designs print with --off alone, one for each design named: none without --off and none for a design left on', async () => {
+  const two = partsOf((await runOk(['--pay', '40', '--off', '2,4'])).stdout).two;
+  assert.deepEqual(linedDesigns(two), ['selfManaging', 'direction'], 'the two named (the control of the lookup)');
+  assert.deepEqual(linedDesigns(partsOf((await runOk(['--pay', '40'])).stdout).two), [], 'no line without --off');
+});
+
+t('under a switched-off design\'s line termOf\'s terms stand, marked as the design\'s own terms before your check-ins: change, own and the gap', async () => {
+  const cases = [['division', {}], ['compaction', {}], ['planFiles', {}], ['selfManaging', { there: false }]];
+  for (const [id, job] of cases) {
+    const what = `--off ${id}${job.there === false ? ' --away' : ''}`;
+    const r = await runOk(['--pay', '40', '--off', id, ...(job.there === false ? ['--away'] : [])]);
+    const { at, under } = lineOf(r.stdout, id, what);
+    const block = under.slice(at + 1);
+    const text = block.join(' ').replace(/\s+/g, ' ');
+    assert.doesNotMatch(under.join('\n'), /\b(null|NaN|undefined)\b/, `${what}: a term the function has none of prints no "null", "NaN" or "undefined"`);
+    assert.match(text, /own terms/i, `${what}: the words "own terms" under the line: ${JSON.stringify(under)}`);
+    assert.match(text, /check-?in/i, `${what}: the mark says the terms are before your check-ins act: ${text}`);
+    const term = core.termOf({ work: 5, there: true, ...job, design: id });
+    const found = block.flatMap(numbersOf);
+    for (const part of ['change', 'own', 'gap']) {
+      for (const [field, kind] of [['tokensUsd', 'usd'], ['time', 'min'], ['humanLoad', 'min']]) {
+        const want = term[part]?.[field];
+        if (want === null || want === undefined) continue;
+        assert.ok(found.some((n) => reads(n, want, kind)), `${what}: ${part}.${field} = ${want} stands under the line: ${JSON.stringify(block)}`);
+      }
+    }
+  }
+});
+
+t('--off with no value, 0, 6 or a word is an argument error', async () => {
+  await runOk(['--pay', '40', '--off', '1']); // the control: the flag itself is taken
+  await checkBadCalls([
+    [['--pay', '40', '--off'], ['--off']],
+    [['--pay', '40', '--off', '0'], ['--off', '0']],
+    [['--pay', '40', '--off', '6'], ['--off', '6']],
+    [['--pay', '40', '--off', 'nosuchdesign'], ['nosuchdesign']],
+    [['--pay', '40', '--off', '1,nosuchdesign'], ['nosuchdesign']],
+  ]);
+});
+
+t('--set is gone: exit 2 with one line that names it', async () => {
+  await checkBadCalls([
+    [['--pay', '40', '--set', 'noskill.D=2'], ['--set']],
+    [['--json', '--set', 'skill.A=1'], ['--set']],
+    [['--numbers', '--set', 'light.A=9'], ['--set']],
+  ]);
+});
+
+// ---- 5. --price and --switch move parts 1 and 3 alone ------------------------------------------------------------------------
+
+t('--price moves parts 1 and 3 and no figure of part 2, and a line under part 2 says the ledger\'s USD stand at its own prices', async () => {
   for (const price of [2, 0.25]) {
-    const j = await json(['--json', '--pay', '40', '--price', String(price)]);
-    const m = model({ W: 1000, pay: 40, price });
-    checkJson(j, m, `price ${price}`);
-    near(j.price, price, 'the price echoed');
-    near(j.hour.tokens, 40 / price, 'tokens of an hour = pay / price');
-  }
-  const base = model({ W: 1000, pay: 40 });
-  const dear = model({ W: 1000, pay: 40, price: 2 });
-  assert.ok(relDiff(dear.setups.skill.bill, base.setups.skill.bill) > 0.1 && relDiff(dear.questions[2].risk, base.questions[2].risk) > 0.1, 'the price moves the bills and the risk (a check of this test)');
-});
-
-t('the size takes M or B in either case: 250m, 2.5b and 1000B are 250, 2500 and 1000000 millions', async () => {
-  for (const [arg, W] of [['250m', 250], ['250M', 250], ['2.5b', 2500], ['2.5B', 2500], ['1000B', 1e6], ['1M', 1]]) {
-    const j = await json(['--json', '--pay', '40', '--size', arg]);
-    near(j.size, W, `--size ${arg}`);
-    checkJson(j, model({ W, pay: 40 }), `--size ${arg}`);
+    const r = await runOk(['--pay', '40', '--price', String(price)]);
+    checkTradeText(r.stdout, trade({ pay: 40, price }), `price ${price}`);
+    checkTable(r.stdout, rowsOf(), `price ${price}`);
+    assert.match(underTable(r.stdout).join(' ').replace(/\s+/g, ' '), /own price/i, `price ${price}: the line under part 2: ${JSON.stringify(underTable(r.stdout))}`);
   }
 });
 
-// ---- 2. --set ------------------------------------------------------------------------------------------------------------------
-
-t('--set noskill.D=10: the bill of noskill falls, and the extra term of the others (late D above this skill\'s) is whole', async () => {
-  const set = { 'noskill.D': 10 };
-  const j = await json(['--json', '--pay', '40', ...setArgs(set)]);
-  const m = model({ W: 1000, pay: 40, set });
-  checkJson(j, m, 'noskill.D=10');
-  const base = model({ W: 1000, pay: 40 });
-  assert.ok(relDiff(m.setups.noskill.bill, base.setups.noskill.bill) > 0.05, 'noskill.D moves its bill (a check of this test)');
-  const noExtra = model({ W: 1000, pay: 40, set, flaw: { noExtra: true } });
-  assert.ok(relDiff(noExtra.setups.noskill.humanMinutes, m.setups.noskill.humanMinutes) > 0.01 && relDiff(noExtra.setups.noskill.bill, m.setups.noskill.bill) > 0.004,
-    'the extra term of noskill shows in its minutes and in its bill at 1B (a check of this test)');
+t('--switch moves parts 1 and 3 and no figure of part 2', async () => {
+  const r = await runOk(['--pay', '40', '--switch', '20']);
+  checkTradeText(r.stdout, trade({ pay: 40, sw: 20 }), 'switch 20');
+  checkTable(r.stdout, rowsOf(), 'switch 20');
 });
 
-t('--set heavy.reviewSize=0.25: the reviews of heavy shrink with the size of a review and no other setup moves', async () => {
-  const set = { 'heavy.reviewSize': 0.25 };
-  const j = await json(['--json', '--pay', '40', ...setArgs(set)]);
-  const m = model({ W: 1000, pay: 40, set });
-  checkJson(j, m, 'heavy.reviewSize=0.25');
-  const base = model({ W: 1000, pay: 40 });
-  near(j.setups.heavy.reviews, base.setups.heavy.reviews * 0.25 / REVIEW_SIZE, 'heavy reviews shrink by the ratio of the two sizes');
-  for (const id of ['noskill', 'light']) near(j.setups[id].bill, base.setups[id].bill, `${id} bill is as without --set`);
-  assert.ok(relDiff(m.setups.heavy.bill, base.setups.heavy.bill) > 0.05, 'reviewSize moves the heavy bill (a check of this test)');
+// ---- 6. --json -------------------------------------------------------------------------------------------------------------
+
+const JSON_KEYS = ['answer', 'hour', 'pay', 'price', 'questions', 'setups', 'switch', 'there', 'work'];
+const asJson = (x) => JSON.parse(JSON.stringify(x));
+function checkJsonJob(j, { work = 5, there = true, pay = 40, designs } = {}, what) {
+  assert.deepEqual(Object.keys(j).sort(), JSON_KEYS, `${what}: the keys`);
+  assert.equal(j.work, work, `${what}: work`);
+  assert.equal(j.there, there, `${what}: there`);
+  assert.deepEqual(j.setups, asJson(rowsOf({ work, there, pay, designs })), `${what}: setups is bills(...).setups`);
+}
+
+t('--json: the nine keys, setups = bills(...).setups at 5M with him there and pay 40, with no prompt', async () => {
+  const j = await json(['--json']);
+  checkJsonJob(j, {}, '--json');
+  checkTradeJson(j, trade(), '--json');
 });
 
-t('--set skill.D=12: the skill\'s own redo moves, and the extra term of the other setups (their D less this skill\'s) moves with it', async () => {
-  const set = { 'skill.D': 12 };
-  const j = await json(['--json', '--pay', '40', ...setArgs(set)]);
-  const m = model({ W: 1000, pay: 40, set });
-  checkJson(j, m, 'skill.D=12');
-  const base = model({ W: 1000, pay: 40 });
-  assert.ok(relDiff(m.setups.skill.bill, base.setups.skill.bill) > 0.02, 'skill.D moves the skill bill (a check of this test)');
-  // noskill's D (16) is above the skill's D, so its extra term is what skill.D=12 shortens: its human minutes fall with no change in its own factors
-  assert.ok(m.setups.noskill.humanMinutes < base.setups.noskill.humanMinutes, 'the extra term of noskill falls when skill.D rises (a check of this test)');
-  near(j.setups.noskill.humanMinutes, m.setups.noskill.humanMinutes, 'noskill humanMinutes follow skill.D');
-  assert.ok(relDiff(model({ W: 1000, pay: 40, set: { 'skill.D': 12 }, flaw: { noExtra: true } }).setups.noskill.humanMinutes, m.setups.noskill.humanMinutes) > 0.01, 'a script that leaves out the extra term differs here (a check of this test)');
+t('--json with --work, --away and --pay: work, there and the rows of that job', async () => {
+  const j = await json(['--json', '--pay', '60', '--work', '16', '--away']);
+  checkJsonJob(j, { work: 16, there: false, pay: 60 }, '16M away, pay 60');
+  checkTradeJson(j, trade({ pay: 60 }), '16M away, pay 60');
 });
 
-t('--set sets each of the eighteen factors, on a setup of its own, and a given value of 0 is taken', async () => {
-  const cases = [
-    { 'noskill.reviews': 0.5 }, { 'light.reviewSize': 2 }, { 'heavy.text': 60 }, { 'skill.A': 50 }, { 'noskill.B': 8 },
-    { 'light.C': 2 }, { 'heavy.D': 3 }, { 'heavy.interactions': 1.5 }, { 'light.perSitting': 4 },
-    { 'noskill.D': 0 }, { 'light.text': 0 }, { 'noskill.again': 0.3 }, { 'light.plan': 0.1 }, { 'heavy.context': 250 }, { 'noskill.full': 900 }, { 'skill.compactions': 6 }, { 'noskill.drift': 0.5 },
-    { 'light.atOnce': 4 }, { 'noskill.sonnet': 0.3 }, { 'heavy.questions': 0.1 }, { 'skill.drift': 0 }, { 'skill.sonnet': 0 },
-  ];
-  for (const set of cases) {
-    const j = await json(['--json', '--pay', '40', ...setArgs(set)]);
-    checkJson(j, model({ W: 1000, pay: 40, set }), `--set ${Object.keys(set)[0]}=${Object.values(set)[0]}`);
+t('--json with --off: setups is bills with those designs off', async () => {
+  const j = await json(['--json', '--off', '1,planFiles']);
+  checkJsonJob(j, { designs: { division: false, planFiles: false } }, '--off 1,planFiles');
+});
+
+t('--json with --price and --switch: hour, answer and questions move, setups does not', async () => {
+  const j = await json(['--json', '--price', '2', '--switch', '20']);
+  checkJsonJob(j, {}, 'price 2 switch 20');
+  checkTradeJson(j, trade({ price: 2, sw: 20 }), 'price 2 switch 20');
+});
+
+t('--json of a job with no figure: exit 0, and setups holds the rows as bills gives them', async () => {
+  const j = await json(['--json', '--work', '0.1']);
+  checkJsonJob(j, { work: 0.1 }, '0.1M');
+});
+
+t('--work and --off leave the hour of the user, the answer and the questions as they are', async () => {
+  const base = await json(['--json', '--pay', '50']);
+  const other = await json(['--json', '--pay', '50', '--work', '1', '--off', '1']);
+  checkTradeJson(other, trade({ pay: 50 }), '1M, design 1 off');
+  assert.deepEqual([other.hour, other.answer, other.questions], [base.hour, base.answer, base.questions]);
+});
+
+// ---- 7. --by ---------------------------------------------------------------------------------------------------------------
+
+function checkJsonBills(bills, rows, what) {
+  for (const id of SETUP_IDS) {
+    if (rows[id].bill === null) assert.equal(bills?.[id], null, `${what} bills.${id} of a column with no figure`);
+    else near(bills?.[id], rows[id].bill, `${what} bills.${id}`);
+  }
+}
+
+/** The lines after the header line that start with a number. */
+function byTable(stdout, what) {
+  const lines = nonblank(stdout);
+  const head = lines.findIndex(isHeader);
+  assert.ok(head > 0, `${what}: a title line and a header line that names the four setups: ${JSON.stringify(lines)}`);
+  checkNames(lines[head]);
+  return lines.slice(head + 1).filter((l) => /^\s*\d/.test(l));
+}
+/** The four bill cells of a row after its first word; a ratio beside a bill (`x1.15`) is not read. */
+function checkByCells(rest, rows, what) {
+  const cells = rest.replace(/x\d+(\.\d+)?/g, ' ').match(/values wait|[\d,]+(\.\d+)?[kM]?/g) ?? [];
+  assert.equal(cells.length, 4, `${what}: four bills: ${rest}`);
+  SETUP_IDS.forEach((id, i) => {
+    if (rows[id].state === 'open') assert.equal(cells[i], 'values wait', `${what}: ${id} waits`);
+    else if (rows[id].state === 'ok') checkFigure(cells[i], rows[id].bill, 'usd', `${what}: the bill of ${id}`);
+  });
+}
+
+const BY_KEYS = ['by', 'price', 'rows', 'switch'];
+
+t('--by pay --json: one object with by, price, switch and rows, a row per pay from 30 to 100, the hour of the user in tokens, and the bills of bills at 5M with him there', async () => {
+  const j = await json(['--by', 'pay', '--json']);
+  assert.deepEqual(Object.keys(j).sort(), BY_KEYS, 'the keys');
+  assert.equal(j.by, 'pay');
+  near(j.price, PRICE, 'price');
+  assert.deepEqual(j.rows.map((r) => r.pay), PAYS);
+  for (const r of j.rows) {
+    near(r.hourTokens, r.pay / PRICE, `hourTokens at pay ${r.pay}`);
+    checkJsonBills(r.bills, rowsOf({ pay: r.pay }), `pay ${r.pay}`);
   }
 });
 
-t('--set given several times: each applies, two on one setup and one on another', async () => {
-  const set = { 'noskill.D': 2, 'noskill.A': 1, 'heavy.text': 22, 'skill.perSitting': 3 };
-  const j = await json(['--json', '--pay', '60', '--size', '250M', ...setArgs(set)]);
-  checkJson(j, model({ W: 250, pay: 60, set }), 'four --set');
+t('--by pay --json with --work, --away and --price: the job moves the bills, the price moves the tokens of an hour alone', async () => {
+  const j = await json(['--by', 'pay', '--json', '--work', '16', '--away', '--price', '2']);
+  near(j.price, 2, 'price');
+  assert.deepEqual(j.rows.map((r) => r.pay), PAYS);
+  for (const r of j.rows) {
+    near(r.hourTokens, r.pay / 2, `hourTokens at pay ${r.pay}`);
+    checkJsonBills(r.bills, rowsOf({ work: 16, there: false, pay: r.pay }), `pay ${r.pay}`);
+  }
 });
 
-// ---- 3. the questions ------------------------------------------------------------------------------------------------------------
+t('--by pay as text: the four setups named, a line per pay with their bills from bills, ending with the tokens of an hour', async () => {
+  const r = await runOk(['--by', 'pay']);
+  const rows = byTable(r.stdout, '--by pay');
+  assert.equal(rows.length, PAYS.length, `${PAYS.length} rows: ${JSON.stringify(rows)}`);
+  PAYS.forEach((pay, i) => {
+    const words = rows[i].trim().split(' ');
+    assert.equal(words[0], String(pay), `the row of pay ${pay} starts with the pay`);
+    assert.deepEqual(words.slice(-2), [fmtTokens(pay / PRICE), 'tokens'], `the row of pay ${pay} ends with the tokens of an hour`);
+    checkByCells(words.slice(1, -2).join(' '), rowsOf({ pay }), `pay ${pay}`);
+  });
+});
+
+t('--by work --json: one row per size of ONE_SESSION_SIZES with the bills of bills, at pay 40 or the pay given, with him there or away', async () => {
+  for (const [args, job] of [[[], {}], [['--pay', '60', '--away'], { pay: 60, there: false }]]) {
+    const j = await json(['--by', 'work', '--json', ...args]);
+    assert.deepEqual(Object.keys(j).sort(), BY_KEYS, 'the keys');
+    assert.equal(j.by, 'work');
+    near(j.price, PRICE, 'price');
+    assert.deepEqual(j.rows.map((r) => r.work), core.ONE_SESSION_SIZES);
+    for (const r of j.rows) checkJsonBills(r.bills, rowsOf({ ...job, work: r.work }), `${r.work}M ${args.join(' ')}`);
+  }
+});
+
+t('--by work as text: a line per size of ONE_SESSION_SIZES, the size in million tokens in full, with the bills of bills', async () => {
+  for (const [args, job] of [[[], {}], [['--pay', '60', '--away'], { pay: 60, there: false }]]) {
+    const r = await runOk(['--by', 'work', ...args]);
+    const rows = byTable(r.stdout, `--by work ${args.join(' ')}`);
+    assert.equal(rows.length, core.ONE_SESSION_SIZES.length, `a row per size: ${JSON.stringify(rows)}`);
+    core.ONE_SESSION_SIZES.forEach((work, i) => {
+      const [first, ...rest] = rows[i].trim().split(' ');
+      assert.equal(parseFloat(first) * (first.endsWith('B') ? 1000 : 1), work, `row ${i + 1} starts with the size ${work}M: ${rows[i]}`);
+      checkByCells(rest.join(' ').replace(/^M /, ''), rowsOf({ ...job, work }), `${work}M ${args.join(' ')}`);
+    });
+  }
+});
+
+t('--by size is gone: an argument error', async () => {
+  await checkBadCalls([[['--by', 'size'], ['size', '--by']], [['--by', 'size', '--json'], ['size', '--by']]]);
+});
+
+t('--switch in --by pay and --by work: the field "switch" holds it and the bills do not move with it', async () => {
+  for (const by of ['pay', 'work']) {
+    const plain = await json(['--by', by, '--json']);
+    const moved = await json(['--by', by, '--json', '--switch', '20']);
+    near(plain.switch, 7.5, `the default switch of --by ${by}`);
+    near(moved.switch, 20, `the switch of --by ${by}`);
+    assert.deepEqual(moved.rows, plain.rows, `the rows of --by ${by}`);
+  }
+});
+
+// ---- 8. the pay trade ------------------------------------------------------------------------------------------------------
+
+t('parts 1 and 3 at pay 40 and pay 60, word for word', async () => {
+  for (const pay of [40, 60]) checkTradeText((await runOk(['--pay', String(pay)])).stdout, trade({ pay }), `pay ${pay}`);
+});
 
 t('a question answers by its pay: at 40 USD an hour a detail is a guess, a shared choice waits until you are there and the direction interrupts; at 5 the three interrupt', async () => {
   const expected = {
@@ -488,11 +736,10 @@ t('a question answers by its pay: at 40 USD an hour a detail is a guess, a share
     300: ['guess', 'guess', 'ask-interrupt'],
   };
   for (const pay of [5, 40, 120, 300]) {
-    const m = model({ pay });
-    assert.deepEqual(m.questions.map((q) => q.answer), expected[pay], `the model's answers at pay ${pay} (a check of this test)`);
+    const m = trade({ pay });
+    assert.deepEqual(m.questions.map((q) => q.answer), expected[pay], `this file's answers at pay ${pay} (a check of this test)`);
     const j = await json(['--json', '--pay', String(pay)]);
-    checkJson(j, m, `pay ${pay}`);
-    assert.deepEqual(j.questions.map((q) => q.answer), expected[pay], `answers at pay ${pay}`);
+    checkTradeJson(j, m, `pay ${pay}`);
   }
 });
 
@@ -504,13 +751,12 @@ t('--switch 20 moves the answers: a detail interrupts at pay 2, waits at pay 5 a
     300: ['guess', 'guess', 'ask-present'],
   };
   for (const pay of [2, 5, 40, 300]) {
-    const m = model({ pay, sw: 20 });
-    assert.deepEqual(m.questions.map((q) => q.answer), expected[pay], `the model's answers at pay ${pay} and switch 20 (a check of this test)`);
+    const m = trade({ pay, sw: 20 });
+    assert.deepEqual(m.questions.map((q) => q.answer), expected[pay], `this file's answers at pay ${pay} and switch 20 (a check of this test)`);
     const j = await json(['--json', '--pay', String(pay), '--switch', '20']);
-    checkJson(j, m, `pay ${pay} switch 20`);
-    assert.deepEqual(j.questions.map((q) => q.answer), expected[pay], `answers at pay ${pay} and switch 20`);
+    checkTradeJson(j, m, `pay ${pay} switch 20`);
   }
-  assert.notDeepEqual(model({ pay: 5 }).questions.map((q) => q.answer), expected[5], 'the default switch gives another answer at pay 5 (a check of this test)');
+  assert.notDeepEqual(trade({ pay: 5 }).questions.map((q) => q.answer), expected[5], 'the default switch gives another answer at pay 5 (a check of this test)');
 });
 
 t('a question changes its answer at the break-even pay, not before: a detail and a choice (interrupt against present), and the three with --switch 20', async () => {
@@ -531,158 +777,28 @@ t('a question changes its answer at the break-even pay, not before: a detail and
       const j = await json(['--json', '--pay', String(p), ...(sw === SWITCH ? [] : ['--switch', String(sw)])]);
       assert.equal(j.questions[idx].id, id);
       assert.equal(j.questions[idx].answer, want, `${id} at pay ${p} and switch ${sw} (break-even ${pay})`);
-      near(j.questions[idx].risk, model({ pay: p, sw }).questions[idx].risk, `${id} risk at pay ${p}`);
+      near(j.questions[idx].risk, trade({ pay: p, sw }).questions[idx].risk, `${id} risk at pay ${p}`);
     }
   }
 });
 
-t('a question does not change with the size of the job or with a setup: its risk is the same at 1M, 1B and under --set', async () => {
-  const base = await json(['--json', '--pay', '50']);
-  const small = await json(['--json', '--pay', '50', '--size', '1M', '--set', 'noskill.D=5', '--set', 'skill.A=1']);
-  const m = model({ pay: 50 });
-  checkJson(base, m, 'pay 50');
-  assert.deepEqual(small.questions, base.questions, 'the questions at 1M under --set are those of 1B');
-  near(small.answer.present, m.answer.present, 'answer.present at 1M');
+t('--price replaces the price of the pay trade: the hour of the user in tokens and the risk of a question follow it', async () => {
+  for (const price of [2, 0.25]) {
+    const j = await json(['--json', '--pay', '40', '--price', String(price)]);
+    checkTradeJson(j, trade({ pay: 40, price }), `price ${price}`);
+    near(j.hour.tokens, 40 / price, 'tokens of an hour = pay / price');
+  }
+  assert.ok(Math.abs(trade({ price: 2 }).questions[2].risk / trade().questions[2].risk - 1) > 0.1, 'the price moves the risk (a check of this test)');
 });
 
-t('the answer block: what an answer costs when the user is there and when it interrupts him, in USD and in tokens', async () => {
+t('the answer block: what an answer costs when the user is there and when it interrupts him, in USD and in tokens, at 0 to 120 minutes of a switch', async () => {
   const j = await json(['--json', '--pay', '75', '--price', '1.5']);
-  const m = model({ pay: 75, price: 1.5 });
-  near(j.answer.present, m.answer.present, 'answer.present');
-  near(j.answer.interrupt, m.answer.interrupt, 'answer.interrupt');
-  near(j.answer.presentTokens, m.answer.present / 1.5, 'answer.presentTokens');
-  near(j.answer.interruptTokens, m.answer.interrupt / 1.5, 'answer.interruptTokens');
-});
-
-// ---- 4. --by -----------------------------------------------------------------------------------------------------------------
-
-const PAYS = [30, 40, 50, 60, 70, 80, 90, 100];
-const SIZES = [1, 10, 100, 1000, 10000, 100000, 1000000];
-const SIZE_LABELS = { 1: ['1M', '1.0M'], 10: ['10M'], 100: ['100M'], 1000: ['1B', '1.0B'], 10000: ['10B'], 100000: ['100B'], 1000000: ['1000B'] };
-
-t('--by pay --json: one row per pay from 30 to 100, the hour of the user in tokens, the four bills; the default size is 1B', async () => {
-  const j = await json(['--by', 'pay', '--json']);
-  assert.equal(j.by, 'pay');
-  near(j.size, 1000, 'size');
-  near(j.price, PRICE, 'price');
-  assert.deepEqual(j.rows.map((r) => r.pay), PAYS);
-  for (const r of j.rows) {
-    near(r.hourTokens, r.pay / PRICE, `hourTokens at pay ${r.pay}`);
-    checkBills(r.bills, model({ W: 1000, pay: r.pay }), `pay ${r.pay}`);
+  checkTradeJson(j, trade({ pay: 75, price: 1.5 }), 'pay 75 price 1.5');
+  for (const sw of [0, 7.5, 10, 20, 120]) {
+    const k = await json(['--json', '--pay', '60', '--switch', String(sw)]);
+    checkTradeJson(k, trade({ pay: 60, sw }), `switch ${sw}`);
+    near(k.answer.interrupt - k.answer.present, sw * 60 / 60, `interrupt less present at switch ${sw}`);
   }
-});
-
-t('--by pay --json with --size, --price and --set: the three move the rows', async () => {
-  const set = { 'noskill.D': 2 };
-  const j = await json(['--by', 'pay', '--json', '--size', '50M', '--price', '2', ...setArgs(set)]);
-  near(j.size, 50, 'size');
-  near(j.price, 2, 'price');
-  for (const r of j.rows) {
-    near(r.hourTokens, r.pay / 2, `hourTokens at pay ${r.pay}`);
-    checkBills(r.bills, model({ W: 50, pay: r.pay, price: 2, set }), `pay ${r.pay}`);
-  }
-});
-
-t('--by size --json: one row per size from 1M to 1000B at the given pay, 40 when no pay is given', async () => {
-  const j = await json(['--by', 'size', '--json']);
-  assert.equal(j.by, 'size');
-  near(j.pay, 40, 'pay');
-  near(j.price, PRICE, 'price');
-  assert.deepEqual(j.rows.map((r) => r.size), SIZES);
-  for (const r of j.rows) checkBills(r.bills, model({ W: r.size, pay: 40 }), `size ${r.size}`);
-  const j60 = await json(['--by', 'size', '--json', '--pay', '60', '--price', '1.2']);
-  near(j60.pay, 60, 'pay');
-  near(j60.price, 1.2, 'price');
-  for (const r of j60.rows) checkBills(r.bills, model({ W: r.size, pay: 60, price: 1.2 }), `size ${r.size} pay 60`);
-});
-
-/** The lines of a --by table: title, header and rows, with the tokens of the pay rows. */
-function byTable(stdout) {
-  const lines = nonblank(stdout);
-  return { title: lines[0], header: lines[1], rows: lines.slice(2), count: lines.length };
-}
-/** A row holds `parts` as whole words, in order, after its first word. */
-function holdsInOrder(row, parts, what) {
-  const words = row.split(/[\s()]+/).filter(Boolean);
-  let at = 1;
-  for (const p of parts) {
-    const found = words.indexOf(p, at);
-    assert.ok(found >= 0, `${what}: "${p}" is not in the row after "${words.slice(0, at).join(' ')}": ${row}`);
-    at = found + 1;
-  }
-  return words;
-}
-function checkByHeader(header) {
-  let at = -1;
-  for (const name of SETUP_NAMES) {
-    const found = header.indexOf(name, at + 1);
-    assert.ok(found > at, `the header names ${name} after the one before: ${header}`);
-    at = found;
-  }
-}
-
-t('--by pay as text: a title line, a header line with the four setups, and a line per pay with the bills, each with its ratio, and the tokens of an hour', async () => {
-  const r = await runOk(['--by', 'pay']);
-  const table = byTable(r.stdout);
-  assert.equal(table.count, 2 + PAYS.length, `one title line, one header line and ${PAYS.length} rows: ${JSON.stringify(nonblank(r.stdout))}`);
-  checkByHeader(table.header);
-  PAYS.forEach((pay, i) => {
-    const m = model({ W: 1000, pay });
-    // the text of --by pay holds the ratio beside a bill (`1,553 x1.15`)
-    const words = holdsInOrder(table.rows[i], SETUP_IDS.flatMap((id) => [fmtUsd(m.setups[id].bill), `x${m.setups[id].ratio.toFixed(2)}`]), `pay ${pay} bills, each with its ratio`);
-    assert.equal(words[0], String(pay), `the row of pay ${pay} starts with the pay`);
-    // the row ends with the tokens of an hour by the token rule and then the word `tokens` (`42M tokens`)
-    assert.deepEqual(words.slice(-2), [fmtTokens(pay / PRICE), 'tokens'], `the row of pay ${pay} ends with the tokens of an hour and the word tokens`);
-  });
-});
-
-t('--by size as text: a title line, a header line, and a line per size from 1M to 1000B with the bills at the given pay', async () => {
-  const r = await runOk(['--by', 'size', '--pay', '60']);
-  const table = byTable(r.stdout);
-  assert.equal(table.count, 2 + SIZES.length, `one title line, one header line and ${SIZES.length} rows: ${JSON.stringify(nonblank(r.stdout))}`);
-  checkByHeader(table.header);
-  SIZES.forEach((W, i) => {
-    const m = model({ W, pay: 60 });
-    const words = holdsInOrder(table.rows[i], SETUP_IDS.map((id) => fmtUsd(m.setups[id].bill)), `size ${W} bills`);
-    assert.ok(SIZE_LABELS[W].includes(words[0]), `the row of size ${W} starts with its size, one of ${SIZE_LABELS[W].join(' ')}: ${table.rows[i]}`);
-  });
-});
-
-// ---- 5. the text ------------------------------------------------------------------------------------------------------------
-
-t('text, pay 40 at 1B: every line of the text result, with its labels, its order, and its numbers by the formula', async () => {
-  const r = await runOk(['--pay', '40']);
-  assert.ok(!r.stdout.includes('Your pay, USD an hour'), 'no prompt with --pay');
-  assert.deepEqual(nonblank(r.stdout), expectedLines(model({ W: 1000, pay: 40 })));
-});
-
-t('text, pay 60 at 1B: the line of the pay, the hour of the user and the questions follow the pay', async () => {
-  const r = await runOk(['--pay', '60', '--size', '1B']);
-  assert.deepEqual(nonblank(r.stdout), expectedLines(model({ W: 1000, pay: 60 })));
-});
-
-t('text, 10M at pay 40 with --price 1.25 and --set: the title names the job size, the first line the price in three decimals, the minutes in "min"', async () => {
-  const set = { 'noskill.D': 2, 'heavy.reviewSize': 0.25 };
-  const r = await runOk(['--pay', '40', '--size', '10M', '--price', '1.25', ...setArgs(set)]);
-  const lines = nonblank(r.stdout);
-  assert.deepEqual(lines, expectedLines(model({ W: 10, pay: 40, price: 1.25, set })));
-  assert.equal(lines[0], 'The equation in USD: your pay 40 USD an hour, a token 1.250 USD per million.');
-  assert.equal(lines[3], '2. A job of 10M tokens of work, under four setups');
-});
-
-t('text, 1M: every setup has the human floor of a switch and an answer, "10 min" (7.5 + 186.6 / 64), and the redo is capped at the size of the job', async () => {
-  const r = await runOk(['--pay', '40', '--size', '1M']);
-  const lines = nonblank(r.stdout);
-  assert.deepEqual(lines, expectedLines(model({ W: 1, pay: 40 })));
-  assert.equal(fmtTime(SWITCH + 186.6 / 64), '10 min', 'this file\'s floor (a check of this test)');
-  assert.equal(lines.find((l) => l.startsWith(' Your time ') && !l.startsWith(' Your time, ')), ' Your time 10 min 10 min 10 min 10 min');
-});
-
-t('text, 1000B: the largest size prints with its B and its M of USD', async () => {
-  const r = await runOk(['--pay', '40', '--size', '1000B']);
-  const lines = nonblank(r.stdout);
-  assert.deepEqual(lines, expectedLines(model({ W: 1e6, pay: 40 })));
-  assert.ok(lines.some((l) => /^ The bill, USD [\d.]+M /.test(l)), `a bill in M of USD: ${lines.join(' / ')}`);
 });
 
 t('tokens print in M below 1000, in B with one decimal below 10000 and in B rounded from there: the hour of the user at 10, 1000 and 10000 and next to them', async () => {
@@ -707,72 +823,25 @@ t('the range of a token count is picked before the rounding: 9.96M prints 10.0M,
   }
 });
 
-/** The pay that gives the bill of `id` a target value, at the job's size and the price (the minutes and the tokens do not depend on either). */
-function payForBill(target, { W, price, id = 'skill' }) {
-  const s = model({ W, pay: 1, price }).setups[id];
-  return (target - price * s.tokens) * 60 / s.humanMinutes;
-}
-const billRow = (lines) => lines.find((l) => l.startsWith(' The bill, USD '));
-
-t('USD prints with one decimal under 10, rounded under 10000 with a comma, in k under a million and in M from there: the bill at 9.94, 10, 100, 1000, 9999, 10000 USD and a million', async () => {
-  const cases = [
-    [9.94, '9.9'], [10.00001, '10'], [99.4, '99'], [100.2, '100'], [1000.2, '1,000'], [9999.4, '9,999'],
-    [10000.4, '10k'], [999400, '999k'], [1000400, '1.00M'], [12345678, '12.35M'],
-  ];
-  for (const [target, want] of cases) {
-    const pay = payForBill(target, { W: 1, price: 1 });
-    const m = model({ W: 1, pay, price: 1 });
-    assert.equal(fmtUsd(m.setups.skill.bill), want, `this file's rule for a bill of ${target} (a check of this test)`);
-    const r = await runOk(['--pay', String(pay), '--size', '1M', '--price', '1']);
-    const lines = nonblank(r.stdout);
-    assert.equal(billRow(lines), expectedLines(m).find((l) => l.startsWith(' The bill, USD ')), `a bill of ${target} USD reads ${want}`);
-    assert.ok(billRow(lines).endsWith(` ${want}`), `the bill of this skill, ${target} USD, ends the row as ${want}: ${billRow(lines)}`);
+t('the answer\'s cost is one sentence on two lines: the first holds the answer when you are there and ends with a comma, the second begins "and " with the interrupting answer', async () => {
+  for (const [args, o] of [[['--pay', '40'], { pay: 40 }], [['--pay', '85', '--price', '1.5'], { pay: 85, price: 1.5 }]]) {
+    const r = await runOk(args);
+    const lines = r.stdout.split('\n').map(collapse);
+    const m = trade(o);
+    const first = lines.findIndex((l) => l.trim().startsWith('Your answer costs'));
+    assert.ok(first >= 0, `a line "Your answer costs ..." for ${args.join(' ')}`);
+    assert.equal(lines[first].trim(), `Your answer costs ${usd2(m.answer.present)} USD when you are there (${fmtTokens(m.answer.presentTokens)} tokens),`);
+    assert.equal(lines[first + 1].trim(), `and ${usd2(m.answer.interrupt)} USD when it interrupts you (${fmtTokens(m.answer.interruptTokens)} tokens).`, 'the next line is the second half of the sentence');
+    assert.equal(r.stdout.split('\n').filter((l) => l.includes('when it interrupts you')).length, 1, 'the interrupting answer is on one line');
   }
+  // the sample at --pay 40 that CALCULATION.md shows
+  const sample = nonblank((await runOk(['--pay', '40'])).stdout);
+  assert.ok(sample.includes(' Your answer costs 1.94 USD when you are there (2.8M tokens),'), 'the first line of the sample');
+  assert.ok(sample.includes(' and 6.94 USD when it interrupts you (10M tokens).'), 'the second line of the sample');
+  assert.ok(sample.includes(' The direction of the job or step (D) 23.11 USD (34M tokens) ask, also by an interruption'), 'the direction row of the sample');
 });
 
-t('the range of a USD amount is picked before the rounding: 9.96 prints 10.0, 99.7 prints 100, 9999.7 prints 10,000, 999700 prints 1000k', async () => {
-  for (const [target, want] of [[9.96, '10.0'], [99.7, '100'], [9999.7, '10,000'], [999700, '1000k']]) {
-    const pay = payForBill(target, { W: 1, price: 1 });
-    const m = model({ W: 1, pay, price: 1 });
-    assert.equal(fmtUsd(m.setups.skill.bill), want, `this file's rule for a bill of ${target} (a check of this test)`);
-    const r = await runOk(['--pay', String(pay), '--size', '1M', '--price', '1']);
-    assert.ok(billRow(nonblank(r.stdout)).endsWith(` ${want}`), `the bill of this skill, ${target} USD, ends the row as ${want}: ${billRow(nonblank(r.stdout))}`);
-  }
-});
-
-/** The size, in millions, at which the run of the skill is `minutes` (the run grows with the size). */
-function sizeForRun(minutes) {
-  let lo = 1;
-  let hi = 1e6;
-  for (let i = 0; i < 200; i++) {
-    const mid = (lo + hi) / 2;
-    if (model({ W: mid }).setups.skill.time < minutes) lo = mid; else hi = mid;
-  }
-  return (lo + hi) / 2;
-}
-
-t('a time prints in min under 120 minutes and in h from there: the run of the skill at 59, 119, 120 and 121 minutes and beyond', async () => {
-  const cases = [[59.4, '59 min'], [119.4, '119 min'], [119.999, '120 min'], [120.001, '2 h'], [120.4, '2 h'], [401, '7 h']];
-  for (const [minutes, want] of cases) {
-    const W = sizeForRun(minutes);
-    assert.ok(W >= 1 && W < 1e6, `a size for ${minutes} minutes (a check of this test)`);
-    const m = model({ W, pay: 40 });
-    assert.equal(fmtTime(m.setups.skill.time), want, `this file's rule for ${minutes} minutes (a check of this test)`);
-    const r = await runOk(['--pay', '40', '--size', `${W}M`]);
-    const row = nonblank(r.stdout).find((l) => l.startsWith(' The job takes '));
-    assert.equal(row, expectedLines(m).find((l) => l.startsWith(' The job takes ')), `the run at ${minutes} minutes`);
-    assert.ok(row.endsWith(` ${want}`), `the run of this skill, ${minutes} minutes, ends the row as ${want}: ${row}`);
-  }
-});
-
-t('ratios print with two decimals after an x, and this skill is x1.00', async () => {
-  const r = await runOk(['--pay', '85', '--size', '250M']);
-  const row = nonblank(r.stdout).find((l) => l.startsWith(' Against this skill '));
-  assert.match(row, /^ Against this skill x\d+\.\d\d x\d+\.\d\d x\d+\.\d\d x1\.00$/);
-  assert.equal(row, expectedLines(model({ W: 250, pay: 85 })).find((l) => l.startsWith(' Against this skill ')));
-});
-
-// ---- 6. the prompt -------------------------------------------------------------------------------------------------------------
+// ---- 9. the prompt ---------------------------------------------------------------------------------------------------------
 
 const countOf = (text, piece) => text.split(piece).length - 1;
 function afterPrompts(stdout) {
@@ -784,22 +853,17 @@ const onlyPromptsAndMessages = (before) => before.split(PROMPT).join('').split(B
 // after a pay read from a stdin that is no terminal the script prints a line end, so the result starts on a line of its own
 const ownLine = (before) => assert.ok(before.endsWith('\n'), `the result starts on a line of its own, after the prompt line: ${JSON.stringify(before.slice(-60))}`);
 
-t('the prompt, an empty line: the pay is 40', async () => {
-  const r = await runOk([], { input: '\n' });
-  assert.ok(r.stdout.startsWith(PROMPT), `stdout starts with the prompt: ${JSON.stringify(r.stdout.slice(0, 80))}`);
-  const { before, result } = afterPrompts(r.stdout);
-  assert.equal(countOf(before, PROMPT), 1, 'one prompt');
-  assert.equal(countOf(r.stdout, BAD_LINE), 0, 'no complaint on an empty line');
-  assert.ok(onlyPromptsAndMessages(before));
-  ownLine(before);
-  assert.deepEqual(nonblank(result), expectedLines(model({ W: 1000, pay: 40 })));
-});
-
-t('the prompt, the end of the input with no line: the pay is 40', async () => {
-  const r = await runOk([], { input: '' });
-  assert.ok(r.stdout.startsWith(PROMPT));
-  assert.equal(countOf(r.stdout, BAD_LINE), 0, 'no complaint at the end of the input');
-  assert.deepEqual(nonblank(afterPrompts(r.stdout).result), expectedLines(model({ W: 1000, pay: 40 })));
+t('the prompt: an empty line or the end of the input is a pay of 40', async () => {
+  for (const input of ['\n', '']) {
+    const r = await runOk([], { input });
+    assert.ok(r.stdout.startsWith(PROMPT), `stdout starts with the prompt: ${JSON.stringify(r.stdout.slice(0, 80))}`);
+    const { before, result } = afterPrompts(r.stdout);
+    assert.equal(countOf(before, PROMPT), 1, 'one prompt');
+    assert.equal(countOf(r.stdout, BAD_LINE), 0, 'no complaint');
+    assert.ok(onlyPromptsAndMessages(before));
+    if (input) ownLine(before);
+    checkTradeText(result, trade({ pay: 40 }), 'pay 40');
+  }
 });
 
 t('the prompt, a number: the pay is that number, and the second line of stdin is not read', async () => {
@@ -809,32 +873,20 @@ t('the prompt, a number: the pay is that number, and the second line of stdin is
   assert.equal(countOf(before, PROMPT), 1, 'one prompt');
   assert.ok(onlyPromptsAndMessages(before));
   ownLine(before);
-  assert.deepEqual(nonblank(result), expectedLines(model({ W: 1000, pay: 55 })));
+  checkTradeText(result, trade({ pay: 55 }), 'pay 55');
 });
 
-t('the prompt, a bad line and then a number: one complaint, the prompt again, and the number is the pay', async () => {
-  const r = await runOk([], { input: 'abc\n55\n' });
-  assert.ok(r.stdout.startsWith(PROMPT));
-  const { before, result } = afterPrompts(r.stdout);
-  assert.equal(countOf(r.stdout, BAD_LINE), 1, 'one complaint, printed on stdout');
-  assert.equal(countOf(before, PROMPT), 2, 'the prompt again');
-  assert.ok(onlyPromptsAndMessages(before), `only prompts and the complaint before the result: ${JSON.stringify(before)}`);
-  ownLine(before);
-  assert.deepEqual(nonblank(result), expectedLines(model({ W: 1000, pay: 55 })));
-});
-
-t('the prompt, two bad lines (0, then -3) and then a number: two complaints and the number is the pay', async () => {
-  const r = await runOk([], { input: '0\n-3\n70\n' });
-  const { before, result } = afterPrompts(r.stdout);
-  assert.equal(countOf(r.stdout, BAD_LINE), 2, 'two complaints');
-  assert.equal(countOf(before, PROMPT), 3, 'three prompts');
-  assert.deepEqual(nonblank(result), expectedLines(model({ W: 1000, pay: 70 })));
-});
-
-t('the prompt, a bad line and then an empty line: the pay is 40', async () => {
-  const r = await runOk([], { input: 'xyz\n\n' });
-  assert.equal(countOf(r.stdout, BAD_LINE), 1, 'one complaint');
-  assert.deepEqual(nonblank(afterPrompts(r.stdout).result), expectedLines(model({ W: 1000, pay: 40 })));
+t('the prompt, bad lines and then a pay: a complaint for each bad line, the prompt again, and the good line is the pay', async () => {
+  for (const [input, complaints, pay] of [['abc\n55\n', 1, 55], ['0\n-3\n70\n', 2, 70], ['xyz\n\n', 1, 40]]) {
+    const r = await runOk([], { input });
+    assert.ok(r.stdout.startsWith(PROMPT));
+    const { before, result } = afterPrompts(r.stdout);
+    assert.equal(countOf(r.stdout, BAD_LINE), complaints, `${complaints} complaints for ${JSON.stringify(input)}`);
+    assert.equal(countOf(before, PROMPT), complaints + 1, 'the prompt again');
+    assert.ok(onlyPromptsAndMessages(before), `only prompts and the complaint before the result: ${JSON.stringify(before)}`);
+    ownLine(before);
+    checkTradeText(result, trade({ pay }), `pay ${pay}`);
+  }
 });
 
 t('the prompt, three bad lines: the third prints the complaint too, then one line on stderr and exit 2; there is no result, and a good line after them is not read', async () => {
@@ -849,113 +901,94 @@ t('the prompt, three bad lines: the third prints the complaint too, then one lin
 });
 
 t('--pay, --json, --by and --numbers print no prompt and do not read stdin (the stdin stays open and the run ends)', async () => {
-  for (const args of [['--pay', '40'], ['--json'], ['--by', 'pay'], ['--by', 'size', '--json'], ['--numbers']]) {
+  for (const args of [['--pay', '40'], ['--json'], ['--by', 'pay'], ['--by', 'pay', '--json'], ['--numbers']]) {
     const r = await runOk(args);
     assert.equal(r.stdout.includes('Your pay, USD an hour'), false, `no prompt for ${args.join(' ')}`);
   }
 });
 
-// ---- 7. the argument errors ----------------------------------------------------------------------------------------------------
-
-const BAD_CALLS = [
-  [['--frobnicate'], ['--frobnicate']],
-  [['--pay', '40', '--frobnicate'], ['--frobnicate']],
-  [['--pay'], ['--pay']],
-  [['--pay', '0'], ['--pay', '0']],
-  [['--pay', '-5'], ['--pay', '-5']],
-  [['--pay', 'abc'], ['--pay', 'abc']],
-  [['--json', '--pay', '0'], ['--pay', '0']],
-  [['--size'], ['--size']],
-  [['--pay', '40', '--size', '0.9M'], ['--size', '0.9M']],
-  [['--pay', '40', '--size', '1001B'], ['--size', '1001B']],
-  [['--pay', '40', '--size', '5'], ['--size', '5']],
-  [['--pay', '40', '--size', '50K'], ['--size', '50K']],
-  [['--pay', '40', '--size', 'abc'], ['--size', 'abc']],
-  [['--pay', '40', '--price'], ['--price']],
-  [['--pay', '40', '--price', '0'], ['--price', '0']],
-  [['--pay', '40', '--price', '-1'], ['--price', '-1']],
-  [['--pay', '40', '--price', 'abc'], ['--price', 'abc']],
-  [['--pay', '40', '--switch'], ['--switch']],
-  [['--pay', '40', '--switch', '-1'], ['--switch', '-1']],
-  [['--pay', '40', '--switch', '121'], ['--switch', '121']],
-  [['--pay', '40', '--switch', 'abc'], ['--switch', 'abc']],
-  [['--json', '--switch', '200'], ['--switch', '200']],
-  [['--numbers', '--switch', '-0.5'], ['--switch', '-0.5']],
-  [['--by', 'pay', '--switch', 'abc'], ['--switch', 'abc']],
-  [['--pay', '40', '--set'], ['--set']],
-  [['--pay', '40', '--set', 'noskill.D'], ['noskill.D', '--set']],
-  [['--pay', '40', '--set', 'noskill.D='], ['noskill.D=', '--set']],
-  [['--pay', '40', '--set', 'nosuchsetup.D=1'], ['nosuchsetup']],
-  [['--pay', '40', '--set', 'noskill.nosuchfactor=1'], ['nosuchfactor']],
-  [['--pay', '40', '--set', 'heavy.reviewsize=1'], ['reviewsize']],
-  [['--pay', '40', '--set', 'noskill.D=-1'], ['noskill.D=-1', '-1', '--set']],
-  [['--pay', '40', '--set', 'noskill.D=abc'], ['noskill.D=abc', 'abc', '--set']],
-  [['--by'], ['--by']],
-  [['--by', 'hour'], ['hour', '--by']],
-  [['--check'], ['--check']],
-  [['--update'], ['--update']],
-  [['--numbers', '--json'], ['--numbers', '--json']], // --numbers with --json or --by is exit 2
-  [['--numbers', '--by', 'pay'], ['--numbers', '--by']],
-];
+// ---- 10. the argument errors and the edges ----------------------------------------------------------------------------------
 
 t('an argument error: exit 2, one line on stderr that names the fault, and nothing on stdout', async () => {
-  for (const [args, names] of BAD_CALLS) {
-    const r = await run(args);
-    assert.ok(!r.timedOut, `the run did not end (a prompt, or a read of stdin?): ${shown(r)}`);
-    assert.equal(r.status, 2, `exit 2 for ${args.join(' ')}: ${shown(r)}`);
-    assert.equal(r.stdout, '', `nothing on stdout for ${args.join(' ')}: ${shown(r)}`);
-    const lines = r.stderr.split('\n').filter((l) => l.trim() !== '');
-    assert.equal(lines.length, 1, `one line on stderr for ${args.join(' ')}: ${JSON.stringify(r.stderr)}`);
-    assert.ok(names.some((n) => r.stderr.includes(n)), `the line names the fault (one of ${names.join(' | ')}) for ${args.join(' ')}: ${JSON.stringify(r.stderr)}`);
-    assertAscii(r.stderrBuf, `stderr of ${args.join(' ')}`);
+  await checkBadCalls([
+    [['--frobnicate'], ['--frobnicate']],
+    [['--pay', '40', '--frobnicate'], ['--frobnicate']],
+    [['--pay'], ['--pay']],
+    [['--pay', '0'], ['--pay', '0']],
+    [['--pay', '-5'], ['--pay', '-5']],
+    [['--pay', 'abc'], ['--pay', 'abc']],
+    [['--json', '--pay', '0'], ['--pay', '0']],
+    [['--pay', '40', '--price'], ['--price']],
+    [['--pay', '40', '--price', '0'], ['--price', '0']],
+    [['--pay', '40', '--price', '-1'], ['--price', '-1']],
+    [['--pay', '40', '--price', 'abc'], ['--price', 'abc']],
+    [['--pay', '40', '--switch'], ['--switch']],
+    [['--pay', '40', '--switch', '-1'], ['--switch', '-1']],
+    [['--pay', '40', '--switch', '121'], ['--switch', '121']],
+    [['--pay', '40', '--switch', 'abc'], ['--switch', 'abc']],
+    [['--json', '--switch', '200'], ['--switch', '200']],
+    [['--numbers', '--switch', '-0.5'], ['--switch', '-0.5']],
+    [['--by', 'pay', '--switch', 'abc'], ['--switch', 'abc']],
+    [['--by'], ['--by']],
+    [['--by', 'hour'], ['hour', '--by']],
+    [['--check'], ['--check']],
+    [['--update'], ['--update']],
+    [['--numbers', '--json'], ['--numbers', '--json']], // --numbers with --json or --by is exit 2
+    [['--numbers', '--by', 'pay'], ['--numbers', '--by']],
+  ]);
+});
+
+t('the edges of a range are taken: --pay 0.5, --price 0.001, --switch 0, 0.5, 60 and 120', async () => {
+  for (const args of [['--pay', '0.5'], ['--price', '0.001'], ['--switch', '0'], ['--switch', '0.5'], ['--switch', '60'], ['--switch', '120']]) {
+    const j = await json(['--json', '--pay', '40', ...args]);
+    if (args[0] === '--switch') near(j.switch, Number(args[1]), `--switch ${args[1]} is taken as given`);
   }
 });
 
-t('the edges of a range are taken: --size 1M and 1000B, --pay 0.5, --price 0.001, --switch 0 and 120, --set to 0', async () => {
-  for (const args of [['--size', '1M'], ['--size', '1000B'], ['--pay', '0.5'], ['--price', '0.001'], ['--switch', '0'], ['--switch', '120'], ['--set', 'noskill.D=0'], ['--set', 'skill.reviews=0']]) {
-    const r = await runOk(['--json', '--pay', '40', ...args]);
-    JSON.parse(r.stdout);
-  }
-});
+// ---- 11. ASCII, line ends and the width of a line -----------------------------------------------------------------------------
 
-t('--switch takes a number from 0 to 120: 0, 0.5, 7.5, 60 and 120 are taken as given; -1, -0.5, 120.5, 121 and a word are exit 2 with one line on stderr and nothing on stdout', async () => {
-  for (const sw of [0, 0.5, 7.5, 60, 120]) {
-    const j = await json(['--json', '--pay', '40', '--switch', String(sw)]);
-    near(j.switch, sw, `--switch ${sw} is taken as given`);
-  }
-  for (const bad of ['-1', '-0.5', '120.5', '121', 'abc']) {
-    const r = await run(['--json', '--pay', '40', '--switch', bad]);
-    assert.ok(!r.timedOut, `the run did not end: ${shown(r)}`);
-    assert.equal(r.status, 2, `exit 2 for --switch ${bad}: ${shown(r)}`);
-    assert.equal(r.stdout, '', `nothing on stdout for --switch ${bad}: ${shown(r)}`);
-    const lines = r.stderr.split('\n').filter((l) => l.trim() !== '');
-    assert.equal(lines.length, 1, `one line on stderr for --switch ${bad}: ${JSON.stringify(r.stderr)}`);
-    assert.ok(r.stderr.includes('--switch') || r.stderr.includes(bad), `the line names the fault, --switch or ${bad}: ${JSON.stringify(r.stderr)}`);
-  }
-  const missing = await run(['--json', '--pay', '40', '--switch']);
-  assert.equal(missing.status, 2, `exit 2 for --switch with no value: ${shown(missing)}`);
-  assert.equal(missing.stdout, '', 'nothing on stdout');
-});
-
-// ---- 8. ASCII and line ends ------------------------------------------------------------------------------------------------------
-
-t('no byte above 127 and no CR in what is printed: text, --by in both forms, --json, --numbers, --help and the prompt run', async () => {
-  const calls = [
-    { args: ['--pay', '40'] }, { args: ['--pay', '75', '--size', '2.5B', '--price', '1.1'] }, { args: ['--by', 'pay'] }, { args: ['--by', 'size'] },
-    { args: ['--json'] }, { args: ['--by', 'pay', '--json'] }, { args: ['--numbers'] }, { args: ['--help'] }, { args: [], input: 'abc\n55\n' },
-    { args: ['--pay', '40', '--switch', '20'] }, { args: ['--by', 'pay', '--switch', '7.5'] }, { args: ['--numbers', '--switch', '7'] },
-  ];
+async function checkAscii(calls) {
   for (const { args, input } of calls) {
     const r = await runOk(args, { input });
     assert.ok(r.stdout.length > 20, `${args.join(' ') || '(prompt)'} prints its output: ${shown(r)}`);
     assertAscii(r.stdoutBuf, `stdout of ${args.join(' ') || '(prompt)'}`);
     assertAscii(r.stderrBuf, `stderr of ${args.join(' ') || '(prompt)'}`);
   }
-  const r = await runOk(['--pay', '40']);
-  assert.ok(r.stdout.includes('x1.15') || /x\d\.\d\d/.test(r.stdout), 'a ratio is written with the letter x');
+}
+
+t('no byte above 127 and no CR in what is printed: text, --by pay, --json, --numbers, --help and the prompt run', async () => {
+  await checkAscii([
+    { args: ['--pay', '40'] }, { args: ['--pay', '75', '--price', '1.1'] }, { args: ['--by', 'pay'] }, { args: ['--json'] },
+    { args: ['--by', 'pay', '--json'] }, { args: ['--numbers'] }, { args: ['--help'] }, { args: [], input: 'abc\n55\n' },
+    { args: ['--pay', '40', '--switch', '20'] }, { args: ['--numbers', '--switch', '7'] },
+  ]);
 });
 
-// ---- 9. --numbers ------------------------------------------------------------------------------------------------------------
+t('no byte above 127 and no CR with --work, --away, --off and --by work', async () => {
+  await checkAscii([
+    { args: ['--pay', '40', '--work', '16', '--away'] }, { args: ['--pay', '40', '--off', '1,2,3,4,5'] }, { args: ['--pay', '40', '--work', '0.1'] },
+    { args: ['--by', 'work'] }, { args: ['--by', 'work', '--json'] }, { args: ['--json', '--off', '2'] },
+  ]);
+});
+
+const longLines = (stdout) => stdout.split('\n').filter((l) => l.length > 96).map((l) => `${l.length}: ${l}`);
+
+t('the width of a line: no line of the result at --pay 40 or of --by pay is longer than 96 characters', async () => {
+  for (const args of [['--pay', '40'], ['--by', 'pay']]) {
+    const r = await runOk(args);
+    assert.deepEqual(longLines(r.stdout), [], `lines over 96 characters for ${args.join(' ')}`);
+    assert.ok(r.stdout.split('\n').some((l) => l.length > 60), 'the result has long lines (a check of this test: it is a table, not a list)');
+  }
+});
+
+t('the width of a line: no line of --by work or of a job with no figure is longer than 96 characters', async () => {
+  for (const args of [['--by', 'work'], ['--by', 'work', '--pay', '60', '--away'], ['--pay', '40', '--work', '0.1']]) {
+    const r = await runOk(args);
+    assert.deepEqual(longLines(r.stdout), [], `lines over 96 characters for ${args.join(' ')}`);
+  }
+});
+
+// ---- 12. --numbers ----------------------------------------------------------------------------------------------------------
 
 /** The Markdown tables of a text: each a list of rows of trimmed cells; the header and the separator row are told apart. */
 function tablesOf(text) {
@@ -973,357 +1006,116 @@ function tablesOf(text) {
     return { header: rows[0], rows: rows.slice(2) };
   });
 }
-const factorRow = (name, scale, slack) => ({ name, scale, slack, values: [name, ...SETUP_IDS.map((id) => DEFAULTS[id][name] * scale)] });
-const SETUP_FACTOR_ROWS = [
-  factorRow('reviews', 1, 0.006), factorRow('text', 1, 0), factorRow('again', 100, 0.06), factorRow('plan', 100, 0.06), factorRow('context', 1, 0.6), factorRow('full', 1, 0.6),
-  factorRow('compactions', 1, 0.006), factorRow('drift', 1, 0.0006), factorRow('atOnce', 1, 0.006), factorRow('sonnet', 100, 0.06),
-  factorRow('A', 1, 0.006), factorRow('B', 1, 0.006), factorRow('C', 1, 0.006), factorRow('D', 1, 0.006), factorRow('errs', 1, 0.006),
-  factorRow('interactions', 1, 0.006), factorRow('steering', 1, 0.006), factorRow('questions', 1, 0.006), factorRow('perSitting', 1, 0.006),
-];
-/** A row of the setups table whose four setup cells read as `want`, to the slack of their printing. */
-function findFactorRow(table, want, slack) {
-  return table.rows.find((cells) => want.every((w, i) => {
-    const v = parseFloat(cells[i + 1]);
-    return Number.isFinite(v) && Math.abs(v - w) <= slack + 1e-12;
-  }));
+const allRows = (tables) => tables.flatMap((x) => x.rows);
+const SWITCH_ROW = 'A switch of context of the human';
+/** The `src` of each cell of the columns, as the function exports them. */
+function sourcesOf(value, found = new Set()) {
+  if (value && typeof value === 'object') {
+    if (typeof value.src === 'string') found.add(value.src);
+    for (const v of Object.values(value)) sourcesOf(v, found);
+  }
+  return found;
 }
 
-t('--numbers prints three Markdown tables, the first two with a reason in each row and the third with 5 columns (a name and the four setups, no reason column), and needs no pay', async () => {
+t('--numbers prints Markdown tables with no empty cell, under the title "What the work is made of", with a reason in each measured row, and needs no pay', async () => {
   const r = await runOk(['--numbers']);
   assert.equal(r.stdout.includes('Your pay, USD an hour'), false, 'no prompt');
+  const lines = r.stdout.split('\n');
+  assert.ok(lines.some((l) => l.replace(/\*/g, '').trim() === 'What the work is made of'), 'the title of the measured rows');
   const tables = tablesOf(r.stdout);
-  assert.equal(tables.length, 3, `three tables, got ${tables.length}`);
-  assert.equal(tables[0].header.length, 3, 'the first table has a name, a value and a reason');
-  assert.equal(tables[1].header.length, 3, 'the guesses table has a name, a value and why this value');
-  assert.equal(tables[2].header.length, 5, `the setups table has 5 columns: a name and the four setups, got ${JSON.stringify(tables[2].header)}`);
-  assert.deepEqual(tables[2].header.slice(1), SETUP_NAMES, 'the setups table names the four setups, and no sixth column follows them');
+  assert.deepEqual(tables[0]?.header, ['Number', 'Value', 'Why it has this size']);
   for (const [i, tb] of tables.entries()) {
-    assert.ok(tb.rows.length >= 1, `table ${i + 1} has rows`);
     for (const cells of tb.rows) {
       assert.equal(cells.length, tb.header.length, `a row of table ${i + 1} has the cells of its header: ${JSON.stringify(cells)}`);
-      assert.ok(cells.every((c) => c !== ''), `no empty cell (a name, a value and, in the first two tables, a reason) in table ${i + 1}: ${JSON.stringify(cells)}`);
+      assert.ok(cells.every((c) => c !== ''), `no empty cell in table ${i + 1}: ${JSON.stringify(cells)}`);
     }
   }
 });
 
-t('--numbers words: the titles What the work is made of, Guesses and The four setups, and the third header of the first table, Why it has this size', async () => {
+t('--numbers keeps the numbers of the pay trade: the three model prices and the switch of context', async () => {
   const r = await runOk(['--numbers']);
-  const lines = r.stdout.split('\n');
-  // --numbers prints a title in bold as a line of its own; a title with or without the stars is taken
-  const at = ['What the work is made of', 'Guesses', 'The four setups'].map((title) => lines.findIndex((l) => l.replace(/\*/g, '').trim() === title));
-  assert.ok(at.every((i) => i >= 0) && at[0] < at[1] && at[1] < at[2], `the three titles, as lines of their own and in this order: ${JSON.stringify(at)}`);
-  assert.equal(r.stdout.includes('Measured on that job'), false, 'the first table is no longer titled "Measured on that job"');
-  const tables = tablesOf(r.stdout);
-  assert.deepEqual(tables[0].header, ['Number', 'Value', 'Why it has this size']);
-  assert.deepEqual(tables[1].header, ['Number', 'Value', 'Why this value']);
-  assert.deepEqual(tables[2].header[0], 'Number');
-  const firstTableLine = lines.findIndex((l) => l.startsWith('|'));
-  assert.ok(firstTableLine > at[0] && firstTableLine < at[1], 'the first table stands under its title and before the Guesses');
+  for (const price of [/0\.574/, /1\.854/, /0\.276/]) assert.match(r.stdout, price);
+  const row = allRows(tablesOf(r.stdout)).find((c) => c[0] === SWITCH_ROW);
+  assert.ok(row, `a row "${SWITCH_ROW}"`);
+  assert.equal(parseFloat(row[1]), 7.5, `the default value is 7.5 minutes: ${row[1]}`);
 });
 
-t('--numbers: under the table of the four setups a list "- **<row name>:** <reason>" holds a non-empty reason for each of its 19 rows that has one, in the table\'s order', async () => {
+t('--numbers holds no row of the old count: no factors of its four setups, and no bill of "No skill" in a reason', async () => {
   const r = await runOk(['--numbers']);
-  const lines = r.stdout.split('\n');
-  const setups = tablesOf(r.stdout)[2];
-  assert.equal(setups.rows.length, 20, `the table of the four setups has 20 rows (the one that says what a setup is, and 19 numbers): ${JSON.stringify(setups.rows.map((c) => c[0]))}`);
-  const lastTableLine = lines.map((l, i) => (l.startsWith('|') ? i : -1)).filter((i) => i >= 0).pop();
-  const items = lines.slice(lastTableLine + 1).filter((l) => l.startsWith('- '));
-  const parsed = items.map((l) => /^- \*\*(.+?):\*\* (.*)$/.exec(l));
-  assert.ok(parsed.every((m) => m), `every list line reads "- **<name>:** <reason>": ${JSON.stringify(items.filter((l, i) => !parsed[i]))}`);
-  assert.equal(parsed.length, 19, `a list line per row that has a reason, 19: ${JSON.stringify(items.map((l) => l.slice(0, 40)))}`);
-  assert.deepEqual(parsed.map((m) => m[1]), setups.rows.slice(1).map((c) => c[0]), 'the list names the rows of the table after its first row, in the table\'s order');
-  for (const m of parsed) assert.ok(m[2].trim() !== '', `a reason for "${m[1]}"`);
+  const old = ['Reviews per piece of work', 'Tokens done again per compaction', 'D found late, in 212 agent sessions', 'Messages per sitting'];
+  assert.deepEqual(allRows(tablesOf(r.stdout)).filter((c) => old.includes(c[0])).map((c) => c[0]), []);
+  assert.doesNotMatch(r.stdout, /the bill of "No skill"/);
 });
 
-t('--numbers prints the values the script computes with: the setups table holds each setup\'s values, and the job\'s measured values are there', async () => {
+t('--numbers holds the sources of the function\'s cells: a line of a file, as file.md:40, and the src of each cell of the columns', async () => {
   const r = await runOk(['--numbers']);
-  const setups = tablesOf(r.stdout)[2];
-  for (const f of SETUP_FACTOR_ROWS) {
-    assert.ok(findFactorRow(setups, f.values.slice(1), f.slack), `a row of the setups table holds ${f.name}: ${f.values.slice(1).join(', ')}; rows: ${JSON.stringify(setups.rows.map((c) => c.slice(0, 5)))}`);
-  }
-  for (const piece of ['10.1M', '20.4', '7.53', '32.9', '87.2%']) assert.ok(r.stdout.includes(piece), `the measured value ${piece} is in the tables`);
-  assert.match(r.stdout, /0\.574/, 'the price of Opus');
-  assert.match(r.stdout, /1\.854/, 'the price of Fable');
-  assert.match(r.stdout, /0\.276/, 'the price of Sonnet');
+  assert.match(r.stdout, /[\w-]+\.(md|mjs):\d+/);
+  for (const src of sourcesOf(core.COLUMNS)) assert.ok(r.stdout.includes(src), `the source ${src} of a column's cell`);
 });
 
-t('--numbers follows --set: the value in the setups table is the one the script computes with', async () => {
-  const set = { 'noskill.D': 7.5, 'light.A': 9, 'heavy.perSitting': 3, 'skill.C': 6 };
-  const r = await runOk(['--numbers', ...setArgs(set)]);
-  const setups = tablesOf(r.stdout)[2];
-  const row = (name, mod) => {
-    const f = SETUP_FACTOR_ROWS.find((x) => x.name === name);
-    const want = f.values.slice(1);
-    return [want, mod(want)];
-  };
-  const checks = [
-    row('D', (w) => [7.5, w[1], w[2], w[3]]),
-    row('A', (w) => [w[0], 9, w[2], w[3]]),
-    row('perSitting', (w) => [w[0], w[1], 3, w[3]]),
-    row('C', (w) => [w[0], w[1], w[2], 6]),
-  ];
-  for (const [old, now] of checks) {
-    assert.ok(findFactorRow(setups, now, 0.006), `the setups table holds the set value: ${now.join(', ')}`);
-    assert.equal(findFactorRow(setups, old, 0.006), undefined, `the setups table no longer holds the default row ${old.join(', ')}`);
-  }
-  // a --set shows in the table of the four setups, and the two other tables do not move with it
-  const base = tablesOf((await runOk(['--numbers'])).stdout);
-  const now = tablesOf(r.stdout);
-  assert.deepEqual(now[0], base[0], 'the measured table does not move with --set');
-  assert.deepEqual(now[1], base[1], 'the guesses table does not move with --set');
-});
-
-t('--numbers is the same with --pay or without it (it needs no pay), and goes with --size, --price and --set', async () => {
+t('--numbers is the same with --pay or without it; with --price it holds the same tables and one more paragraph', async () => {
   const a = await runOk(['--numbers']);
   const b = await runOk(['--numbers', '--pay', '70']);
   assert.equal(a.stdout, b.stdout);
-  const c = await runOk(['--numbers', '--size', '10M', '--price', '2']);
-  const tablesC = tablesOf(c.stdout);
-  assert.equal(tablesC.length, 3, 'three tables with --price');
-  assert.deepEqual(tablesC, tablesOf(a.stdout), 'the tables are the same with --price (--price adds one paragraph that names the price in use)');
+  const c = await runOk(['--numbers', '--price', '2']);
+  assert.deepEqual(tablesOf(c.stdout), tablesOf(a.stdout), 'the tables are the same with --price');
   assert.ok(c.stdout.length > a.stdout.length, 'with --price the output holds one more paragraph');
 });
 
-// ---- 10. --help ----------------------------------------------------------------------------------------------------------------
+t('--numbers --switch <n>: the row "A switch of context of the human" shows the value given, and the other rows stand', async () => {
+  const base = allRows(tablesOf((await runOk(['--numbers'])).stdout));
+  for (const sw of [7, 7.5, 0, 120]) {
+    const now = allRows(tablesOf((await runOk(['--numbers', '--switch', String(sw)])).stdout));
+    const row = now.find((c) => c[0] === SWITCH_ROW);
+    assert.ok(row, `the row "${SWITCH_ROW}" at --switch ${sw}`);
+    assert.equal(parseFloat(row[1]), sw, `the row shows ${sw}: ${row[1]}`);
+    assert.match(row[1], /minute/, 'the value is in minutes');
+    assert.deepEqual(now.filter((c) => c[0] !== SWITCH_ROW).map((c) => c.slice(0, 2)), base.filter((c) => c[0] !== SWITCH_ROW).map((c) => c.slice(0, 2)), 'the other rows stand');
+  }
+});
+
+// ---- 13. --help --------------------------------------------------------------------------------------------------------------
 
 t('--help prints the usage with every flag and exits 0', async () => {
   const r = await runOk(['--help']);
   const out = r.stdout + r.stderr;
-  for (const flag of ['--pay', '--size', '--price', '--switch', '--set', '--by', '--json', '--numbers', '--check', '--update', '--help']) {
+  for (const flag of ['--pay', '--work', '--away', '--off', '--price', '--switch', '--by', '--json', '--numbers', '--check', '--update', '--help']) {
     assert.ok(out.includes(flag), `the usage names ${flag}: ${JSON.stringify(out.slice(0, 300))}`);
   }
   assert.equal(out.includes('Your pay, USD an hour'), false, 'no prompt');
   assert.match(out, /how a number was picked/i, 'the usage points to how a number was picked');
 });
 
-// ---- 10b. --switch, the width of a line, the answer on two lines ---------------------------------------------------------------------
+// ---- 14. CALCULATION.md -------------------------------------------------------------------------------------------------------
 
-t('--switch: the default is 7.5 minutes, in the JSON of the result and in the two forms of --by', async () => {
-  const plain = await json(['--json']);
-  near(plain.switch, 7.5, 'the switch of the result');
-  const byPay = await json(['--by', 'pay', '--json']);
-  near(byPay.switch, 7.5, 'the switch of --by pay');
-  const bySize = await json(['--by', 'size', '--json']);
-  near(bySize.switch, 7.5, 'the switch of --by size');
-  assert.ok(Object.keys(plain).includes('switch') && Object.keys(byPay).includes('switch') && Object.keys(bySize).includes('switch'), 'the field is named "switch"');
-});
-
-t('--switch <n>: the human\'s time and the cost of an interrupting answer follow the formula, at 0, 7.5, 10, 20 and 120 minutes and at 1M, 10M and 1B', async () => {
-  const pay = 60;
-  for (const sw of [0, 7.5, 10, 20, 120]) {
-    for (const W of [1, 10, 1000]) {
-      const j = await json(['--json', '--pay', String(pay), '--size', W === 1000 ? '1B' : `${W}M`, '--switch', String(sw)]);
-      const m = model({ W, pay, sw });
-      checkJson(j, m, `switch ${sw} at ${W}M`);
-      near(j.switch, sw, `the switch echoed for ${sw}`);
-      // an answer that interrupts costs a switch more than one that does not: sw minutes of the user's pay
-      near(j.answer.interrupt - j.answer.present, sw * pay / 60, `interrupt less present at switch ${sw}`);
-      if (W === 1) for (const id of ['heavy', 'skill']) near(j.setups[id].humanMinutes, sw + 186.6 / 64, `${id} humanMinutes at the floor of switch ${sw}`);
-    }
-  }
-  // a switch moves the human's time of a setup that has sittings and extra corrections: the model's minutes differ between two switches
-  assert.ok(relDiff(model({ sw: 20 }).setups.skill.humanMinutes, model({ sw: 10 }).setups.skill.humanMinutes) > 0.05, 'the switch changes the minutes of this skill at 1B (a check of this test)');
-  assert.ok(relDiff(model({ sw: 20 }).setups.noskill.humanMinutes, model({ sw: 10 }).setups.noskill.humanMinutes) > 0.05, 'and of noskill, which has the extra term (a check of this test)');
-});
-
-t('--switch 0 and --switch 120 are taken: a value of 0 is not the default, and --switch goes with --price, --set and --size', async () => {
-  for (const sw of [0, 120]) {
-    const j = await json(['--json', '--pay', '40', '--switch', String(sw)]);
-    near(j.switch, sw, `switch ${sw}`);
-    checkJson(j, model({ pay: 40, sw }), `switch ${sw}`);
-  }
-  const set = { 'noskill.D': 2, 'heavy.interactions': 1 };
-  const j = await json(['--json', '--pay', '55', '--size', '250M', '--price', '1.1', '--switch', '12', ...setArgs(set)]);
-  checkJson(j, model({ W: 250, pay: 55, price: 1.1, sw: 12, set }), 'switch with --size, --price and --set');
-  const r = await runOk(['--pay', '40', '--switch', '0']);
-  assert.deepEqual(nonblank(r.stdout), expectedLines(model({ pay: 40, sw: 0 })), 'the text at --switch 0');
-});
-
-t('--switch <n> in the text: --pay 40 --switch 20 prints the lines of the text result with the human\'s time and the interrupting answer at 20 minutes', async () => {
-  const r = await runOk(['--pay', '40', '--switch', '20']);
-  const m = model({ pay: 40, sw: 20 });
-  assert.deepEqual(nonblank(r.stdout), expectedLines(m));
-  assert.notDeepEqual(expectedLines(m), expectedLines(model({ pay: 40 })), 'the two switches give other lines (a check of this test)');
-});
-
-t('--switch in --by pay and --by size: the field "switch" and the bills move with it', async () => {
-  const byPay = await json(['--by', 'pay', '--json', '--switch', '20']);
-  near(byPay.switch, 20, 'the switch of --by pay');
-  for (const r of byPay.rows) checkBills(r.bills, model({ W: 1000, pay: r.pay, sw: 20 }), `pay ${r.pay} at switch 20`);
-  const bySize = await json(['--by', 'size', '--json', '--pay', '60', '--switch', '20']);
-  near(bySize.switch, 20, 'the switch of --by size');
-  for (const r of bySize.rows) checkBills(r.bills, model({ W: r.size, pay: 60, sw: 20 }), `size ${r.size} at switch 20`);
-  assert.ok(relDiff(model({ W: 1000, pay: 30, sw: 20 }).setups.noskill.bill, model({ W: 1000, pay: 30 }).setups.noskill.bill) > 0.05, 'a switch of 20 moves the bills (a check of this test)');
-});
-
-t('--switch in --by size as text: the bills of the rows follow the switch', async () => {
-  const r = await runOk(['--by', 'size', '--pay', '60', '--switch', '20']);
-  const table = byTable(r.stdout);
-  assert.equal(table.count, 2 + SIZES.length);
-  SIZES.forEach((W, i) => {
-    holdsInOrder(table.rows[i], SETUP_IDS.map((id) => fmtUsd(model({ W, pay: 60, sw: 20 }).setups[id].bill)), `size ${W} at switch 20`);
-  });
-});
-
-t('the bills to the dollar at 1B: pay 40, pay 60, and pay 40 with --switch 20; under a pay of 22 USD no skill has the lower bill', async () => {
-  const sample = [
-    { args: ['--pay', '40'], o: { pay: 40 }, bills: [2860, 2533, 7222, 2468] },
-    { args: ['--pay', '60'], o: { pay: 60 }, bills: [3391, 2820, 7523, 2571] },
-    { args: ['--pay', '40', '--switch', '20'], o: { pay: 40, sw: 20 }, bills: [3877, 3080, 7417, 2534] },
-  ];
-  for (const { args, o, bills } of sample) {
-    const j = await json(['--json', ...args]);
-    const m = model(o);
-    SETUP_IDS.forEach((id, i) => {
-      assert.ok(Math.abs(m.setups[id].bill - bills[i]) < 0.5, `this file's model reads ${id} as ${bills[i]} at ${args.join(' ')}: ${m.setups[id].bill} (a check of this test)`);
-      assert.ok(Math.abs(j.setups[id].bill - bills[i]) < 0.5, `the bill of ${id} at ${args.join(' ')} is ${bills[i]} to the dollar: ${j.setups[id].bill}`);
-    });
-  }
-  const under = await json(['--json', '--pay', '21']);
-  assert.ok(under.setups.noskill.bill < under.setups.skill.bill, 'under that pay no skill is the lower bill');
-  const over = await json(['--json', '--pay', '22']);
-  assert.ok(over.setups.noskill.bill > over.setups.skill.bill, 'above it this skill is');
-});
+const pageText = () => readFileSync(join(ROOT, 'CALCULATION.md'), 'utf8');
 
 t('CALCULATION.md: the tokens a session has sent when it has grown to 128k and to 512k, against 256k, are the ones its text names', () => {
   const sent = (k) => k * k - 38 * 38;                       // it starts with 38k and grows by the same step per reply
-  const text = readFileSync(join(ROOT, 'CALCULATION.md'), 'utf8');
+  const text = pageText();
   for (const k of [128, 512]) assert.ok(text.includes(`${(sent(k) / sent(256)).toPrecision(2)} times`), `${k}k: ${sent(k) / sent(256)}`);
 });
 
-t('CALCULATION.md: the pays and the count of late readings at which an answer or a bill turns are the ones its text names', () => {
-  const text = readFileSync(join(ROOT, 'CALCULATION.md'), 'utf8');
-  const turns = (holds) => { for (let pay = 1; pay <= 1000; pay++) if (holds(model({ pay }))) return pay; return null; };
-  const detail = (m) => m.questions[0].answer;
-  const share = (x) => `${Math.round(x * 100)}%`;
-  const { noskill, light, skill } = model({ pay: 40 }).setups;
-  let D = ALL_D;
-  while (model({ pay: 40, set: { 'noskill.D': D } }).setups.noskill.bill > skill.bill) D--;
-  const says = [
-    `under ${turns((m) => m.setups.noskill.bill > m.setups.skill.bill)} USD an hour no skill has the lower bill`,
-    `Under ${turns((m) => m.setups.light.bill > m.setups.skill.bill)} USD an hour its bill is the lower one, for a result that is right to ${share(light.accuracy)} in place of ${share(skill.accuracy)}`,
-    `from ${turns((m) => detail(m) !== 'ask-interrupt')} USD on it is not worth an interruption`,
-    `With ${D} in place of ${ALL_D} the two bills are about level`, `--set noskill.D=${D}`,
-    `right to ${share(noskill.accuracy)} in place of ${share(skill.accuracy)}:`,
-  ];
-  for (const words of says) assert.ok(text.includes(words), words);
-  const waits = Number(/Under (\d+) USD an hour a detail is worth an answer/.exec(text)[1]);
-  assert.deepEqual([detail(model({ pay: waits })), detail(model({ pay: waits + 1 }))], ['ask-present', 'guess'], `a detail at ${waits}`);
+t('CALCULATION.md: the pays at which the answer on a detail turns are the ones its text names', () => {
+  const text = pageText();
+  const first = (holds) => { for (let pay = 1; pay <= 1000; pay++) if (holds(trade({ pay }).questions[0].answer)) return pay; return null; };
+  assert.ok(text.includes(`from ${first((a) => a !== 'ask-interrupt')} USD on it is not worth an interruption`), 'the pay from which a detail does not interrupt');
+  const waits = Number(/Under (\d+) USD an hour a detail is worth an answer/.exec(text)?.[1]);
+  assert.deepEqual([trade({ pay: waits }).questions[0].answer, trade({ pay: waits + 1 }).questions[0].answer], ['ask-present', 'guess'], `a detail at ${waits}`);
 });
 
-t('the width of a line: no line of the result at --pay 40 is longer than 96 characters', async () => {
-  const r = await runOk(['--pay', '40']);
-  const long = r.stdout.split('\n').filter((l) => l.length > 96);
-  assert.deepEqual(long.map((l) => `${l.length}: ${l}`), [], 'lines over 96 characters');
-  assert.ok(r.stdout.split('\n').some((l) => l.length > 60), 'the result has long lines (a check of this test: it is a table, not a list)');
+t('CALCULATION.md names no flag the command has dropped: no --set and no --size', () => {
+  assert.deepEqual(pageText().split('\n').filter((l) => /--(set|size)\b/.test(l)), []);
 });
 
-t('the width of a line: no line of --by pay is longer than 96 characters', async () => {
-  const r = await runOk(['--by', 'pay']);
-  const long = r.stdout.split('\n').filter((l) => l.length > 96);
-  assert.deepEqual(long.map((l) => `${l.length}: ${l}`), [], 'lines over 96 characters');
-  assert.equal(byTable(r.stdout).count, 2 + PAYS.length, 'the table is there (a check of this test)');
+t('CALCULATION.md: each command its text shows outside the printed regions runs and exits 0', async () => {
+  const outside = regionsOf(pageText()).outside.join('\n');
+  const commands = [...outside.matchAll(/node calculate\.mjs([^`\n]*)/g)].map((m) => m[1].trim().split(/\s+/).filter(Boolean));
+  assert.ok(commands.length >= 2, `commands in the text (a check of this test): ${JSON.stringify(commands)}`);
+  for (const args of commands) await runOk(args, { input: '\n' });
 });
 
-t('the width of a line: no line of --by size is longer than 96 characters', async () => {
-  for (const args of [['--by', 'size'], ['--by', 'size', '--pay', '60']]) {
-    const r = await runOk(args);
-    const long = r.stdout.split('\n').filter((l) => l.length > 96);
-    assert.deepEqual(long.map((l) => `${l.length}: ${l}`), [], `lines over 96 characters for ${args.join(' ')}`);
-    assert.equal(byTable(r.stdout).count, 2 + SIZES.length, 'the table is there (a check of this test)');
-  }
-});
-
-t('the answer\'s cost is one sentence on two lines: the first holds the answer when you are there and ends with a comma, the second begins "and " with the interrupting answer', async () => {
-  for (const [args, o] of [[['--pay', '40'], { pay: 40 }], [['--pay', '85', '--price', '1.5', '--size', '10M'], { pay: 85, price: 1.5, W: 10 }]]) {
-    const r = await runOk(args);
-    const lines = r.stdout.split('\n').map(collapse);
-    const m = model(o);
-    const first = lines.findIndex((l) => l.trim().startsWith('Your answer costs'));
-    assert.ok(first >= 0, `a line "Your answer costs ..." for ${args.join(' ')}`);
-    assert.equal(lines[first].trim(), `Your answer costs ${usd2(m.answer.present)} USD when you are there (${fmtTokens(m.answer.presentTokens)} tokens),`);
-    assert.equal(lines[first + 1].trim(), `and ${usd2(m.answer.interrupt)} USD when it interrupts you (${fmtTokens(m.answer.interruptTokens)} tokens).`, 'the next line is the second half of the sentence');
-    assert.equal(r.stdout.split('\n').filter((l) => l.includes('when it interrupts you')).length, 1, 'the interrupting answer is on one line');
-  }
-  // the sample at --pay 40 that CALCULATION.md shows
-  const sample = nonblank((await runOk(['--pay', '40'])).stdout);
-  assert.ok(sample.includes(' Your answer costs 1.94 USD when you are there (2.8M tokens),'), 'the first line of the sample');
-  assert.ok(sample.includes(' and 6.94 USD when it interrupts you (10M tokens).'), 'the second line of the sample');
-  assert.ok(sample.includes(' The direction of the job or step (D) 23.11 USD (34M tokens) ask, also by an interruption'), 'the direction row of the sample');
-});
-
-t('--numbers --switch <n>: the row "A switch of context of the human" shows the value given (7.5 minutes by default), and the other rows stand', async () => {
-  const NAME = 'A switch of context of the human';
-  const base = tablesOf((await runOk(['--numbers'])).stdout);
-  const baseRow = base[1].rows.find((c) => c[0] === NAME);
-  assert.ok(baseRow, `a row "${NAME}" in the guesses table: ${JSON.stringify(base[1].rows.map((c) => c[0]))}`);
-  assert.equal(parseFloat(baseRow[1]), 7.5, `the default value is 7.5 minutes: ${baseRow[1]}`);
-  assert.match(baseRow[1], /minute/, 'the value is in minutes');
-  for (const sw of [7, 7.5, 0, 120]) {
-    const r = await runOk(['--numbers', '--switch', String(sw)]);
-    const now = tablesOf(r.stdout);
-    assert.equal(now.length, 3);
-    const row = now[1].rows.find((c) => c[0] === NAME);
-    assert.ok(row, `the row "${NAME}" at --switch ${sw}`);
-    assert.equal(parseFloat(row[1]), sw, `the row shows ${sw}: ${row[1]}`);
-    assert.match(row[1], /minute/, 'the value is in minutes');
-    assert.deepEqual(now[0], base[0], 'the first table does not move with --switch');
-    assert.deepEqual(now[2], base[2], 'the table of the four setups does not move with --switch');
-    assert.deepEqual(now[1].rows.filter((c) => c[0] !== NAME).map((c) => c.slice(0, 2)), base[1].rows.filter((c) => c[0] !== NAME).map((c) => c.slice(0, 2)), 'the other rows of the guesses table stand');
-  }
-});
-
-t('--update writes a region with --switch, and --check holds it: the region is what node calculate.mjs --pay 40 --switch 20 prints', async () => {
-  const file = join(tempDir(), 'switch.md');
-  writeFileSync(file, '# P\n\n<!-- calculate: --pay 40 --switch 20 -->\nstale\n<!-- /calculate -->\n\n<!-- calculate: --numbers --switch 7 -->\nstale\n<!-- /calculate -->\n');
-  await runOk(['--update', file]);
-  const page = readFileSync(file, 'utf8');
-  const [a, b] = regionsOf(page).regions;
-  const out = (await runOk(['--pay', '40', '--switch', '20'])).stdout.replace(/\n+$/, '').split('\n');
-  assert.deepEqual(trimBlank(a.body), ['```', ...out, '```']);
-  const num = (await runOk(['--numbers', '--switch', '7'])).stdout.replace(/\n+$/, '').split('\n');
-  assert.deepEqual(trimBlank(b.body), trimBlank(num));
-  await runOk(['--check', file]);
-  writeFileSync(file, page.replace('--switch 20', '--switch 5'));
-  const stale = await run(['--check', file]);
-  assert.equal(stale.status, 1, `exit 1 when a region's args changed but not its text: ${shown(stale)}`);
-});
-
-// ---- 10c. redone work is a job of its own ----------------------------------------------------------------------------------------------
-
-/** --set values that leave this skill one fault: a share `rate` of the work of a 5M job is done again. */
-const onlyRate = (rate) => ({
-  'skill.reviews': 0, 'skill.B': 0, 'skill.C': 0, 'skill.D': 0, 'skill.drift': 0,
-  'skill.A': (rate * WORK_TOKENS - ALL_D * EARLY) / 5,
-});
-
-t('a job of 5M with 10% done again comes to 5.56M: the redone work is redone at the same rate, not once', async () => {
-  const j = await json(['--json', '--size', '5M', ...setArgs(onlyRate(0.1))]);
-  near(j.setups.skill.tokens, 5 / 0.9, 'work and redo');
-  near(j.setups.skill.redoRate, 0.1, 'the share done again');
-  assert.ok(Math.abs(j.setups.skill.tokens - 5.5) > 0.05, 'a redo counted once would give 5.5M (a check of this test)');
-});
-
-t('a job with redo is the job of its work and its redo: tokens, USD, sessions, his time, run time and reviews are those of a larger job that errs less', async () => {
-  // the two jobs run the same tokens: one errs more, the other is larger
-  const more = { 'skill.A': 91 };
-  const less = { 'skill.A': 20 };
-  const rate = (set) => model({ W: 1000, set }).setups.skill.redoRate;
-  const larger = 1000 * (1 - rate(less)) / (1 - rate(more));
-  assert.ok(larger > 1300, 'the second job is much larger (a check of this test)');
-  const a = (await json(['--json', '--size', '1000M', ...setArgs(more)])).setups.skill;
-  const b = (await json(['--json', '--size', `${larger}M`, ...setArgs(less)])).setups.skill;
-  for (const key of ['tokens', 'tokensUsd', 'sessions', 'humanMinutes', 'humanLoad', 'runMinutes', 'time', 'bill']) near(a[key], b[key], `${key} of the job with more redo and of the larger job`);
-  near(a.reviews + a.redo, a.tokens - a.work, 'the redo holds the reviews of the redone work');
-});
-
-t('a setup that does all its work again has no end: the text says so and does not print a number', async () => {
-  const r = await runOk(['--pay', '40', '--set', 'light.A=300']);
-  assert.ok(nonblank(r.stdout).some((l) => l.startsWith(' Redo (work done again), tokens') && l.includes('no end')), shown(r));
-  assert.equal(/NaN|Infinity/.test(r.stdout), false, 'no NaN and no Infinity');
-});
-
-// ---- 11. --check and --update ----------------------------------------------------------------------------------------------------
+// ---- 15. --check and --update --------------------------------------------------------------------------------------------------
 
 const OPEN = /^<!-- calculate: (.*) -->$/;
 const CLOSE = '<!-- /calculate -->';
@@ -1356,10 +1148,20 @@ const PAGE_BEFORE = [
   '<!-- calculate: --pay 40 -->', 'stale text', '<!-- /calculate -->', '',
   'Text between.', '',
   '<!-- calculate: --numbers -->', 'stale', 'numbers', '<!-- /calculate -->', '',
-  '<!-- calculate: --by pay --size 10M -->', '<!-- /calculate -->', '',
+  '<!-- calculate: --by pay -->', '<!-- /calculate -->', '',
   '<!-- calculate: --json --pay 60 -->', '```', '{"stale":true}', '```', '<!-- /calculate -->', '',
   'Text after the last region.', '',
 ].join('\n');
+
+/** Each region of the page holds what its args print, in a fence unless they are --numbers. */
+async function checkRegions(regions) {
+  for (const reg of regions) {
+    const args = reg.args.split(/\s+/);
+    const out = (await runOk(args)).stdout.replace(/\n+$/, '').split('\n');
+    const want = args.includes('--numbers') ? out : ['```', ...out, '```'];
+    assert.deepEqual(trimBlank(reg.body), trimBlank(want), `the region "${reg.args}" holds what node calculate.mjs ${reg.args} prints${args.includes('--numbers') ? '' : ', in a fence'}`);
+  }
+}
 
 t('--update rewrites the regions of a file: a fence around the output of a region without --numbers, plain Markdown for --numbers, the text outside as it was', async () => {
   const file = join(tempDir(), 'page.md');
@@ -1371,14 +1173,22 @@ t('--update rewrites the regions of a file: a fence around the output of a regio
   const now = regionsOf(after);
   assert.deepEqual(now.regions.map((x) => x.args), was.regions.map((x) => x.args), `the regions stand as they were: ${shown(r)}`);
   assert.deepEqual(now.outside, was.outside, 'the lines outside the regions, and the marker lines, are as they were');
-  for (const reg of now.regions) {
-    const args = reg.args.split(/\s+/);
-    const out = (await runOk(args)).stdout.replace(/\n+$/, '').split('\n');
-    const want = args.includes('--numbers') ? out : ['```', ...out, '```'];
-    assert.deepEqual(trimBlank(reg.body), trimBlank(want), `the region "${reg.args}" holds what node calculate.mjs ${reg.args} prints${args.includes('--numbers') ? '' : ', in a fence'}`);
-  }
+  await checkRegions(now.regions);
   assert.equal(now.regions[1].body.includes('```'), false, 'the --numbers region has no fence');
   assertAscii(Buffer.from(after), 'the updated page');
+});
+
+t('--update writes regions with --work, --away, --off and --by work, and --check holds them', async () => {
+  const file = join(tempDir(), 'job.md');
+  const args = ['--pay 40 --work 16 --away', '--pay 40 --off 1,5', '--by work --pay 60', '--json --work 1'];
+  writeFileSync(file, `# P\n\n${args.map((a) => `<!-- calculate: ${a} -->\nstale\n<!-- /calculate -->`).join('\n\n')}\n`);
+  await runOk(['--update', file]);
+  const page = readFileSync(file, 'utf8');
+  await checkRegions(regionsOf(page).regions);
+  await runOk(['--check', file]);
+  writeFileSync(file, page.replace('--work 16', '--work 5'));
+  const stale = await run(['--check', file]);
+  assert.equal(stale.status, 1, `exit 1 when a region's args changed but not its text: ${shown(stale)}`);
 });
 
 t('a second --update leaves the file as it is, byte for byte', async () => {
@@ -1431,18 +1241,10 @@ t('--check exits 1 for a region whose text is stale, and for a page with no regi
   assert.ok(!b.timedOut);
 });
 
-/** A run that must be an argument error: exit 2, nothing on stdout, one line on stderr. */
-function assertUsageError(r, what) {
-  assert.ok(!r.timedOut, `${what}: the run did not end: ${shown(r)}`);
-  assert.equal(r.status, 2, `${what}: exit 2 expected: ${shown(r)}`);
-  assert.equal(r.stdout, '', `${what}: nothing on stdout: ${shown(r)}`);
-  assert.equal(r.stderr.split('\n').filter((l) => l.trim() !== '').length, 1, `${what}: one line on stderr: ${JSON.stringify(r.stderr)}`);
-}
-
 t('--check and --update go with no other flag: exit 2, and --update leaves the file as it was', async () => {
   const file = join(tempDir(), 'page.md');
   writeFileSync(file, PAGE_BEFORE);
-  for (const args of [['--check', file, '--pay', '40'], ['--update', file, '--json'], ['--update', file, '--size', '10M'], ['--pay', '40', '--check', file], ['--check', file, '--update', file]]) {
+  for (const args of [['--check', file, '--pay', '40'], ['--update', file, '--json'], ['--update', file, '--work', '10'], ['--pay', '40', '--check', file], ['--check', file, '--update', file]]) {
     assertUsageError(await run(args), args.map((a) => (a === file ? 'page.md' : a)).join(' '));
   }
   assert.equal(readFileSync(file, 'utf8'), PAGE_BEFORE, 'the page is as it was');
@@ -1462,7 +1264,7 @@ t('a region that is not closed, or whose args would prompt, is exit 2 for --chec
   const dir = tempDir();
   const pages = {
     'unclosed.md': '# P\n\n<!-- calculate: --pay 40 -->\nsome text\n',
-    'prompts.md': '# P\n\n<!-- calculate: --size 10M -->\nsome text\n<!-- /calculate -->\n',
+    'prompts.md': '# P\n\n<!-- calculate: --price 2 -->\nsome text\n<!-- /calculate -->\n',
   };
   for (const [name, body] of Object.entries(pages)) {
     const file = join(dir, name);
@@ -1475,9 +1277,9 @@ t('a region that is not closed, or whose args would prompt, is exit 2 for --chec
 
 t('--check exits 0 on a region written by hand in the form --update writes (the output of the args in a ``` fence)', async () => {
   const file = join(tempDir(), 'hand.md');
-  const out = (await runOk(['--pay', '45', '--size', '10M'])).stdout.replace(/\n+$/, '');
+  const out = (await runOk(['--pay', '45'])).stdout.replace(/\n+$/, '');
   const num = (await runOk(['--numbers'])).stdout.replace(/\n+$/, '');
-  writeFileSync(file, `# P\n\n<!-- calculate: --pay 45 --size 10M -->\n\`\`\`\n${out}\n\`\`\`\n<!-- /calculate -->\n\n<!-- calculate: --numbers -->\n${num}\n<!-- /calculate -->\n`);
+  writeFileSync(file, `# P\n\n<!-- calculate: --pay 45 -->\n\`\`\`\n${out}\n\`\`\`\n<!-- /calculate -->\n\n<!-- calculate: --numbers -->\n${num}\n<!-- /calculate -->\n`);
   const r = await run(['--check', file]);
   assert.equal(r.status, 0, `exit 0 for a region as --update writes it: ${shown(r)}`);
 });
