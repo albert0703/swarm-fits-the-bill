@@ -335,12 +335,12 @@ test('R4, page-names 2: #designs holds no input', { skip: SKIP }, async () => {
   assert.equal(await inPage(browser, () => document.querySelector('#designs')?.querySelectorAll('input').length ?? 'no #designs'), 0);
 });
 
-test('R4: a row of #designs holds no percentage but its own of 27%, 9%, 11% and 40%, and design 5\'s row none', { skip: SKIP }, async () => {
+test('R4: a row of #designs holds no percentage but its own of 27%, 9%, 11% and 40%, and design 5\'s row 31%, 33%, 27%, 70% and 35%', { skip: SKIP }, async () => {
   const browser = await openPage();
   const rows = await readRows(browser);
-  assert.deepEqual(rows.map((row) => row.percentages), [['27%'], ['9%'], ['11%'], ['40%'], []], 'the percentages of the five rows');
+  assert.deepEqual(rows.map((row) => row.percentages), [['27%'], ['9%'], ['11%'], ['40%'], ['31%', '33%', '27%', '70%', '35%']], 'the percentages of the five rows');
   const all = await inPage(browser, () => [...new Set(document.querySelector('#designs').textContent.match(/\d+(\.\d+)?\s*%/g))]);
-  assert.deepEqual(all, ['27%', '9%', '11%', '40%'], 'the percentages of #designs, what stands outside the rows included');
+  assert.deepEqual(all, ['27%', '9%', '11%', '40%', '31%', '33%', '70%', '35%'], 'the percentages of #designs, what stands outside the rows included');
 });
 
 test('R4, page-names 1: DESIGNS[i].figure is the README\'s result line, 27%, 9%, 11% and 40% lower for designs 1 to 4', async () => {
