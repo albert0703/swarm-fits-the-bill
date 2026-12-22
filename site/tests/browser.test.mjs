@@ -14,10 +14,6 @@ import { PRICES } from '../src/replay-core.mjs';          // the price table onl
 import { bills } from '../../calc-core.mjs';              // the function the bill prints
 import { findBrowser, launch, sleep } from './cdp.mjs';
 
-// The page's rounding of tokens and dollars for the eye. parts.mjs asks the browser for the theme when it is loaded.
-globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {} });
-const { tokens, usd } = await import('../src/parts.mjs');
-
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const SITE = process.env.SITE_DIR ? resolve(process.env.SITE_DIR) : join(ROOT, 'site');
 const PAGE = pathToFileURL(join(SITE, 'index.html')).href;
@@ -139,10 +135,12 @@ function countLogs(paths) {
   const compactions = { main: 0, all: 0 };
   const agentCalls = { main: new Set(), all: new Set() };
   for (const [index, path] of paths.entries()) {
+    let cut = false;                         // a compaction stands before the next reply of this log
     for (const line of readFileSync(path, 'utf8').split('\n')) {
       let o;
       try { o = JSON.parse(line); } catch { continue; }
       if (o.type === 'system' && o.subtype === 'compact_boundary') {
+        cut = true;
         compactions.all += 1;
         if (index === 0) compactions.main += 1;
       }
@@ -153,18 +151,26 @@ function countLogs(paths) {
         agentCalls.all.add(block.id);
         if (index === 0) agentCalls.main.add(block.id);
       }
-      if (m.usage) replies.set(m.id ?? o.uuid, { model: m.model ?? '', usage: m.usage });
+      if (!m.usage) continue;
+      const id = m.id ?? o.uuid, known = replies.get(id), u = m.usage;
+      replies.set(id, { model: m.model ?? '', usage: u, log: index, starts: known ? known.starts : cut });
+      if (!known && (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0) > 0) cut = false;
     }
   }
   const s = { calls: 0, sent: 0, fresh: 0, cacheWrite: 0, cacheRead: 0, output: 0, compactions: compactions[COMPACTIONS_OF], agentCalls: agentCalls[AGENT_CALLS_OF].size, cost: 0 };
-  for (const { model, usage } of replies.values()) {
-    const fresh = usage.input_tokens ?? 0, write = usage.cache_creation_input_tokens ?? 0, read = usage.cache_read_input_tokens ?? 0;
+  // fresh: what a reply sends that its log has not sent before. All of a log's first reply; after a compaction what was not
+  // read from the cache; else what is over the context before it, or over what was read from the cache.
+  let log = -1, before = 0;
+  for (const { model, usage, log: of, starts } of replies.values()) {
+    const input = usage.input_tokens ?? 0, write = usage.cache_creation_input_tokens ?? 0, read = usage.cache_read_input_tokens ?? 0;
     const output = usage.output_tokens ?? 0, hour = usage.cache_creation?.ephemeral_1h_input_tokens ?? 0;
-    const sent = fresh + write + read;
+    const sent = input + write + read;
     if (sent + output === 0) continue;
-    s.calls += 1; s.sent += sent; s.fresh += fresh; s.cacheWrite += write; s.cacheRead += read; s.output += output;
+    const again = of !== log ? 0 : starts ? read : Math.max(Math.min(sent, before), read);
+    log = of; before = sent;
+    s.calls += 1; s.sent += sent; s.fresh += sent - again; s.cacheWrite += write; s.cacheRead += read; s.output += output;
     const p = priceFor(model, sent);
-    s.cost += (fresh * p.input + (write - hour) * 1.25 * p.input + hour * 2 * p.input + read * p.read + output * p.output) / 1e6;
+    s.cost += (input * p.input + (write - hour) * 1.25 * p.input + hour * 2 * p.input + read * p.read + output * p.output) / 1e6;
   }
   return s;
 }
@@ -213,30 +219,14 @@ async function frameGaps(browser) {
   })()`);
 }
 
-/**
- * What the player shows of the log's totals at the last reply of the replay: the tokens sent and their cost, rounded for
- * the eye, the replies of the main session and the agents.
- */
-const readShown = (browser) => browser.evaluate(`(() => {
-  const head = document.querySelector('#playhead');
-  head.value = head.max;
-  head.dispatchEvent(new Event('input', { bubbles: true }));
-  const text = (selector) => document.querySelector(selector).textContent;
-  return { sent: text('#c-sent'), cost: text('#c-cost'), replies: Number(head.max) + 1,
-    agents: document.querySelector('#key-agents').hidden ? 0 : Number(/[\\d,]+/.exec(text('#key-agents'))[0].replace(/,/g, '')) };
-})()`);
+/** The nine totals of the log on the page, in the replay's folded part. */
+const readTotals = (browser) => browser.evaluate(
+  `Object.fromEntries([...document.querySelectorAll('details#r-log #totals [data-total]')].map((e) => [e.dataset.total, e.getAttribute('data-value')]))`);
 
-/** What readShown() should give for these files, the main log first. */
-const shownFor = (paths) => {
-  const all = countLogs(paths);
-  return { sent: tokens(all.sent), cost: usd(all.cost), replies: countLogs(paths.slice(0, 1)).calls,
-    agents: paths.slice(1).filter((path) => countLogs([path]).calls).length };
-};
-
-function compareShown(shown, expected) {
+function compareTotals(shown, expected) {
   return Object.entries(expected)
-    .filter(([name, value]) => shown[name] !== value)
-    .map(([name, value]) => `${name}: the page shows ${shown[name]}, the files hold ${value}`);
+    .filter(([name, value]) => (name === 'cost' ? !near(shown[name], value) : shown[name] === undefined || shown[name] === '' || Number(shown[name]) !== value))
+    .map(([name, value]) => `data-total="${name}": the page has ${shown[name]}, the files hold ${value}`);
 }
 
 const missingShown = (browser) => browser.evaluate(`(() => {
@@ -245,16 +235,15 @@ const missingShown = (browser) => browser.evaluate(`(() => {
 })()`);
 
 /**
- * Loads the files, then checks what the player shows of their totals. The gaps between frames are printed, and checked when
- * SITE_LOGS is set: they are a measure of a quiet PC, and a machine that runs other tests beside this one breaks them with
- * a page that is right.
+ * Loads the files, then checks the totals. The gaps between frames are printed, and checked when SITE_LOGS is set: they are a
+ * measure of a quiet PC, and a machine that runs other tests beside this one breaks them with a page that is right.
  */
 async function replayOf(label, paths, expected) {
   await onPage(async (browser) => {
     await load(browser, paths);
     const gaps = await frameGaps(browser);
     console.log(`P2 ${label}: ${paths.length} files read in ${gaps.took} ms; longest frame gap ${gaps.during} ms while reading, ${gaps.after} ms in the 2 s after`);
-    await eventually(async () => compareShown(await readShown(browser), expected));
+    await eventually(async () => compareTotals(await readTotals(browser), expected));
     if (!REAL_LOGS.length) return;
     assert.ok(gaps.during <= 1000, `a gap of ${gaps.during} ms between two frames while the log was read (at most 1000)`);
     assert.ok(gaps.after <= 100, `a gap of ${gaps.after} ms between two frames after the log was read (at most 100)`);
@@ -339,39 +328,47 @@ test('P2: the replay of a log: totals, missing agents, a compaction and frame ga
   await t.test('a small session and its two agents', async (t) => {
     const paths = smallSession(t);
     // By hand, over the 8 replies that count: m1 to m4 and two of each agent.
+    const input = 3000 + 4 + 6 + 2 + 5 + 2 + 4 + 1;
     const byHand = {
       calls: 8,
-      fresh: 3000 + 4 + 6 + 2 + 5 + 2 + 4 + 1,
+      // What was sent for the first time: m1 whole, m2 over m1, m3 what was not read after the compaction, m4 over m3; each
+      // agent's first reply whole and its second over the first.
+      fresh: 23000 + 1504 + 9006 + 802 + 11005 + 2502 + 12004 + 701,
       cacheWrite: 20000 + 1500 + 9000 + 800 + 11000 + 2500 + 9000 + 700,
       cacheRead: 23000 + 12000 + 21006 + 11005 + 3000 + 12004,
       output: 900 + 700 + 1100 + 450 + 300 + 600 + 250 + 80,
       compactions: 1,
       agentCalls: 2,
     };
-    byHand.sent = byHand.fresh + byHand.cacheWrite + byHand.cacheRead;
+    byHand.sent = input + byHand.cacheWrite + byHand.cacheRead;
     // claude-opus-5-6, USD per million tokens: input 4, written for 5 minutes 5, for an hour 8, read 0.20, output 20.
     const hour = 20000 + 9000;
-    byHand.cost = (byHand.fresh * 4 + (byHand.cacheWrite - hour) * 5 + hour * 8 + byHand.cacheRead * 0.2 + byHand.output * 20) / 1e6;
+    byHand.cost = (input * 4 + (byHand.cacheWrite - hour) * 5 + hour * 8 + byHand.cacheRead * 0.2 + byHand.output * 20) / 1e6;
     const counted = countLogs(paths);
     assert.ok(Math.abs(counted.cost - byHand.cost) < 1e-12, `the count of this file gives ${counted.cost}, by hand ${byHand.cost}`);
     assert.deepEqual({ ...counted, cost: 0 }, { ...byHand, cost: 0 }, 'the count of this file against the numbers by hand');
-    // m1 to m4 are the replies of the main session.
-    await replayOf('small session', paths, { sent: tokens(byHand.sent), cost: usd(byHand.cost), replies: 4, agents: 2 });
+    await replayOf('small session', paths, byHand);
     await onPage(async (browser) => {
       await load(browser, paths);
       await eventually(async () => {
         const shown = await missingShown(browser);
         return shown === null || Number(shown) === 0 ? [] : [`#missing shows ${shown} with both agents' logs given`];
       });
-      // The compaction stands before m3, which sent 6 + 9000 + 12000 tokens.
+      // The line under the playhead holds the session's counts at its minute: at the end, the whole log's.
+      const tickerAt = (place) => browser.evaluate(`(() => {
+        const head = document.querySelector('#playhead');
+        head.value = ${JSON.stringify(place)} === 'max' ? head.max : ${JSON.stringify(place)};
+        head.dispatchEvent(new Event('input', { bubbles: true }));
+        return document.querySelector('#ticker').textContent;
+      })()`);
+      const atEnd = `8 replies, 2 agents, $${byHand.cost.toFixed(2)} of tokens, 1 message typed.`;
       await eventually(async () => {
-        const says = await browser.evaluate(`(() => {
-          const head = document.querySelector('#playhead');
-          head.value = 2;
-          head.dispatchEvent(new Event('input', { bubbles: true }));
-          return document.querySelector('#ticker').textContent;
-        })()`);
-        return says.startsWith('A compaction: the context fell to 21k. Reply 3 of 4') ? [] : [`the ticker at the reply after the compaction reads "${says}"`];
+        const says = await tickerAt('max');
+        return says.endsWith(atEnd) ? [] : [`the ticker at the end reads "${says}", expected it to end "${atEnd}"`];
+      });
+      await eventually(async () => {
+        const says = await tickerAt(0);
+        return says.startsWith('0 min of ') && says.includes(' of 8 replies, ') ? [] : [`the ticker at the start reads "${says}"`];
       });
     });
   });
@@ -391,7 +388,7 @@ test('P2: the replay of a log: totals, missing agents, a compaction and frame ga
     await t.test(`real session ${i + 1} of ${REAL_LOGS.length}`, async () => {
       assert.ok(existsSync(main), 'SITE_LOGS names a file that is not there');
       const paths = withAgentLogs(main);
-      await replayOf(`${basename(main).slice(0, 8)} (${paths.length - 1} agents' logs)`, paths, shownFor(paths));
+      await replayOf(`${basename(main).slice(0, 8)} (${paths.length - 1} agents' logs)`, paths, countLogs(paths));
     });
   }
   if (!REAL_LOGS.length) {
@@ -518,7 +515,7 @@ test('P7: Tab, the arrows and Space reach and change pay, the size of the job, P
     await browser.press('Space');
     await eventually(async () => (await dataValue(browser, cell('skill', 'bill')) === designs ? ['the bill stays after Space on the first switch'] : []));
 
-    assert.equal(await browser.evaluate('document.querySelector("#hold").getClientRects().length'), 0, 'the held replay is not shown');
+    assert.equal(await browser.evaluate('document.querySelector("#hold")'), null, 'the page has no switch for a held replay');
     const button = () => browser.evaluate('document.querySelector("#play").textContent');
     await tabTo(browser, '#play');
     await browser.press('Space');
