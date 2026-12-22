@@ -47,6 +47,9 @@ const DATA = {
   // and the choices it settled that another piece rests on.
   SAMPLE: { AGENTS: 12, DETAILS: 94, WRONG: 31, CHOICES: 16 },
   DRIFTS: 1, DRIFTED: 1.04,                     // redo after something a compaction had lost: events, million tokens
+  // Compactions of the main sessions of three jobs, and the million tokens of content of the whole jobs (count-logs.mjs).
+  MAIN: { COMPACTIONS: 72, CONTENT: 105.45 },
+  ASKED: { POINTS: 90, IN_FILES: 71 },          // what the human asked for in two of them, and what the plan and spec files held of it when it was needed
   INTERACTIONS: 64, SITTINGS: 6, FOCUS: 186.6,  // the human's messages in the jobs, sittings, minutes
   DIRECTING: 53,                                // of those messages, the ones on what to build: 33 a direction, 16 a choice, 4 a detail
   STEERING: 4,                                  // and the ones on the agents: which may run, on which model, when to return
@@ -76,7 +79,7 @@ const GUESS = {
   SUMMARY: 4,                                   // thousand tokens a compaction writes
   DRIFT: { SHARE: 0.45, SIZE: 0.275 },          // plain compactions after which something is done again, and the million tokens of it
   RISE: 1,                                      // the strength of the rise of faults over FLAT: 1 is the ratio of the README's table, 0 is no rise
-  NO_PLAN: { DRIFT: 0.5, REPEATS: 2 },          // with no plan file: the share of a custom compaction's gain that is lost, and how often sessions read again what another one read
+  KEEP: 0.85,                                   // the share of what the human asked for that a compaction keeps in the chat; 0.81 is published (arXiv 2610.31778, section 4.2)
 };
 
 // USD per million tokens run at the jobs' mix, per model; and the part of it that is history read from the cache.
@@ -205,6 +208,16 @@ function wrongRate(W, s) {
   return Math.max(0, found(1) - s.A - s.C) * s.errs / WORK_TOKENS * Math.min(REDO_SIZE.A, W);
 }
 
+// The share of what the human asked for that a session still has when it does the work on it, as a mean over a job in which the session that holds it
+// compacts k times. In the chat each compaction keeps KEEP of what the one before left. The plan files hold the same share after each compaction.
+// A job with no end compacts without end, and its chat holds nothing.
+function askedRate(k, files) {
+  const full = Math.floor(k), left = GUESS.KEEP ** full;
+  const chat = k < 1 ? 1 : k === Infinity ? 0 : ((1 - left) / (1 - GUESS.KEEP) + (k - full) * left) / k;
+  const inFiles = files ? DATA.ASKED.IN_FILES / DATA.ASKED.POINTS : 0;
+  return inFiles + (1 - inFiles) * chat;
+}
+
 const NO_END = 0.99; // a share done again from which a job is said to have no end: it would run a hundred times its first pass
 
 // W: million tokens of work, as this skill runs it the first time, without its reviews. setups: the four setups after --set.
@@ -237,14 +250,18 @@ function evaluate(W, pay, price, setups, SWITCH) {
     const human = Math.max(SWITCH + A_MIN, Math.min(raw, time + SWITCH));
     const tokensUsd = price * priceOf(s) / modelPrice() * tokens;
     const humanUsd = pay * human / 60;
+    // Who holds what the human asked for: where agents run side by side, the main session, else the chat the work is done in.
+    const held = askedRate(tokens / (RUN * runOf(s)) * (s.atOnce > 1 ? DATA.MAIN.COMPACTIONS / DATA.MAIN.CONTENT : s.compactions), s.plan > 0);
     const asRight = until(rate + Math.max(0, wrongRate(W, s) - wrongRate(W, setups.skill)));
     setupsOut[id] = {
       work, reviews, redo, tokens, tokensUsd, humanMinutes: human, humanUsd,
       bill: tokensUsd + humanUsd, ratio: 0, runMinutes: run, sessions: n,
       redoRate: rate, // the share of the tokens that is work done again
-      // With tokens, the four results: minutes from the start of the job to its end, minutes of the human, the share of the work that is right in the result.
-      time, humanLoad: human, accuracy: Math.max(0, 1 - wrongRate(W, s)),
-      // The tokens until the result is as right as this skill's: somebody finds the faults left in beyond its own, and they are done again.
+      // With tokens, the four results: minutes from the start of the job to its end, minutes of the human, the share that is right in the result.
+      // That share is `held`, what is not lost of what the human asked for, times the share of the work with no fault left in it.
+      time, humanLoad: human, accuracy: held * Math.max(0, 1 - wrongRate(W, s)), held,
+      // The tokens until as few faults are left in the result as in this skill's: somebody finds the ones beyond its own, and they are done
+      // again. What a compaction lost is not in it.
       tokensAsRight: asRight, usdAsRight: price * priceOf(s) / modelPrice() * asRight,
     };
   }
@@ -312,9 +329,9 @@ const DESIGNS = [
   { id: 'selfManaging', number: 2, name: 'Self-managing sessions', figure: 'Token price 9% lower; time lower; human load lower.' },
   { id: 'compaction', number: 3, name: 'Custom compaction', figure: 'Token price 11% lower; time lower; human load lower; accuracy higher.' },
   { id: 'direction', number: 4, name: 'Direction check', figure: 'Token price 40% lower; human load higher; accuracy higher.' },
-  { id: 'planFiles', number: 5, name: 'Work with plan files', figure: 'Token price and time being calculated; human load lower; accuracy higher.' },
+  { id: 'planFiles', number: 5, name: 'Work with plan files', figure: 'Token price 31% lower; time 33% lower; human load 27% lower; accuracy higher: 70% of what you asked for comes out right instead of 35%.' },
 ];
-return { README_RIGHT, FLAT, riseAt, DATA, GUESS, MODEL_PRICE, HISTORY_PRICE, WRITE_PRICE, OUTPUT_PRICE, QUESTIONS, AGAIN, PLAN, RUN, WORK_TOKENS, REVIEW_SIZE, WORTH, FACTORS, SETUP_IDS, SETUP_NAMES, PLAIN_FULL, PLAIN_SIZES, plainAt, SETUPS, QUESTION_COUNT, A_MIN, REDO_SIZE, modelPrice, priceOf, redoRate, wrongRate, evaluate, hourOf, REDONE, questionsOf, resultOf, setupsWith, compute, DESIGNS };
+return { README_RIGHT, FLAT, riseAt, DATA, GUESS, MODEL_PRICE, HISTORY_PRICE, WRITE_PRICE, OUTPUT_PRICE, QUESTIONS, AGAIN, PLAN, RUN, WORK_TOKENS, REVIEW_SIZE, WORTH, FACTORS, SETUP_IDS, SETUP_NAMES, PLAIN_FULL, PLAIN_SIZES, plainAt, SETUPS, QUESTION_COUNT, A_MIN, REDO_SIZE, modelPrice, priceOf, redoRate, wrongRate, askedRate, evaluate, hourOf, REDONE, questionsOf, resultOf, setupsWith, compute, DESIGNS };
 })();
 
 modules['log-core.mjs'] = (() => {
