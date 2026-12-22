@@ -2008,10 +2008,10 @@ test('page-names 2: #slip\'s words are its title "The bill" with no line under i
   assert.deepEqual((await wordsInView(browser)).filter((group) => group.inSlip && !group.inTable).map((group) => group.text), ['The bill'], 'what #slip says outside its table');
 });
 
-test('page-names 2: details#counted is not on the page: #slip holds no fold, and the page\'s words hold no "not measured" and no "partly guesses"', { skip: SKIP }, async () => {
+test('page-names 2: details#counted is not on the page, nor what it held: no fold in #slip, no #slip-note, no [data-note] in section#bill, and the page\'s words hold no "not measured" and no "partly guesses"', { skip: SKIP }, async () => {
   const browser = await openPage();
   assert.deepEqual(await lacking(browser, ['#slip table']), [], 'control: #slip has its table');
-  assert.deepEqual(await present(browser, ['#counted', '#slip details', '#slip summary']), [], 'on the page');
+  assert.deepEqual(await present(browser, ['#counted', '#slip details', '#slip summary', '#slip-note', 'section#bill [data-note]']), [], 'on the page');
   // every word of the page: folds closed or open, hidden text, the head's title and metas, the attributes a visitor is read
   const said = await inPage(browser, () => {
     const body = document.body.cloneNode(true);
@@ -2024,39 +2024,36 @@ test('page-names 2: details#counted is not on the page: #slip holds no fold, and
   assert.deepEqual(said.match(/.{0,60}(not measured|partly guesses).{0,40}/gi) ?? [], [], 'the words of the fold');
 });
 
-test('page-names 2: #slip-note is the last child of #whys, in its fold, and holds one [data-note] line per fact of the rows shown, mark, line and one-session, and is empty when none holds', { skip: SKIP }, async () => {
+test('page-names 2: the block shows no line of the fold that is out: at jobs where a row has a mark or a line between two sizes, or over 5M, section#bill holds no #slip-note, no [data-note] and none of the words of those lines, in #whys or elsewhere', { skip: SKIP }, async () => {
   const browser = await openPage();
-  assert.deepEqual(await inPage(browser, () => [document.querySelectorAll('#slip-note').length, Boolean(document.querySelector('#whys > #slip-note:last-child')),
-    Boolean(document.querySelector('#slip-note')?.closest('details'))]), [1, true, true], 'the number of #slip-note, whether it is #whys\'s last child, and whether a fold holds it');
-  // [the job in M, he is there]
-  const jobs = [[5, true], [16, false], [16, true], [0.5, true], [8, false]];
+  // [the job in M, he is there]: each had a line of its own, and the four together had the three kinds
+  const jobs = [[16, false], [16, true], [0.5, true], [8, false]];
   const facts = [];
   for (const [work, there] of jobs) {
-    const rows = Object.values(await rowsAt({ work, there }));
-    const sizes = [...new Set(rows.flatMap((row) => row.lineBetween ?? []))];
-    facts.push({ work, there, sizes, kinds: [...(sizes.length ? ['line'] : []), ...(rows.some((row) => row.mark === 'below' || row.mark === 'above') ? ['mark'] : []), ...(work > 5 ? ['one-session'] : [])] });
+    const rows = await rowsAt({ work, there });
+    const sizes = [...new Set(Object.values(rows).flatMap((row) => row.lineBetween ?? []))];
+    facts.push({ work, there, rows, sizes, kinds: [...(sizes.length ? ['line'] : []), ...(Object.values(rows).some((row) => row.mark === 'below' || row.mark === 'above') ? ['mark'] : []), ...(work > 5 ? ['one-session'] : [])] });
   }
-  assert.deepEqual(facts.map((fact) => fact.kinds), [[], ['one-session'], ['mark', 'one-session'], ['line', 'mark'], ['line', 'one-session']], 'control: the facts of the rows at these jobs');
-  for (const { work, there, sizes, kinds } of facts) {
+  assert.deepEqual(facts.map((fact) => fact.kinds), [['one-session'], ['mark', 'one-session'], ['line', 'mark'], ['line', 'one-session']], 'control: the facts of the rows at these jobs');
+  const lines = { mark: /counted on the nearest counted job/i, line: /between two counted runs|lies on the line/i, 'one-session': /one session doing the whole job/i };
+  const wrong = [];
+  for (const { work, there, rows, sizes } of facts) {
     await setRange(browser, '#work', work);
     await setCheck(browser, '#there', there);
-    await eventually(async () => {
-      const seen = await inPage(browser, () => {
-        const note = document.querySelector('#slip-note');
-        return { said: note.textContent.replace(/\s+/g, ' ').trim(), lines: [...note.querySelectorAll('[data-note]')].map((el) => [el.dataset.note, el.textContent.replace(/\s+/g, ' ').trim()]) };
-      });
-      const at = `at ${work}M, there: ${there}`;
-      const has = seen.lines.map(([kind]) => kind).sort();
-      if (has.join() !== kinds.join()) return [`${at}: #slip-note has the lines [${has}], not [${kinds}]: "${seen.said}"`];
-      if (!kinds.length) return seen.said ? [`${at}: #slip-note is not empty: "${seen.said}"`] : [];
-      const line = (kind) => seen.lines.find(([name]) => name === kind)?.[1].replaceAll('’', "'") ?? '';
-      const wrong = [];
-      if (kinds.includes('mark') && !line('mark').includes("counted on the nearest counted job's figures per 1M")) wrong.push(`${at}: the line of the mark says "${line('mark')}"`);
-      // a size in million tokens of work may be printed as "0.44M" or "440k"
-      if (kinds.includes('line')) for (const size of sizes) if (!countsIn(line('line')).some((count) => Math.abs(count - size * 1e6) <= size * 1e4)) wrong.push(`${at}: the line of the sizes lacks ${size}M: "${line('line')}"`);
-      return wrong;
+    await eventually(async () => wrongSlip(await readSlip(browser), rows));      // the page has drawn this job
+    const seen = await inPage(browser, () => {
+      const block = document.querySelector('section#bill');
+      const copy = block.cloneNode(true);
+      for (const cell of copy.querySelectorAll('[data-setup][data-field]')) cell.remove();
+      return { held: ['#slip-note', '[data-note]'].filter((selector) => block.querySelector(selector)), said: copy.textContent.replace(/\s+/g, ' ').replaceAll('’', "'") };
     });
+    const at = `at ${work}M, there: ${there}`;
+    for (const selector of seen.held) wrong.push(`${at}: section#bill holds ${selector}`);
+    for (const [kind, words] of Object.entries(lines)) if (words.test(seen.said)) wrong.push(`${at}: section#bill has the words of the ${kind} line`);
+    // the two sizes of a line under 1M, "440k" or "0.44M", stand in no other text of the block
+    for (const size of sizes.filter((one) => one < 1)) if (countsIn(seen.said).some((count) => Math.abs(count - size * 1e6) <= size * 1e4)) wrong.push(`${at}: section#bill names the size ${size}M`);
   }
+  assert.deepEqual(wrong, [], 'what is left of the fold');
 });
 
 test('page-names 2: a switch\'s line stands in #whys and not beside the switch: per design the five differences of this skill\'s column with that design off, in data-value, at the block\'s job and pay', { skip: SKIP }, async () => {
