@@ -242,21 +242,22 @@ function wrongVerdict(text, rows) {
  * context drops, written as Claude Code writes one, and the same session in the form replay-core reads. `calls` agent
  * calls of the type `type` stand on the first reply.
  */
-function madeLog(t, { contexts, output = 500, model = 'claude-opus-5-6', type = null, calls = 0 }) {
+function madeLog(t, { contexts, output = 500, model = 'claude-opus-5-6', type = null, calls = 0, pause = 0 }) {
   const name = '99999999-8888-7777-6666-555555555555';
   const folder = mkdtempSync(join(tmpdir(), 'site-spec-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const start = Date.parse('2026-02-03T08:00:00Z');
-  let lines = 0;
+  let lines = 0, gap = 0;                                         // `pause` minutes with no line, before the middle reply
   const form = { start, end: start, model, compactions: [], agentCalls: [], humanMessages: [], calls: [] };
   const records = [];
   const push = (record) => {
-    const at = start + lines++ * 60_000;
+    const at = start + lines++ * 60_000 + gap;
     records.push({ sessionId: name, timestamp: new Date(at).toISOString(), ...record });
     form.end = at;
     return at;
   };
   contexts.forEach((context, i) => {
+    if (i === Math.floor(contexts.length / 2)) gap = pause * 60_000;
     if (i && context < contexts[i - 1]) {
       const cut = { trigger: 'auto', preTokens: contexts[i - 1], postTokens: 20_000 };
       form.compactions.push({ t: push({ type: 'system', subtype: 'compact_boundary', compactMetadata: cut }), before: cut.preTokens, after: cut.postTokens, trigger: cut.trigger });
@@ -1647,7 +1648,14 @@ async function logOnARun(t) {
   return madeLog(t, { contexts });
 }
 
-test('page-names, how it is counted: where a side is read off a line between two runs, it says "the calculation\'s runs of one session" with the two sizes, with no "its runs" and no sentence that the side is read off the line, and the sentence on the mark stays; a job on a run has none of these words', { skip: SKIP }, async (t) => {
+/** The sample, or a dropped log, on a page of its own; #r-how's shown text goes to `check` until it finds nothing wrong. */
+async function onHow(log, check) {
+  const browser = await openPage();
+  if (log) await giveLog(browser, log.path, log.replies);
+  await eventually(async () => check(await shownText(browser, '#r-how'), browser));
+}
+
+test('page-names, a side read off a line: #r-log-note in the fold holds one [data-note="line"] sentence with the two sizes and no "run", and #r-how says nothing of the line, its sentence on the mark staying; a job on a run has no such element', { skip: SKIP }, async (t) => {
   const session = (await sampleModule()).sampleSession();
   const plain = plainLog(t), onRun = await logOnARun(t);
   // [the case, the log to drop (none: the sample), what replayExpected() reads it as, the two sizes of its line]
@@ -1658,19 +1666,105 @@ test('page-names, how it is counted: where a side is read off a line between two
   ];
   for (const [name, log, expected, sizes] of cases) {
     assert.deepEqual(['noskill', 'skill'].map((id) => expected.rows[id].lineBetween ?? null), [sizes, null], `control: ${name}: the line of each side's row, at ${expected.work}M of work`);
+    await onHow(log, async (how, browser) => {
+      if (!/the job in it/i.test(how)) return [`control: ${name}: #r-how does not say how it is counted: "${how}"`];
+      const notes = await inPage(browser, () => [...document.querySelectorAll('[data-note="line"]')].map((el) => ({ folded: Boolean(el.closest('details#r-log #r-log-note')), text: el.textContent.replace(/\s+/g, ' ').trim() })));
+      const wrong = [/runs of one session/i, /\bits runs\b/i, /\bis read off\b/i, /straight line/i].filter((words) => words.test(how)).map((words) => `${name}: #r-how holds "${words.source.replaceAll('\\b', '')}": "${how}"`);
+      if (name === 'the sample' && !/its figures extend the 5M job['’]s and are no figure of a run/i.test(how)) wrong.push(`${name}: the sentence on the mark is gone: "${how}"`);
+      if (notes.length !== (sizes ? 1 : 0)) return [...wrong, `${name}: ${notes.length} [data-note="line"], not ${sizes ? 1 : 0}`];
+      if (!sizes) return wrong;
+      const [{ folded, text }] = notes;
+      if (!folded) wrong.push(`${name}: [data-note="line"] does not stand in #r-log-note of the fold`);
+      for (const size of sizes) if (!new RegExp(`(?<![\\d.])${String(size).replace('.', '\\.')}M\\b`).test(text)) wrong.push(`${name}: the note does not give ${size}M: "${text}"`);
+      if (/\bruns?\b/i.test(text)) wrong.push(`${name}: the note holds "run": "${text}"`);
+      if (!/\bcalculation\b/i.test(text)) wrong.push(`${name}: the note does not name the calculation: "${text}"`);
+      if (text.split(/(?<=[.!?])\s+/).length !== 1) wrong.push(`${name}: the note is not one sentence: "${text}"`);
+      return wrong;
+    });
+  }
+});
+
+test('page-names, how it is counted: where #r-how names the job\'s tokens of work, it says they are "counted once, without the history sent again"', { skip: SKIP }, async (t) => {
+  const cases = [['the sample', null], ['a dropped log without the skill', plainLog(t)], ['a dropped log too small for a figure', madeLog(t, { contexts: [3_000, 5_000] })]];
+  for (const [name, log] of cases) {
+    await onHow(log, (how) => {
+      if (!/tokens of work/i.test(how)) return [`control: ${name}: #r-how names no tokens of work: "${how}"`];
+      return /counted once, without the history sent again/i.test(how) ? [] : [`${name}: #r-how does not say what the work is: "${how}"`];
+    });
+  }
+});
+
+test('page-names, how it is counted: the sentence on the side that did not run says the log\'s own figure is multiplied by a "ratio", of the calculation\'s two sides', { skip: SKIP }, async (t) => {
+  for (const [name, log] of [['the sample', null], ['a dropped log without the skill', plainLog(t)]]) {
+    await onHow(log, (how) => {
+      if (!/calculation/i.test(how)) return [`control: ${name}: #r-how does not speak of the calculation: "${how}"`];
+      const said = how.split(/(?<=[.!?])\s+/).filter((sentence) => /\bratio\b/i.test(sentence)).join(' ');
+      return /calculation/i.test(said) && /\bsides?\b/i.test(said) ? [] : [`${name}: no sentence of #r-how gives a "ratio" of the calculation's two sides: "${how}"`];
+    });
+  }
+});
+
+/** A count's large figure and the two sides of its small line as printed, each a match of `pattern`: [figure, before the arrow, after it]. */
+function printed(text, pattern) {
+  const [left = '', right = ''] = text.split('→');
+  const before = [...left.matchAll(pattern)];
+  return [before[0], before.length > 1 ? before.at(-1) : undefined, [...right.matchAll(pattern)][0]];
+}
+const MONEY = /\$\s?(\d[\d,]*(?:\.\d+)?)/g;
+const usdOf = (match) => Number(match[1].replace(/,/g, '')), decimalsOf = (match) => (match[1].split('.')[1] ?? '').length;
+/** The minutes of a DURATION's match, and the minutes its last digit stands for. */
+const minutesOf = ([, hours, more, alone]) => (alone !== undefined ? Number(alone) : 60 * Number(hours) + Number(more ?? 0));
+const unitOf = ([, hours, more, alone]) => (alone !== undefined || more !== undefined ? 1 : 60 / 10 ** (hours.split('.')[1] ?? '').length);
+
+/** What the counts of #r-saved and the bill's row of #r-bill lack of one precision. */
+async function wrongPrecision(browser) {
+  const counts = (await readReplay(browser)).saved;
+  const wrong = [];
+  if (counts.map((count) => count.k).join() !== 'bill,tokens,you,time') return [`control: the counts of #r-saved are [${counts.map((count) => count.k)}]`];
+  for (const { k, text } of counts) {
+    const money = k === 'bill' || k === 'tokens';
+    const [figure, one, other] = printed(text, money ? MONEY : DURATION);
+    if (!figure || !one || !other) { wrong.push(`control: the figure and two sides of ${k} are not found in "${text}"`); continue; }
+    if (money && [one, other].some((side) => decimalsOf(side) !== decimalsOf(figure))) wrong.push(`${k}: the sides are not printed at the precision of ${figure[0]}: ${one[0]} and ${other[0]}`);
+    const [value, unit] = money ? [usdOf, 10 ** -decimalsOf(figure)] : [minutesOf, unitOf(figure)];
+    if (Math.abs(Math.abs(value(one) - value(other)) - value(figure)) > unit + 1e-9) wrong.push(`${k}: ${one[0]} and ${other[0]} differ by more or less than ${figure[0]}`);
+  }
+  const bill = await inPage(browser, () => [...document.querySelectorAll('details#r-log #r-bill [data-side][data-field="bill"]')].map((el) => el.textContent.trim()));
+  const sides = bill.map((text) => [...text.matchAll(MONEY)][0]);
+  if (sides.length !== 2 || sides.includes(undefined)) wrong.push(`control: the bill's row of #r-bill is ${JSON.stringify(bill)}`);
+  else if (decimalsOf(sides[0]) !== decimalsOf(sides[1])) wrong.push(`the bill's row of #r-bill prints its sides at two precisions: ${bill.join(' and ')}`);
+  return wrong;
+}
+
+test('page-names #r-saved: the two sides of a count\'s small line are printed at the precision of its large figure, so that they differ by that figure, and #r-bill prints the bill\'s two sides at one precision', { skip: SKIP }, async (t) => {
+  const overSide = madeLog(t, { contexts: cycles(48, UNDER) }), overSaving = madeLog(t, { contexts: cycles(96, UNDER) });
+  const [side, saving] = [await replayExpected(overSide.form), await replayExpected(overSaving.form)];
+  assert.ok(side.saved.bill < 100 && side.ran.bill >= 100 && side.other.bill < 100, `control: one side over 100 USD, the saving and the other side under: ${[side.saved.bill, side.ran.bill, side.other.bill]}`);
+  assert.ok(saving.saved.bill >= 100, `control: a saving on the bill of 100 USD or more: ${saving.saved.bill}`);
+  for (const [name, log] of [['the sample', null], ['a dropped log without the skill, one side over 100 USD', overSide], ['a dropped log with over 100 USD saved', overSaving]]) {
+    const browser = await openPage();
+    if (log) await giveLog(browser, log.path, log.replies);
+    await eventually(async () => (await wrongPrecision(browser)).map((what) => `${name}: ${what}`));
+  }
+});
+
+test('page-names #r-saved, the line of time: where the log has pauses of 15 minutes or more it says they are left out "on both sides" and names the whole span from its first line to its last; with no pause it has no word on pauses', { skip: SKIP }, async (t) => {
+  const { analyse, workingMinutes } = await replayCore();
+  const session = (await sampleModule()).sampleSession();
+  const paused = plainLog(t, { pause: 90 }), plain = plainLog(t);
+  const cases = [['the sample', null, analyse(session.main, Object.values(session.agents)), true],
+    ['a dropped log with a pause of 90 minutes', paused, analyse(paused.form), true], ['a dropped log with no pause', plain, analyse(plain.form), false]];
+  for (const [name, log, a, pauses] of cases) {
+    assert.equal(a.minutes - workingMinutes(a, 15) >= 15, pauses, `control: ${name}: ${a.minutes} minutes from first line to last, ${workingMinutes(a, 15)} without the pauses`);
     const browser = await openPage();
     if (log) await giveLog(browser, log.path, log.replies);
     await eventually(async () => {
-      const text = await shownText(browser, '#r-how');
-      if (!/the job in it/i.test(text)) return [`control: ${name}: #r-how does not say how it is counted: "${text}"`];
-      const own = /the calculation['’]s runs of one session/i;
-      if (!sizes) return own.test(text) ? [`${name}: #r-how speaks of runs of one session with no side read off a line: "${text}"`] : [];
-      const sentence = text.split(/(?<=[.!?])\s+/).find((one) => own.test(one));
-      const wrong = sentence === undefined ? [`${name}: #r-how does not hold "the calculation's runs of one session": "${text}"`]
-        : sizes.filter((size) => !new RegExp(`(?<![\\d.])${String(size).replace('.', '\\.')}M\\b`).test(sentence)).map((size) => `${name}: the sentence on those runs does not give ${size}M: "${sentence}"`);
-      if (/\bits runs\b/i.test(text)) wrong.push(`${name}: #r-how holds "its runs": "${text}"`);
-      if (/\bside(?: (?:with|without)(?: the)?(?: five)? designs)? is read off\b/i.test(text)) wrong.push(`${name}: #r-how still says the side is read off the line: "${text}"`);
-      if (name === 'the sample' && !/its figures extend the 5M job['’]s and are no figure of a run/i.test(text)) wrong.push(`${name}: the sentence on the mark is gone: "${text}"`);
+      const line = await shownText(browser, '#r-saved .count[data-saved="time"]');
+      if (!line.includes('→')) return [`control: ${name}: the line of time has no two sides: "${line}"`];
+      if (!pauses) return /pause|on both sides/i.test(line) ? [`${name}: the line of time speaks of pauses: "${line}"`] : [];
+      const wrong = /\bon both sides\b/i.test(line) ? [] : [`${name}: the line of time does not say "on both sides": "${line}"`];
+      if (!/\bfirst line\b[^.;]*\blast\b/i.test(line)) wrong.push(`${name}: the line of time does not name the span from its first line to its last: "${line}"`);
+      if (![...line.matchAll(DURATION)].some((match) => shows(match, a.minutes))) wrong.push(`${name}: the line of time does not give the whole span, ${a.minutes} min: "${line}"`);
       return wrong;
     });
   }
