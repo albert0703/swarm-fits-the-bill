@@ -31,8 +31,6 @@
       <div>
         <h1 id="h-bill">Set your pay. <br>See the bill.</h1>
         <form class="order" id="order" autocomplete="off">
-          <div class="field"><label for="pay">Your pay</label><output id="pay-out" for="pay"></output>
-            <input type="range" id="pay" min="10" max="200" step="1" value="40"></div>
           <div class="field"><label for="work">The job, million tokens</label>
             <input type="number" id="work" min="0.2" max="50" step="0.1" value="5" inputmode="decimal"></div>
           <label class="there"><input type="checkbox" id="there" checked> You are there while it runs</label>
@@ -43,6 +41,8 @@
         </form>
       </div>
       <div class="slip">
+        <div class="field"><label for="pay">Your pay</label><output id="pay-out" for="pay"></output>
+          <input type="range" id="pay" form="order" min="10" max="200" step="1" value="40"></div>
         <div class="receipt" id="slip">
           <p class="sign title">The bill</p>
           <table>

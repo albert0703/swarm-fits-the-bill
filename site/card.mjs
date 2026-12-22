@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // card.mjs: writes site/card.png, 1200 x 630, the picture of the page for a link's preview.
 // It is the header's name line over the first block of index.html in an installed Edge or Chrome, laid out for that
-// size: on the left the headline, the pay, the job and the five switches, on the right the bill of the four columns,
-// its sums in the largest type and this skill's column marked. The rest is left out: the header's links and button,
-// the arcs, the line under the switches, the folds, the copy button and the page under the block.
+// size: on the left the headline, the job and the five switches, on the right the pay and under it the bill of the four
+// columns, its sums in the largest type and this skill's column marked. The rest is left out: the header's links and
+// button, the arcs, the line under the switches, the folds, the copy button and the page under the block.
 // It exits 1 when a part runs past the lower or the right edge, when a sum runs past its column, or when the sums are
 // not the largest type on the card. Run it after a change of that block.
 
@@ -30,7 +30,7 @@ try {
     ['#bill .wrap', { width: 'auto', padding: '16px 40px 0' }],
     ['.till', { gridTemplateColumns: '380px minmax(0, 1fr)', gap: '32px' }],
     ['.slip', { position: 'static' }],
-    ['#slip', { padding: '22px 16px 36px' }],
+    ['#slip', { padding: '14px 16px 28px' }],
     ['.web', { paddingRight: '0' }],
   ]);
   await sleep(500);
@@ -46,15 +46,16 @@ try {
     ['.designs legend', { fontSize: '16px', marginBottom: '6px' }],
     ['.design', { padding: '8px 0' }],
     ['.design b', { fontSize: '20px' }],
-    ['#slip .title', { fontSize: '40px', marginBottom: '12px' }],
+    ['.slip > .field', { marginBottom: '8px' }],
+    ['#slip .title', { fontSize: '40px', marginBottom: '6px' }],
     ['#slip thead td', { width: '29%' }],
     ['#slip thead th, #slip td', { paddingLeft: '4px' }],
     ['#slip thead th', { fontSize: '16px', paddingBottom: '10px' }],
     ['#slip tbody th', { fontSize: '17px' }],
     ['#slip tbody th small', { fontSize: '15px' }],
     ['#slip tbody td', { fontSize: '22px' }],
-    ['#slip tbody tr:not(.sum) > *', { paddingTop: '15px', paddingBottom: '15px' }],
-    ['#slip .sum > *', { paddingTop: '30px', paddingBottom: '30px' }],
+    ['#slip tbody tr:not(.sum) > *', { paddingTop: '11px', paddingBottom: '11px' }],
+    ['#slip .sum > *', { paddingTop: '18px', paddingBottom: '18px' }],
     ['#slip .sum td', { fontSize: '54px' }],
   ]);
   await sleep(500);

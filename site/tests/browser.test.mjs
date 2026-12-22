@@ -495,10 +495,7 @@ test('P7: Tab, the arrows and Space reach and change pay, the size of the job, P
     await sleep(300);
     await browser.evaluate('document.activeElement?.blur(); scrollTo(0, 0)');
 
-    const bill = await dataValue(browser, cell('skill', 'bill'));
-    await moveByKeys(browser, '#pay');
-    await eventually(async () => (await dataValue(browser, cell('skill', 'bill')) === bill ? ['the bill stays after #pay moved'] : []));
-
+    // In the order Tab takes them on the page. A walk that wraps the whole page loses the driver's next arrow press.
     const paid = await dataValue(browser, cell('skill', 'tokensUsd'));
     await tabTo(browser, '#work');                           // a number: the up arrow adds its step
     await browser.press('ArrowUp');
@@ -514,6 +511,10 @@ test('P7: Tab, the arrows and Space reach and change pay, the size of the job, P
     const designs = await dataValue(browser, cell('skill', 'bill'));
     await browser.press('Space');
     await eventually(async () => (await dataValue(browser, cell('skill', 'bill')) === designs ? ['the bill stays after Space on the first switch'] : []));
+
+    const bill = await dataValue(browser, cell('skill', 'bill'));
+    await moveByKeys(browser, '#pay');
+    await eventually(async () => (await dataValue(browser, cell('skill', 'bill')) === bill ? ['the bill stays after #pay moved'] : []));
 
     assert.equal(await browser.evaluate('document.querySelector("#hold")'), null, 'the page has no switch for a held replay');
     const button = () => browser.evaluate('document.querySelector("#play").textContent');

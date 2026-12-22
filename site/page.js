@@ -191,7 +191,7 @@ function drawBill() {
   drawWhys(o, drawDesigns(o));
   drawQuestions(o.pay);
 }
-$('order').addEventListener('input', drawBill);
+$('bill').addEventListener('input', drawBill);                                // the pay stands outside the form
 $('order').addEventListener('submit', (e) => e.preventDefault());
 new ResizeObserver(() => drawArcs(readOrder().designs)).observe($('designs'));
 // The sums are sized again when the sheet's width changes.
