@@ -1,5 +1,7 @@
-// The one page at the launch link: SPEC-12.md R1, R2, R3, R4, R5, R7, R11, R13 and R15, and the names of
-// page-names.md (1 calc-core.mjs, 2 the page as a check reads it, 3 the sample). A title names the one it checks.
+// The one page at the launch link: SPEC-12.md R1 to R10, R13, R15 and R16, its bars B3, B4 and B7, and the names of
+// page-names.md (1 calc-core.mjs, 2 the first block as a check reads it, 3 the replay, 5 the sample). A title names the
+// one it checks. The figures of the first block and of the replay are held to SPEC-16's function (calc-design.md 4.1 and
+// 4.2), imported from calc-core.mjs, and the replay's sides are built from it as replay-idea.md (P1, P4, P8) says.
 // The browser tests drive an installed Edge, Chrome or Chromium (cdp.mjs) and are skipped, with a line that says
 // so, when none is found.
 //   SITE_DIR   the folder of the page, else site/. calc-core.mjs is the one in that folder's parent.
@@ -23,9 +25,17 @@ const calc = () => load('..', 'calc-core.mjs');
 const sampleModule = () => load('src', 'sample.mjs');
 const replayCore = () => load('src', 'replay-core.mjs');
 
-const SETUPS = ['noskill', 'skill'];
-const FIELDS = ['humanLoad', 'time', 'accuracy', 'bill', 'humanUsd', 'tokensUsd'];   // the order of the rows
+/** One of the function's exports, or the failure that says it is not there. */
+async function exported(name) {
+  const value = (await calc())[name];
+  assert.equal(typeof value, 'function', `calc-core.mjs exports no ${name}() (SPEC-16's function)`);
+  return value;
+}
+
+const SETUPS = ['noskill', 'light', 'heavy', 'skill'];                       // the four columns, in their order
+const FIELDS = ['bill', 'tokensUsd', 'time', 'humanLoad', 'rightAtCheckin'];
 const DESIGN_IDS = ['division', 'selfManaging', 'compaction', 'direction', 'planFiles'];
+const ALL_ON = Object.fromEntries(DESIGN_IDS.map((id) => [id, true]));
 
 // ---- the page ----
 
@@ -43,7 +53,7 @@ after(async () => { await (await started?.catch(() => null))?.close(); });
 
 /** The page, freshly opened in a window of 1440x900, after it has drawn. */
 async function openPage() {
-  started ??= launch().then(async (browser) => {
+  started ??= launch({ limit: 900_000 }).then(async (browser) => {
     await browser.viewport(1440, 900);
     await browser.beforeScripts(`window.__visible = ${isVisible};`);
     return browser;
@@ -68,12 +78,12 @@ async function eventually(check, timeout = 15_000) {
   for (;;) {
     const wrong = await check();
     if (!wrong.length) return;
-    if (Date.now() > until) assert.fail(wrong.join('\n'));
+    if (Date.now() > until) assert.fail(wrong.slice(0, 12).join('\n'));
     await sleep(100);
   }
 }
 
-/** Sets a range and fires what a visitor's drag fires; returns the value the range then holds. 'max' is its last. */
+/** Sets a range or a number input and fires what a visitor's drag fires; returns the value it then holds. 'max' is its last. */
 async function setRange(browser, selector, value) {
   const held = await inPage(browser, (selector, value) => {
     const input = document.querySelector(selector);
@@ -87,30 +97,90 @@ async function setRange(browser, selector, value) {
   return held;
 }
 
-// ---- the bill ----
+/** Sets a checkbox to `on` by a click, as a visitor does. */
+async function setCheck(browser, selector, on) {
+  const held = await inPage(browser, (selector, on) => {
+    const input = document.querySelector(selector);
+    if (!input) return null;
+    if (input.checked !== on) input.click();
+    return input.checked;
+  }, selector, on);
+  assert.equal(held, on, `no checkbox ${selector}, or a click does not switch it`);
+}
 
-const readCells = (browser) => inPage(browser, () => [...document.querySelectorAll('#bill [data-setup][data-field]')].map((el) => {
+/** The selectors of the list that the page lacks. */
+const lacking = (browser, selectors) => inPage(browser, (selectors) => selectors.filter((selector) => !document.querySelector(selector)), selectors);
+
+/** The selectors of the list that the page holds, with their counts. */
+const present = (browser, selectors) => inPage(browser, (selectors) => selectors.flatMap((selector) => {
+  const count = document.querySelectorAll(selector).length;
+  return count ? [`${selector}: ${count}`] : [];
+}), selectors);
+
+const near = (text, expected) => text !== null && text !== undefined && text !== ''
+  && Math.abs(Number(text) - expected) <= 1e-9 * Math.max(1, Math.abs(expected));
+const squash = (text) => String(text).replace(/\s+/g, ' ').trim().toLowerCase();
+
+// ---- the first block: #slip ----
+
+const readSlip = (browser) => inPage(browser, () => [...document.querySelectorAll('#slip [data-setup][data-field]')].map((el) => {
   const box = el.getBoundingClientRect();
-  return { setup: el.dataset.setup, field: el.dataset.field, value: el.getAttribute('data-value'), text: el.innerText.trim(),
+  return { setup: el.dataset.setup, field: el.dataset.field, value: el.getAttribute('data-value'), text: el.innerText.replace(/\s+/g, ' ').trim(),
     visible: window.__visible(el), top: box.top, bottom: box.bottom, left: box.left, right: box.right };
 }));
 
-const near = (text, expected) => text !== null && text !== ''
-  && Math.abs(Number(text) - expected) <= 1e-9 * Math.abs(expected);
-
-/** What of the twelve cells is missing, doubled or not what compute() gives. */
-function wrongCells(cells, expected) {
+/** What of the twenty cells is missing, doubled or not what the rows of bills() give. */
+function wrongSlip(cells, rows) {
   const wrong = [];
   for (const setup of SETUPS) {
+    const row = rows[setup];
     for (const field of FIELDS) {
       const found = cells.filter((cell) => cell.setup === setup && cell.field === field);
-      const where = `#bill [data-setup="${setup}"][data-field="${field}"]`;
+      const where = `#slip [data-setup="${setup}"][data-field="${field}"]`;
       if (found.length !== 1) wrong.push(`${where}: ${found.length} elements, not 1`);
-      else if (!near(found[0].value, expected[setup][field])) wrong.push(`${where}: data-value ${found[0].value}, compute() gives ${expected[setup][field]}`);
+      else if (row.state === 'ok') {
+        if (!near(found[0].value, row[field])) wrong.push(`${where}: data-value ${found[0].value}, bills() gives ${row[field]}`);
+      } else {
+        if (found[0].value !== null) wrong.push(`${where}: data-value ${found[0].value} on a row whose state is ${row.state}`);
+        if (!row.why || !squash(found[0].text).includes(squash(row.why))) wrong.push(`${where}: "${found[0].text}" does not print the row's reason "${row.why}"`);
+      }
     }
   }
   return wrong;
 }
+
+/** The data-state of the elements that stand for one column of #slip: named by data-setup, holding its cells alone, or lying over it. */
+const columnStates = (browser, setup) => inPage(browser, (setup) => {
+  const all = [...document.querySelectorAll('#slip [data-setup][data-field]')];
+  const cells = all.filter((cell) => cell.dataset.setup === setup);
+  const others = all.filter((cell) => cell.dataset.setup !== setup);
+  if (!cells.length) return [];
+  const mid = (el) => { const box = el.getBoundingClientRect(); return (box.left + box.right) / 2; };
+  const x = mid(cells[0]);
+  return [...document.querySelectorAll('#slip [data-state]')].filter((el) => {
+    if (el.dataset.setup) return el.dataset.setup === setup;
+    if (cells.some((cell) => el.contains(cell))) return !others.some((cell) => el.contains(cell));
+    const box = el.getBoundingClientRect();
+    return box.width > 0 && box.left <= x && x <= box.right && !others.some((cell) => box.left <= mid(cell) && mid(cell) <= box.right);
+  }).map((el) => el.dataset.state);
+}, setup);
+
+/** The columns with no figure that do not carry their row's state in data-state. */
+async function wrongStates(browser, rows) {
+  const wrong = [];
+  for (const setup of SETUPS.filter((id) => rows[id].state !== 'ok')) {
+    const states = await columnStates(browser, setup);
+    if (!states.length || states.some((state) => state !== rows[setup].state)) wrong.push(`the column of ${setup} carries data-state [${states}], not "${rows[setup].state}"`);
+  }
+  return wrong;
+}
+
+/** The twenty cells of #slip by their selectors. */
+const CELLS = SETUPS.flatMap((setup) => FIELDS.map((field) => `#slip [data-setup="${setup}"][data-field="${field}"]`));
+/** What a dropped log's figures are read from. */
+const SIDES = ['#r-saved .count[data-saved]', 'details#r-log #r-bill [data-side]'];
+
+const rowsAt = async (job = {}) => (await exported('bills'))({ work: 5, there: true, pay: 40, ...job }).setups;
 
 /** The hours a cell's text says, or null when the text gives no number of hours. */
 function hoursIn(text) {
@@ -123,7 +193,97 @@ function hoursIn(text) {
   return number ? Number(number[1]) * (number[2] ? 1000 : 1) : null;
 }
 
-// ---- a visitor's log ----
+/** The first number of a cell's text, "1,234" and "1.2k" read as 1234 and 1200; null with no number. */
+function numberIn(text) {
+  const number = /(\d+(?:\.\d+)?)\s*(k\b)?/i.exec(text.replace(/(\d),(?=\d{3})/g, '$1'));
+  return number ? Number(number[1]) * (number[2] ? 1000 : 1) : null;
+}
+
+const verdictText = (browser) => inPage(browser, () => ['#verdict', '#verdict-more'].map((selector) => document.querySelector(selector))
+  .filter((el) => window.__visible(el)).map((el) => el.innerText).join(' ').replace(/\s+/g, ' ').trim());
+
+/** The figures of money, of hours and of percent a text prints. */
+function figuresIn(text) {
+  const clean = text.replace(/(\d),(?=\d{3})/g, '$1');
+  return {
+    percent: [...clean.matchAll(/(\d+(?:\.\d+)?)\s?%/g)].map((m) => Number(m[1])),
+    usd: [...clean.matchAll(/\$\s?(\d+(?:\.\d+)?)(\s?k\b)?/gi)].map((m) => Number(m[1]) * (m[2] ? 1000 : 1)),
+    hours: [...clean.matchAll(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b(?:\s*(\d+)\s*m)?/gi)].map((m) => Number(m[1]) + (m[2] ? Number(m[2]) / 60 : 0)),
+  };
+}
+
+/**
+ * What the verdict lacks of this skill's saving against another column whose row is ok: the bill as a sum of money, the
+ * tokens (their price) as a sum or a share, the time as hours or a share.
+ */
+function wrongVerdict(text, rows) {
+  const others = ['noskill', 'light', 'heavy'].filter((setup) => rows[setup].state === 'ok').map((setup) => rows[setup]);
+  const saved = (field, per = 1) => others.map((row) => Math.abs(row[field] - rows.skill[field]) / per);
+  const share = (field) => others.map((row) => 100 * Math.abs(row[field] - rows.skill[field]) / row[field]);
+  const said = figuresIn(text);
+  const holds = (figures, wanted, least, part) => wanted.some((value) => figures.some((f) => Math.abs(f - value) <= Math.max(least, part * value)));
+  const wrong = [];
+  if (!holds(said.usd, saved('bill'), 1, 0.03)) wrong.push(`no saving on the bill (${saved('bill').map((v) => v.toFixed(2))} USD) in "${text}"`);
+  if (!holds(said.usd, saved('tokensUsd'), 1, 0.03) && !holds(said.percent, share('tokensUsd'), 1, 0)) {
+    wrong.push(`no saving on tokens (${saved('tokensUsd').map((v) => v.toFixed(2))} USD) in "${text}"`);
+  }
+  if (!/token/i.test(text)) wrong.push(`the word "token" is not in "${text}"`);
+  const hours = [...saved('time', 60), ...saved('humanLoad', 60)];
+  if (!holds(said.hours, hours, 0.5, 0.05) && !holds(said.percent, [...share('time'), ...share('humanLoad')], 1, 0)) {
+    wrong.push(`no saving in time (${hours.map((v) => v.toFixed(1))} hours) in "${text}"`);
+  }
+  return wrong;
+}
+
+// ---- logs written by the test ----
+
+/**
+ * A main log with these contexts, a reply a minute with a typed message before every fifth and a compaction where the
+ * context drops, written as Claude Code writes one, and the same session in the form replay-core reads. `calls` agent
+ * calls of the type `type` stand on the first reply.
+ */
+function madeLog(t, { contexts, output = 500, model = 'claude-opus-5-6', type = null, calls = 0 }) {
+  const name = '99999999-8888-7777-6666-555555555555';
+  const folder = mkdtempSync(join(tmpdir(), 'site-spec-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const start = Date.parse('2026-02-03T08:00:00Z');
+  let lines = 0;
+  const form = { start, end: start, model, compactions: [], agentCalls: [], humanMessages: [], calls: [] };
+  const records = [];
+  const push = (record) => {
+    const at = start + lines++ * 60_000;
+    records.push({ sessionId: name, timestamp: new Date(at).toISOString(), ...record });
+    form.end = at;
+    return at;
+  };
+  contexts.forEach((context, i) => {
+    if (i && context < contexts[i - 1]) {
+      const cut = { trigger: 'auto', preTokens: contexts[i - 1], postTokens: 20_000 };
+      form.compactions.push({ t: push({ type: 'system', subtype: 'compact_boundary', compactMetadata: cut }), before: cut.preTokens, after: cut.postTokens, trigger: cut.trigger });
+    }
+    if (i % 5 === 0) form.humanMessages.push({ t: push({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'Go on' } }) });
+    const read = i && context > contexts[i - 1] ? contexts[i - 1] : 0;
+    const write = context - read - 5;
+    const tools = i === 0 ? Array.from({ length: calls }, (_, k) => ({ type: 'tool_use', id: `use-${k}`, name: 'Agent', input: { subagent_type: type, description: 'a piece', prompt: 'a piece' } })) : [];
+    const at = push({ type: 'assistant', message: {
+      id: `m${i}`, model, role: 'assistant', content: tools.length ? tools : [{ type: 'text', text: 'ok' }], usage: {
+        input_tokens: 5, cache_creation_input_tokens: write, cache_read_input_tokens: read, output_tokens: output,
+        cache_creation: { ephemeral_5m_input_tokens: write, ephemeral_1h_input_tokens: 0 },
+      } } });
+    for (const tool of tools) form.agentCalls.push({ t: at, type, description: 'a piece', id: tool.id, agentId: null });
+    form.calls.push({ t: at, model, context, fresh: 5, cacheWrite: write, cacheWrite1h: 0, cacheRead: read, output, tools: [] });
+  });
+  const path = join(folder, `${name}.jsonl`);
+  writeFileSync(path, `${records.map((record) => JSON.stringify(record)).join('\n')}\n`);
+  return { path, form, replies: contexts.length };
+}
+
+const cycles = (n, steps) => Array.from({ length: n }, () => steps).flat();
+const UNDER = [30_000, 90_000, 150_000, 210_000, 245_000];     // one stretch between two compactions, under 250k
+const OVER = [120_000, 240_000, 360_000, 480_000, 600_000];    // one that runs far past it
+
+/** Under 250k, about 6M of content (some 2M to 3M of work), no agent call. */
+const plainLog = (t, more = {}) => madeLog(t, { contexts: cycles(24, UNDER), ...more });
 
 /** A session of 7 replies whose context passes 250k and compacts by itself, written as Claude Code writes a log. */
 function longLog(t) {
@@ -151,9 +311,9 @@ function longLog(t) {
   return path;
 }
 
-/** Gives the long log to #log-file and waits until the page shows it: 7 replies, not the sample. */
-async function dropLog(t, browser) {
-  await browser.setFiles('#log-file', [longLog(t)]);
+/** Gives a log to #log-file and waits until the page shows it: `calls` replies, not the sample. */
+async function giveLog(browser, path, calls) {
+  await browser.setFiles('#log-file', [path]);
   await eventually(async () => {
     const seen = await inPage(browser, () => ({
       sample: document.querySelector('#log-name')?.getAttribute('data-sample') ?? null,
@@ -161,9 +321,88 @@ async function dropLog(t, browser) {
       calls: document.querySelector('[data-total="calls"]')?.getAttribute('data-value') ?? null,
       error: document.querySelector('#log-error')?.textContent ?? null,
     }));
-    return seen.sample !== 'true' && !seen.loading && seen.calls === '7' ? []
-      : [`the page does not show the log of 7 replies: #log-name data-sample=${seen.sample}, [data-total="calls"] ${seen.calls}, data-loading ${seen.loading}, #log-error "${seen.error}"`];
+    return seen.sample !== 'true' && !seen.loading && seen.calls === String(calls) ? []
+      : [`the page does not show the log of ${calls} replies: #log-name data-sample=${seen.sample}, [data-total="calls"] ${seen.calls}, data-loading ${seen.loading}, #log-error "${seen.error}"`];
   });
+}
+
+const dropLog = (t, browser) => giveLog(browser, longLog(t), 7);
+
+// ---- the replay ----
+
+const readReplay = (browser) => inPage(browser, () => {
+  const replay = document.querySelector('#replay');
+  return {
+    state: replay?.getAttribute('data-state') ?? null,
+    ran: replay?.getAttribute('data-ran') ?? null,
+    saved: [...document.querySelectorAll('#r-saved .count')].map((el) => ({ k: el.getAttribute('data-saved'), value: el.getAttribute('data-value'),
+      text: el.innerText.replace(/\s+/g, ' ').trim(), visible: window.__visible(el) })),
+    bill: [...document.querySelectorAll('details#r-log #r-bill [data-side][data-field]')].map((el) => ({ side: el.dataset.side, field: el.dataset.field,
+      value: el.getAttribute('data-value') })),
+  };
+});
+
+/** The value of #r-bill's one cell of a side and a field; undefined when there is not one. */
+const billCell = (seen, side, field) => {
+  const found = seen.bill.filter((cell) => cell.side === side && cell.field === field);
+  return found.length === 1 ? found[0].value : undefined;
+};
+
+/**
+ * What the replay shows of a session, from replay-idea.md: the log's own is the level of the side it ran on, the function
+ * gives how the other side stands to it, his minutes are set on the log's clock (P1), a log without the skill is held at
+ * 250k before the ratio (P8), and what is saved is the side without the designs less the side with them.
+ */
+async function replayExpected(form, agents = [], { pay = 40, there: set } = {}) {
+  const workOf = await exported('workOf'), bills = await exported('bills');
+  const core = await replayCore();
+  const a = core.analyse(form, agents);
+  const clock = core.workingMinutes(a, 15);
+  const there = set ?? core.sittingsSpan(a) / clock >= 0.5;
+  const side = core.ranWithSkill(a) ? 'skill' : 'noskill';
+  const rows = bills({ work: workOf(a.totals.fresh / 1e6, side, there), there, pay }).setups;
+  const ran = rows[side], other = rows[side === 'skill' ? 'noskill' : 'skill'];
+  assert.deepEqual([ran.state, other.state], ['ok', 'ok'], 'control: the function has a figure at this session\'s job');
+  const level = clock / ran.time;
+  const held = core.hold(a, 250_000);
+  const base = side === 'noskill' ? held : a.totals;
+  const asRan = { tokensUsd: a.totals.cost, time: clock, humanLoad: Math.min(ran.humanLoad * level, clock), rightAtCheckin: ran.rightAtCheckin };
+  const against = { tokensUsd: base.cost * other.tokensUsd / ran.tokensUsd, time: clock * other.time / ran.time, humanLoad: other.humanLoad * level, rightAtCheckin: other.rightAtCheckin };
+  for (const one of [asRan, against]) one.bill = one.tokensUsd + pay * one.humanLoad / 60;
+  const [withThem, without] = side === 'skill' ? [asRan, against] : [against, asRan];
+  return { side, there, clock, cost: a.totals.cost, heldCost: held.cost, ran: asRan, other: against,
+    saved: { bill: without.bill - withThem.bill, tokens: without.tokensUsd - withThem.tokensUsd, time: without.time - withThem.time } };
+}
+
+/** What of #replay, #r-saved and #r-bill is not what replayExpected() gives. */
+async function wrongReplay(browser, expected) {
+  const seen = await readReplay(browser);
+  const wrong = [];
+  if (seen.state !== 'ok') wrong.push(`#replay data-state="${seen.state}", not "ok"`);
+  if (seen.ran !== expected.side) wrong.push(`#replay data-ran="${seen.ran}", not "${expected.side}"`);
+  for (const [k, value] of Object.entries(expected.saved)) {
+    const found = seen.saved.filter((count) => count.k === k);
+    if (found.length !== 1) wrong.push(`#r-saved .count[data-saved="${k}"]: ${found.length} elements, not 1`);
+    else if (!near(found[0].value, value)) wrong.push(`saved ${k}: data-value ${found[0].value}, the two sides give ${value}`);
+  }
+  for (const side of ['ran', 'other']) {
+    for (const [field, value] of Object.entries(expected[side])) {
+      const shown = billCell(seen, side, field);
+      if (!near(shown, value)) wrong.push(`#r-bill [data-side="${side}"][data-field="${field}"]: data-value ${shown}, expected ${value}`);
+    }
+  }
+  return wrong;
+}
+
+/** The page with a made log dropped on it, after the page's own count of its cost matched the test's. */
+async function openWith(t, log) {
+  const browser = await openPage();
+  await giveLog(browser, log.path, log.replies);
+  const cost = await inPage(browser, () => document.querySelector('[data-total="cost"]')?.getAttribute('data-value') ?? null);
+  const { analyse } = await replayCore();
+  const wanted = analyse(log.form).totals.cost;
+  assert.ok(near(cost, wanted), `control: [data-total="cost"] ${cost}, analyse() of the same session gives ${wanted}`);
+  return browser;
 }
 
 // ---- R1, R2 ----
@@ -188,198 +427,500 @@ test('R1: no element of the page links to run/, and the page\'s folder holds no 
   assert.deepEqual([...links, ...(existsSync(join(SITE, 'run')) ? ['the folder run/ is there'] : [])], [], 'the second page, or a link to it, is there');
 });
 
-test('R2: the first main > section is #bill, and the player stands in the second, directly under it', { skip: SKIP }, async () => {
+test('R2: the page is section#bill, then section#log with the player, and no section stands under section#log', { skip: SKIP }, async () => {
   const browser = await openPage();
-  const wrong = await inPage(browser, () => {
-    const [first, second] = document.querySelectorAll('main > section');
-    const found = [];
-    if (first?.id !== 'bill') found.push(`main > section number 1 is ${first ? `section#${first.id}` : 'not there'}, not section#bill`);
-    for (const selector of ['#replay', '#replay #play', '#replay #playhead', '#replay #chart', '#log-name', '#log-folder', '#log-file', '#back']) {
-      if (!second?.matches(selector) && !second?.querySelector(selector)) found.push(`main > section number 2 holds no ${selector}`);
-    }
-    if (first && second && second.getBoundingClientRect().top < first.getBoundingClientRect().bottom - 1) found.push('section number 2 does not stand under section number 1');
-    return found;
+  const seen = await inPage(browser, () => {
+    const log = document.querySelector('section#log');
+    return {
+      main: [...document.querySelectorAll('main > section')].map((section) => section.id),
+      under: [...document.querySelectorAll('section')].filter((section) => log && !log.contains(section)
+        && log.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).map((section) => section.id || section.className),
+      lacks: ['#h-log', '.lead', '#log-folder', '#log-file', '#back', '#log-name[data-sample]', '#session-pick', '#sessions', '#log-error', '#missing', '#replay']
+        .filter((selector) => !log?.querySelector(selector)),
+    };
   });
-  assert.deepEqual(wrong, [], 'the order of the sections');
+  assert.deepEqual(seen, { main: ['bill', 'log'], under: [], lacks: [] });
 });
 
-test('R2: #designs stands after #replay in the document', { skip: SKIP }, async () => {
+test('page-names 2: at 1440x900 #pay lies in the first 900 px of the page', { skip: SKIP }, async () => {
   const browser = await openPage();
-  const wrong = await inPage(browser, () => {
-    const replay = document.querySelector('#replay'), designs = document.querySelector('#designs');
-    if (!replay) return 'no #replay';
-    if (!designs) return 'no #designs';
-    return replay.compareDocumentPosition(designs) === Node.DOCUMENT_POSITION_FOLLOWING ? '' : '#designs does not stand after #replay';
+  const bottom = await inPage(browser, () => {
+    const el = document.querySelector('#pay');
+    return window.__visible(el) ? el.getBoundingClientRect().bottom + scrollY : null;
   });
-  assert.equal(wrong, '');
+  assert.notEqual(bottom, null, '#pay is not visible');
+  assert.ok(bottom <= 900, `#pay ends at ${bottom} px, past 900`);
 });
 
-test('R2, page-names 2: at 1440x900 #pay lies in the first 900 px and the top of #replay in the first 1,800 px', { skip: SKIP }, async () => {
+test('page-names 2: #questions holds [data-question] in the first block, and #whys is folded there', { skip: SKIP }, async () => {
   const browser = await openPage();
-  const [pay, replay] = await inPage(browser, () => ['#pay', '#replay'].map((selector) => {
-    const el = document.querySelector(selector);
-    if (!window.__visible(el)) return null;   // a hidden element has a box at 0, which would be inside every bound
-    const box = el.getBoundingClientRect();
-    return { top: box.top + scrollY, bottom: box.bottom + scrollY };
-  }));
-  assert.ok(pay, '#pay is not visible');
-  assert.ok(replay, '#replay is not visible');
-  assert.ok(pay.bottom <= 900, `#pay ends at ${pay.bottom} px, past 900`);
-  assert.ok(replay.top <= 1800, `#replay starts at ${replay.top} px, past 1800`);
-});
-
-test('page-names 2: input[data-design], #links, #loss, [data-plain], [data-result], [data-loses], #setups and #whys are not on the page', { skip: SKIP }, async () => {
-  const browser = await openPage();
-  const found = await inPage(browser, (selectors) => selectors.flatMap((selector) => {
-    const count = document.querySelectorAll(selector).length;
-    return count ? [`${selector}: ${count}`] : [];
-  }), ['input[data-design]', '#links', '#loss', '[data-plain]', '[data-result]', '[data-loses]', '#setups', '#whys']);
-  assert.deepEqual(found, [], 'on the page, where page-names.md says they are not');
-});
-
-test('page-names 2: #log-error, #missing, [data-total], #receipt, [data-question] and #sessions stay on the page', { skip: SKIP }, async () => {
-  const browser = await openPage();
-  const missing = await inPage(browser, (selectors) => selectors.filter((selector) => !document.querySelector(selector)),
-    ['#log-error', '#missing', '[data-total]', '#receipt', '[data-question]', '#sessions']);
-  assert.deepEqual(missing, [], 'not on the page any more');
+  assert.deepEqual(await lacking(browser, ['#bill #questions [data-question]', '#bill #whys']), [], 'not in the first block');
+  const folded = await inPage(browser, () => {
+    const el = document.querySelector('#whys');
+    const details = el.closest('details') ?? el.querySelector('details');
+    if (details) return !details.open;
+    return Boolean(el.querySelector('[aria-expanded="false"]') ?? document.querySelector('[aria-controls="whys"][aria-expanded="false"]'));
+  });
+  assert.equal(folded, true, '#whys is not folded');
 });
 
 // ---- R3, R7: the bill ----
 
-test('R7 (bar B7): at #pay 40 and #size 3 the twelve cells hold in data-value what compute({ pay: 40, size: 1000 }) gives', { skip: SKIP }, async () => {
-  const expected = (await calc()).compute({ pay: 40, size: 1000 }).setups;
+test('R7 (bar B7): the block opens at pay 40 and a job of 5M with him there: #pay, #work and #there', { skip: SKIP }, async () => {
   const browser = await openPage();
-  assert.deepEqual(wrongCells(await readCells(browser), expected), [], 'the twelve cells');
-});
-
-test('R7, page-names 2: #pay is a range from 10 to 200 that opens at 40, #size one from 1 to 4 that opens at 3', { skip: SKIP }, async () => {
-  const browser = await openPage();
-  const ranges = await inPage(browser, () => ['#pay', '#size'].map((selector) => {
+  const seen = await inPage(browser, () => ['#pay', '#work', '#there'].map((selector) => {
     const input = document.querySelector(selector);
-    return input && { type: input.type, min: input.min, max: input.max, value: input.value };
+    if (!input || !input.closest('section#bill')) return null;
+    return input.type === 'checkbox' ? { type: input.type, checked: input.checked } : { type: input.type, min: input.min, max: input.max, value: input.value };
   }));
-  assert.deepEqual(ranges, [{ type: 'range', min: '10', max: '200', value: '40' }, { type: 'range', min: '1', max: '4', value: '3' }]);
+  assert.deepEqual(seen, [
+    { type: 'range', min: '10', max: '200', value: '40' },
+    { type: 'number', min: '0.2', max: '50', value: '5' },
+    { type: 'checkbox', checked: true },
+  ]);
+  assert.equal(await inPage(browser, () => document.querySelector('#work').step), '0.1', '#work step');
+  assert.deepEqual(await present(browser, ['#size', '#mix-a', '#mix-b']), [], 'controls that are gone');
 });
 
-test('R7, page-names 2: two columns, "No skill" and "This skill", with rows humanLoad, time, accuracy, bill, humanUsd, tokensUsd', { skip: SKIP }, async () => {
+test('R7 (bar B7): at pay 40 and the 5M job the cells of #slip hold in data-value what bills() gives', { skip: SKIP }, async () => {
   const browser = await openPage();
-  const cells = await readCells(browser);
-  assert.deepEqual([...new Set(cells.map((cell) => cell.setup))].sort(), [...SETUPS], 'the setups the bill has a column of');
-  const column = (setup) => cells.filter((cell) => cell.setup === setup);
-  for (const setup of SETUPS) {
-    assert.deepEqual(column(setup).map((cell) => cell.field), FIELDS, `the fields of ${setup} in the document`);
-    column(setup).slice(1).forEach((cell, i) => assert.ok(cell.top > column(setup)[i].top + 1, `${setup}: the row of ${cell.field} does not stand under the row of ${column(setup)[i].field}`));
+  assert.deepEqual(await lacking(browser, CELLS), [], 'no cell of the bill');
+  const rows = await rowsAt();
+  assert.deepEqual(wrongSlip(await readSlip(browser), rows), []);
+  assert.deepEqual(await wrongStates(browser, rows), []);
+});
+
+test('R3, R8: #slip has a column for each of no skill, light, heavy and this skill, in that order, and a row for each of the five figures', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  const cells = await readSlip(browser);
+  assert.equal(cells.length, 20, 'the number of cells');
+  const of = (setup, field) => cells.filter((cell) => cell.setup === setup && cell.field === field);
+  for (const setup of SETUPS) for (const field of FIELDS) assert.equal(of(setup, field).length, 1, `${setup} ${field}`);
+  const mid = (cell, a, b) => (cell[a] + cell[b]) / 2;
+  for (const field of FIELDS) {
+    const row = SETUPS.map((setup) => of(setup, field)[0]);
+    row.slice(1).forEach((cell, i) => {
+      assert.ok(mid(cell, 'left', 'right') > row[i].right, `${field}: the column of ${cell.setup} does not stand right of ${row[i].setup}`);
+      assert.ok(Math.min(cell.bottom, row[i].bottom) > Math.max(cell.top, row[i].top), `${field}: ${cell.setup} and ${row[i].setup} are not in one row`);
+    });
   }
-  column('noskill').forEach((left, i) => {
-    const right = column('skill')[i];
-    assert.ok(Math.min(left.bottom, right.bottom) > Math.max(left.top, right.top), `${left.field}: the two cells are not in one row`);
-    assert.ok(Math.max(left.left, right.left) >= Math.min(left.right, right.right) - 1, `${left.field}: the two cells are not in two columns`);
-  });
-  const words = (await inPage(browser, () => document.querySelector('#bill').innerText)).toLowerCase().replace(/\s+/g, ' ');
-  assert.ok(words.includes('no skill') && words.includes('this skill'), '#bill does not say "No skill" and "This skill"');
+  for (const setup of SETUPS) {
+    const column = cells.filter((cell) => cell.setup === setup);
+    assert.equal(new Set(column.map((cell) => Math.round(cell.top))).size, 5, `${setup}: the five figures are not in five rows`);
+  }
+  const words = squash(await inPage(browser, () => document.querySelector('#bill').innerText));
+  assert.deepEqual(['no skill', 'light skill', 'heavy skill', 'this skill'].filter((name) => !words.includes(name)), [], 'column names #bill does not say');
 });
 
-test('R3: the twelve cells are visible, and the text of humanLoad and time is in hours, for no skill and this skill', { skip: SKIP }, async () => {
-  const expected = (await calc()).compute({ pay: 40, size: 1000 }).setups;
+test('R3: each figure of an ok column is visible, rounded from its data-value, with the job\'s time and his time in hours', { skip: SKIP }, async () => {
   const browser = await openPage();
-  const cells = await readCells(browser);
+  const cells = await readSlip(browser);
+  assert.equal(cells.length, 20, 'the number of cells');
+  assert.deepEqual(cells.filter((cell) => !cell.visible).map((cell) => `${cell.setup} ${cell.field}`), [], 'cells that are not visible');
+  const valued = cells.filter((cell) => cell.value !== null);
+  assert.ok(valued.some((cell) => cell.setup === 'noskill') && valued.some((cell) => cell.setup === 'skill'), 'control: no skill and this skill have figures');
   const wrong = [];
-  for (const setup of SETUPS) {
-    for (const field of FIELDS) {
-      const cell = cells.find((c) => c.setup === setup && c.field === field);
-      if (!cell?.visible) { wrong.push(`${setup} ${field}: ${cell ? 'not visible' : 'no cell'}`); continue; }
-      if (field !== 'humanLoad' && field !== 'time') continue;
-      const hours = expected[setup][field] / 60, said = hoursIn(cell.text);
-      // "rounded for the eye": to within half an hour or 5%, which minutes and days are far outside of.
-      if (said === null || Math.abs(said - hours) > Math.max(0.5, 0.05 * hours)) wrong.push(`${setup} ${field}: the text is "${cell.text}", the figure is ${hours.toFixed(2)} hours`);
-    }
+  for (const cell of valued) {
+    const value = Number(cell.value);
+    const time = cell.field === 'time' || cell.field === 'humanLoad';
+    const share = cell.field === 'rightAtCheckin';
+    const said = time ? hoursIn(cell.text) : numberIn(cell.text);
+    const wanted = time ? value / 60 : share ? value * 100 : value;
+    const off = time ? Math.max(0.5, 0.05 * wanted) : share ? 1 : Math.max(1, 0.02 * wanted);
+    if (said === null || Math.abs(said - wanted) > off) wrong.push(`${cell.setup} ${cell.field}: the text is "${cell.text}", the figure is ${wanted.toFixed(2)}${time ? ' hours' : share ? ' percent' : ' USD'}`);
   }
-  assert.deepEqual(wrong, [], 'the human\'s time beside the bill');
+  assert.deepEqual(wrong, []);
 });
 
-test('R7: the twelve cells follow the sliders, #pay set to 100 and then #size to 2 (a job of 100M)', { skip: SKIP }, async () => {
-  const { compute } = await calc();
-  const atOpening = compute({ pay: 40, size: 1000 }).setups;
-  const dearer = compute({ pay: 100, size: 1000 }).setups;
-  const smaller = compute({ pay: 100, size: 100 }).setups;
-  assert.notEqual(dearer.noskill.humanUsd, atOpening.noskill.humanUsd, 'control: the pay changes the figures');
-  assert.notEqual(smaller.noskill.tokensUsd, dearer.noskill.tokensUsd, 'control: the size changes the figures');
+test('R7: the cells follow #pay, #work and #there', { skip: SKIP }, async () => {
   const browser = await openPage();
-  assert.equal(await setRange(browser, '#pay', 100), '100');
-  await eventually(async () => wrongCells(await readCells(browser), dearer));
-  assert.equal(await setRange(browser, '#size', 2), '2');
-  await eventually(async () => wrongCells(await readCells(browser), smaller));
+  assert.deepEqual(await lacking(browser, ['#pay', '#work', '#there', '#slip [data-setup][data-field]']), []);
+  const atOpening = await rowsAt(), dearer = await rowsAt({ pay: 100 });
+  const bigger = await rowsAt({ pay: 100, work: 16 }), away = await rowsAt({ pay: 100, work: 16, there: false });
+  assert.notEqual(dearer.noskill.bill, atOpening.noskill.bill, 'control: the pay moves the bill');
+  assert.notEqual(bigger.noskill.bill, dearer.noskill.bill, 'control: the job moves the bill');
+  assert.notEqual(away.noskill.bill, bigger.noskill.bill, 'control: his being there moves the bill');
+  await setRange(browser, '#pay', 100);
+  await eventually(async () => wrongSlip(await readSlip(browser), dearer));
+  await setRange(browser, '#work', 16);
+  await eventually(async () => wrongSlip(await readSlip(browser), bigger));
+  await setCheck(browser, '#there', false);
+  await eventually(async () => wrongSlip(await readSlip(browser), away));
+});
+
+test('R3, R7: a job the function has no figure for leaves the cells with no data-value, the row\'s reason and data-state on each column', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#work', '#slip [data-setup][data-field]']), []);
+  const rows = await rowsAt({ work: 0.1 });
+  assert.deepEqual(SETUPS.map((setup) => rows[setup].state).filter((state) => state === 'ok'), [], 'control: no row is ok at 0.1M');
+  await setRange(browser, '#work', 0.1);
+  await eventually(async () => [...wrongSlip(await readSlip(browser), rows), ...await wrongStates(browser, rows)]);
+});
+
+test('R7: the bill\'s cells are the largest figures of the first block', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  const sizes = await inPage(browser, () => {
+    const found = { bill: [], cells: [], other: [] };
+    const block = document.querySelector('section#bill');
+    if (!block) return found;
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const el = node.parentElement;
+      if (!/\d/.test(node.data) || el instanceof SVGElement || el.closest('option, script, style') || !window.__visible(el)) continue;
+      const cell = el.closest('#slip [data-setup][data-field]');
+      const size = parseFloat(getComputedStyle(el).fontSize);
+      if (cell?.dataset.field === 'bill') { if (cell.hasAttribute('data-value')) found.bill.push({ size, setup: cell.dataset.setup }); }
+      else found[cell ? 'cells' : 'other'].push({ size, text: node.data.trim().slice(0, 60) });
+    }
+    return found;
+  });
+  assert.ok(sizes.bill.length >= 2, `the bill's cells with a figure: ${sizes.bill.length}`);
+  const least = Math.min(...sizes.bill.map((found) => found.size));
+  assert.deepEqual(sizes.cells.filter((found) => found.size >= least), [], `figures of other rows as large as the bill (${least} px)`);
+  assert.deepEqual(sizes.other.filter((found) => found.size > least), [], `figures of the block larger than the bill (${least} px)`);
+});
+
+test('R7: the verdict says what this skill saves on the bill, in tokens and in time', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#work', '#verdict']), [], 'the job and the verdict about it');
+  const text = await verdictText(browser);
+  assert.ok(figuresIn(text).usd.length, `no sum of money in the verdict "${text}"`);
+  assert.match(text, /token/i, 'the verdict does not speak of tokens');
+  assert.ok(figuresIn(text).hours.length || figuresIn(text).percent.length, `no hours and no share in the verdict "${text}"`);
+  assert.deepEqual(wrongVerdict(text, await rowsAt()), []);
 });
 
 // ---- R4: the designs ----
 
-const readRows = (browser) => inPage(browser, () => [...document.querySelectorAll('#designs [data-design]')].map((el) => {
-  const figures = el.querySelectorAll('[data-figure]');
-  const box = el.getBoundingClientRect();
-  return { id: el.dataset.design, figure: figures.length === 1 ? figures[0].textContent.replace(/\s+/g, ' ').trim() : `${figures.length} [data-figure]`,
-    percentages: [...new Set(el.textContent.match(/\d+(\.\d+)?\s*%/g))], visible: window.__visible(el) && window.__visible(figures[0]), top: box.top, bottom: box.bottom };
-}));
+test('R4: the five switches stand at the top of the first block, above the bill, in the order of the designs, all on', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  const seen = await inPage(browser, () => {
+    const slip = document.querySelector('#slip')?.getBoundingClientRect();
+    return {
+      links: ['#links', '#loss'].filter((selector) => !document.querySelector(`section#bill ${selector}`)),
+      switches: [...document.querySelectorAll('section#bill #designs input[data-design]')].map((el) => {
+        const shown = [el, ...el.labels].filter(window.__visible);
+        return { id: el.dataset.design, type: el.type, checked: el.checked,
+          above: Boolean(slip) && shown.length > 0 && shown.every((one) => one.getBoundingClientRect().bottom <= slip.top + 1) };
+      }),
+    };
+  });
+  assert.deepEqual(seen.switches, DESIGN_IDS.map((id) => ({ id, type: 'checkbox', checked: true, above: true })), 'the switches of #designs');
+  assert.deepEqual(seen.links, [], 'not beside the switches');
+});
 
-test('R4, page-names 2: #designs holds five [data-design] rows in the order of number, each with DESIGNS[i].figure in its [data-figure]', { skip: SKIP }, async () => {
+for (const [i, id] of DESIGN_IDS.entries()) {
+  test(`R4 (bar B7): design ${i + 1} (${id}) off moves this skill's cells to what bills() gives, and on again moves them back`, { skip: SKIP }, async () => {
+    const browser = await openPage();
+    assert.deepEqual(await lacking(browser, [`#designs input[data-design="${id}"]`, '#slip [data-setup][data-field]']), []);
+    const on = await rowsAt(), off = await rowsAt({ designs: { ...ALL_ON, [id]: false } });
+    assert.ok(FIELDS.some((field) => off.skill[field] !== on.skill[field]), `control: design ${i + 1} off moves a figure of the function`);
+    await setCheck(browser, `#designs input[data-design="${id}"]`, false);
+    await eventually(async () => wrongSlip(await readSlip(browser), off));
+    await setCheck(browser, `#designs input[data-design="${id}"]`, true);
+    await eventually(async () => wrongSlip(await readSlip(browser), on));
+  });
+}
+
+test('R4, R7: the verdict follows the switches, design 1 off', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#designs input[data-design="division"]', '#verdict']), []);
+  const off = await rowsAt({ designs: { ...ALL_ON, division: false } });
+  await setCheck(browser, '#designs input[data-design="division"]', false);
+  await eventually(async () => wrongVerdict(await verdictText(browser), off));
+});
+
+test('R4, page-names 2: [data-plain], [data-result], #setups and #slip-with are not on the page', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#designs input[data-design]']), [], 'control: #designs holds its switches');
+  assert.deepEqual(await present(browser, ['[data-plain]', '[data-result]', '#setups', '#slip-with']), [], 'on the page');
+});
+
+test('page-names 1: DESIGNS is the five designs { id, number, name, figure } in order', async () => {
   const { DESIGNS } = await calc();
-  const browser = await openPage();
-  const rows = await readRows(browser);
-  assert.deepEqual(rows.map((row) => row.id), DESIGN_IDS, 'the rows of #designs');
-  assert.deepEqual(rows.map((row) => row.figure), DESIGNS.map((design) => design.figure ?? 'DESIGNS has no figure'), 'the text of each [data-figure]');
-  assert.deepEqual(rows.filter((row) => !row.visible).map((row) => row.id), [], 'rows that are not visible');
-  rows.slice(1).forEach((row, i) => assert.ok(row.top >= rows[i].bottom - 1, `${row.id} does not stand under ${rows[i].id}`));
+  assert.deepEqual(DESIGNS.map((design) => [design.id, design.number]), DESIGN_IDS.map((id, i) => [id, i + 1]));
+  for (const design of DESIGNS) assert.deepEqual(['name', 'figure'].filter((key) => typeof design[key] !== 'string' || !design[key]), [], `${design.id} lacks`);
 });
 
-test('R4, page-names 2: #designs holds no input', { skip: SKIP }, async () => {
-  const browser = await openPage();
-  assert.equal(await inPage(browser, () => document.querySelector('#designs')?.querySelectorAll('input').length ?? 'no #designs'), 0);
-});
-
-test('R4: a row of #designs holds no percentage but its own of 27%, 9%, 11% and 40%, and design 5\'s row 31%, 33%, 27%, 70% and 35%', { skip: SKIP }, async () => {
-  const browser = await openPage();
-  const rows = await readRows(browser);
-  assert.deepEqual(rows.map((row) => row.percentages), [['27%'], ['9%'], ['11%'], ['40%'], ['31%', '33%', '27%', '70%', '35%']], 'the percentages of the five rows');
-  const all = await inPage(browser, () => [...new Set(document.querySelector('#designs').textContent.match(/\d+(\.\d+)?\s*%/g))]);
-  assert.deepEqual(all, ['27%', '9%', '11%', '40%', '31%', '33%', '70%', '35%'], 'the percentages of #designs, what stands outside the rows included');
-});
-
-test('R4, page-names 1: DESIGNS[i].figure is the README\'s result line, 27%, 9%, 11% and 40% lower for designs 1 to 4', async () => {
+test('page-names 1: DESIGNS[i].figure is the README\'s result line', async () => {
   const lines = readFileSync(join(ROOT, 'README.md'), 'utf8').split(/\r?\n/);
   const results = lines.flatMap((line, i) => /^\*\*[1-5]\. /.test(line) ? [lines.slice(i + 1).find((next) => next.trim()).replaceAll('**', '').trim()] : []);
   assert.equal(results.length, 5, 'the README has five designs');
   const { DESIGNS } = await calc();
   assert.deepEqual(DESIGNS.map((design) => design.figure), results);
-  [27, 9, 11, 40].forEach((percent, i) => assert.ok(DESIGNS[i].figure.startsWith(`Token price ${percent}% lower`), `design ${i + 1}: ${DESIGNS[i].figure}`));
 });
 
-test('R4, page-names 1: calc-core.mjs exports no computeDesigns, LINKS, DESIGN_SIZE or JOB_CONTENT', async () => {
+test('page-names 1: calc-core.mjs exports no computeDesigns, DESIGN_SIZE or JOB_CONTENT', async () => {
   const module = await calc();
-  assert.deepEqual(['computeDesigns', 'LINKS', 'DESIGN_SIZE', 'JOB_CONTENT'].filter((name) => name in module), []);
+  assert.deepEqual(['computeDesigns', 'DESIGN_SIZE', 'JOB_CONTENT'].filter((name) => name in module), []);
 });
 
-test('page-names 1: DESIGNS is five rows { id, number, name, figure } with no moves, changes or why', async () => {
-  const { DESIGNS } = await calc();
-  assert.deepEqual(DESIGNS.map((design) => [design.id, design.number]), DESIGN_IDS.map((id, i) => [id, i + 1]));
-  for (const design of DESIGNS) {
-    assert.deepEqual(['name', 'figure'].filter((key) => typeof design[key] !== 'string' || !design[key]), [], `${design.id} lacks`);
-    assert.deepEqual(['moves', 'changes', 'why'].filter((key) => key in design), [], `${design.id} still holds`);
-  }
-});
-
-test('page-names 1: the exports that stay are there, and compute() opens at pay 40 and size 1000 with six figures a setup', async () => {
+test('page-names 1 (calc-design.md 4.1): calc-core.mjs exports the names of the function and those that stay', async () => {
   const module = await calc();
-  const stay = ['compute', 'DESIGNS', 'DATA', 'README_RIGHT', 'GUESS', 'MODEL_PRICE', 'modelPrice', 'QUESTIONS', 'questionsOf',
-    'SETUP_IDS', 'SETUP_NAMES', 'SETUPS', 'FLAT', 'riseAt', 'evaluate', 'resultOf', 'setupsWith', 'hourOf', 'REDONE'];
-  assert.deepEqual(stay.filter((name) => !(name in module)), [], 'exports that are gone');
-  const { setups } = module.compute();
-  assert.deepEqual(setups, module.compute({ pay: 40, size: 1000 }).setups, 'compute() is not compute({ pay: 40, size: 1000 })');
-  for (const setup of ['noskill', 'light', 'heavy', 'skill']) {
-    assert.deepEqual(['tokensUsd', 'humanUsd', 'bill', 'humanLoad', 'time', 'accuracy'].filter((field) => !Number.isFinite(setups[setup]?.[field])), [], `${setup} lacks`);
-    assert.ok(setups[setup].accuracy >= 0 && setups[setup].accuracy <= 1, `${setup}: accuracy ${setups[setup].accuracy} is not from 0 to 1`);
-  }
+  const names = ['bill', 'bills', 'termOf', 'workOf', 'keyOf', 'designsOf', 'cell', 'unsourced', 'refuse', 'rule', 'R_JOBS', 'RANGE',
+    'ONE_SESSION_SIZES', 'DESIGN_IDS', 'SETUP_IDS', 'COLUMNS', 'PICKS', 'RFIG', 'F_PLAN', 'hourOf', 'questionsOf', 'REDONE', 'modelPrice',
+    'QUESTIONS', 'DESIGNS', 'GUESS', 'DATA', 'A_MIN', 'SETUP_NAMES'];
+  assert.deepEqual(names.filter((name) => !(name in module)), [], 'exports that are not there');
 });
 
-// ---- R5 and page-names 3: the player and its sample ----
+// ---- R16: the words around the figures ----
+
+test('R16: the title, the description, the link\'s preview, #h-bill and the lead are there and say neither "Context is the price" nor "done two ways"', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  const words = await inPage(browser, () => {
+    const meta = (selector) => document.querySelector(selector)?.getAttribute('content') ?? '';
+    return [
+      ['title', document.title],
+      ['meta description', meta('meta[name="description"]')],
+      ['og:title', meta('meta[property="og:title"]')],
+      ['og:description', meta('meta[property="og:description"]')],
+      ['og:image:alt', meta('meta[property="og:image:alt"]')],
+      ['#h-bill', document.querySelector('#h-bill')?.textContent ?? ''],
+      ['the lead of #bill', document.querySelector('#bill .lead')?.textContent ?? ''],
+    ];
+  });
+  assert.deepEqual(words.filter(([, text]) => !text.trim()).map(([where]) => where), [], 'not there, or empty');
+  assert.deepEqual(words.filter(([, text]) => /context is the price|done two ways/.test(squash(text))), [], 'the old words');
+});
+
+// ---- R9: the replay ----
+
+const PARTS = ['#r-verdict', '#r-saved', '#r-limit', '#r-etc', '#play', '#playhead', '#ticker', '#r-how', 'details#r-log'];
+
+test('R9, page-names 3: #replay holds its parts in their order, with data-state and data-ran', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  const seen = await inPage(browser, (parts) => {
+    const replay = document.querySelector('#replay');
+    const found = parts.map((selector) => replay?.querySelector(selector) ?? null);
+    const rank = [0, 1, 2, 3, 4, 4, 4, 5, 6];   // #play, #playhead and #ticker are one group
+    const disordered = [];
+    found.forEach((el, i) => found.forEach((other, j) => {
+      if (el && other && rank[i] < rank[j] && !(el.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING)) disordered.push(`${parts[j]} stands before ${parts[i]}`);
+    }));
+    return { lacks: parts.filter((_, i) => !found[i]), disordered, state: replay?.getAttribute('data-state') ?? null, ran: replay?.getAttribute('data-ran') ?? null,
+      folded: replay?.querySelector('details#r-log')?.open ?? null };
+  }, PARTS);
+  assert.deepEqual(seen, { lacks: [], disordered: [], state: 'ok', ran: 'skill', folded: false }, 'on the sample, which ran with this skill');
+});
+
+test('R9: on the sample #r-saved holds three visible counts, bill, tokens and time, with data-value, and the verdict, the limit\'s line and his time stand', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  const { saved } = await readReplay(browser);
+  assert.deepEqual(saved.map((count) => count.k), ['bill', 'tokens', 'time'], 'the counts of #r-saved');
+  assert.deepEqual(saved.filter((count) => !count.visible || count.value === null || !Number.isFinite(Number(count.value))), [], 'counts with no figure to see');
+  const hidden = await inPage(browser, () => ['#r-verdict', '#r-limit', '#r-etc'].filter((selector) => {
+    const el = document.querySelector(selector);
+    return !window.__visible(el) || !el.innerText.trim();
+  }));
+  assert.deepEqual(hidden, [], 'not visible, or empty, on a session with logs past the limit');
+  const { analyse, hold } = await replayCore();
+  const session = (await sampleModule()).sampleSession();
+  assert.ok(hold(analyse(session.main, Object.values(session.agents)), 250_000).passed > 0, 'control: a log of the sample ran past the limit');
+});
+
+test('R9, page-names 3: #r-bill holds the two sides and #totals the nine counts, each with data-value', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  const { bill } = await readReplay(browser);
+  const wrong = [];
+  for (const side of ['ran', 'other']) {
+    for (const field of ['tokensUsd', 'sent', 'time', 'humanLoad', 'rightAtCheckin', 'bill']) {
+      const found = bill.filter((cell) => cell.side === side && cell.field === field);
+      if (found.length !== 1) wrong.push(`#r-bill ${side} ${field}: ${found.length} elements, not 1`);
+      else if (field !== 'sent' && !Number.isFinite(Number(found[0].value ?? 'none'))) wrong.push(`#r-bill ${side} ${field}: data-value ${found[0].value}`);
+    }
+  }
+  const totals = await inPage(browser, (keys) => keys.filter((key) => {
+    const found = document.querySelectorAll(`details#r-log #totals [data-total="${key}"]`);
+    return found.length !== 1 || !Number.isFinite(Number(found[0].getAttribute('data-value') ?? 'none'));
+  }), ['calls', 'sent', 'fresh', 'cacheWrite', 'cacheRead', 'output', 'compactions', 'agentCalls', 'cost']);
+  assert.deepEqual([...wrong, ...totals.map((key) => `#totals [data-total="${key}"] is not there once with a data-value`)], []);
+});
+
+test('R9: what #r-saved prints is the side without the designs less the side with them, as #r-bill has the two', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  const seen = await readReplay(browser);
+  assert.equal(seen.ran, 'skill', 'the sample ran with this skill');
+  const wrong = [];
+  for (const [k, field] of [['bill', 'bill'], ['tokens', 'tokensUsd'], ['time', 'time']]) {
+    const shown = seen.saved.find((count) => count.k === k)?.value ?? null;
+    const difference = Number(billCell(seen, 'other', field) ?? NaN) - Number(billCell(seen, 'ran', field) ?? NaN);
+    if (!near(shown, difference)) wrong.push(`saved ${k}: data-value ${shown}, #r-bill gives ${difference}`);
+  }
+  assert.deepEqual(wrong, []);
+});
+
+test('R9: the sample\'s figures are its own log on the side it ran on, and the function\'s ratio for the side without the designs', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#r-saved .count[data-saved]', 'details#r-log #r-bill [data-side]']), []);
+  const session = (await sampleModule()).sampleSession();
+  const expected = await replayExpected(session.main, Object.values(session.agents));
+  assert.equal(expected.side, 'skill', 'control: the sample ran with this skill');
+  assert.deepEqual(await wrongReplay(browser, expected), []);
+});
+
+test('R9: the replay sets the five designs on, whatever the first block\'s switches say', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#designs input[data-design="planFiles"]', '#r-saved .count[data-saved]']), []);
+  const before = await readReplay(browser);
+  for (const id of DESIGN_IDS) await setCheck(browser, `#designs input[data-design="${id}"]`, false);
+  await sleep(500);
+  assert.deepEqual(await readReplay(browser), before, '#replay moved with a switch of the first block');
+});
+
+test('R9: #playhead counts the minutes of the session\'s clock, and no figure of #r-saved moves as it moves, while #ticker does', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#replay #playhead', '#replay #ticker', '#r-saved .count[data-saved]']), []);
+  const { analyse, workingMinutes } = await replayCore();
+  const session = (await sampleModule()).sampleSession();
+  const clock = workingMinutes(analyse(session.main, Object.values(session.agents)), 15);
+  const max = await inPage(browser, () => Number(document.querySelector('#playhead').max));
+  assert.ok(Math.abs(max - clock) <= 1, `#playhead max is ${max}, the session's clock ${clock} minutes`);
+  const figures = async () => (await readReplay(browser)).saved.map((count) => [count.k, count.value, count.text]);
+  const ticker = () => inPage(browser, () => document.querySelector('#ticker').innerText);
+  const seen = [];
+  for (const head of [0, Math.round(clock / 2), 'max']) {
+    await setRange(browser, '#playhead', head);
+    await sleep(300);
+    seen.push({ figures: await figures(), ticker: await ticker() });
+  }
+  assert.deepEqual(seen[0].figures, seen[2].figures, '#r-saved between the start and the end');
+  assert.deepEqual(seen[1].figures, seen[2].figures, '#r-saved between the middle and the end');
+  assert.equal(new Set(seen.map((at) => at.ticker)).size, 3, 'control: #ticker at the start, the middle and the end');
+});
+
+/** What in #replay draws one thing per reply: a canvas, a long run of like elements, or one long drawn path. */
+const drawings = (browser) => inPage(browser, () => {
+  const replay = document.querySelector('#replay');
+  if (!replay) return ['no #replay'];
+  const found = [];
+  if (replay.querySelector('canvas')) found.push('a canvas');
+  for (const el of [replay, ...replay.querySelectorAll('*')]) {
+    if (el.matches('select, datalist, optgroup')) continue;
+    const tags = {};
+    for (const child of el.children) if (child.getClientRects().length) tags[child.tagName] = (tags[child.tagName] ?? 0) + 1;
+    for (const [tag, count] of Object.entries(tags)) if (count >= 30) found.push(`${count} <${tag.toLowerCase()}> in ${el.id || el.className || el.tagName}`);
+    if ((el.getAttribute('d') ?? el.getAttribute('points') ?? '').match(/-?\d+(\.\d+)?/g)?.length >= 100) found.push(`a drawn line of many points (${el.tagName})`);
+  }
+  return found;
+});
+
+test('R9: #replay holds no canvas and no bar per reply, on the sample and on a dropped log of 60 replies', { skip: SKIP }, async (t) => {
+  const browser = await openPage();
+  assert.deepEqual(await drawings(browser), [], 'on the sample');
+  const log = madeLog(t, { contexts: cycles(12, UNDER) });
+  await giveLog(browser, log.path, log.replies);
+  await setRange(browser, '#playhead', 'max');
+  await sleep(300);
+  assert.deepEqual(await drawings(browser), [], 'on the dropped log');
+});
+
+test('R9, page-names 3: #chart, #tip, #agents, the counters, #hold, #log-badge, #receipt and the held figures are not on the page', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#replay #play']), [], 'control: the replay is there');
+  assert.deepEqual(await present(browser, ['#chart', '#tip', '#agents', 'ul.key', '.counters', '#c-sent', '#c-sent-label', '#c-again', '#c-context', '#c-cost', '#c-time',
+    '#hold', '#log-badge', '#replay canvas', '#receipt', '[data-held]', '#b-held-label', '#b-says', '#curve', '#limit']), [], 'on the page');
+});
+
+test('R9: #r-how names the job\'s work and whether he was there, and links to the first block', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#r-how [data-job="work"]', '#r-how [data-job="there"]']), []);
+  const links = await inPage(browser, () => [...document.querySelectorAll('#r-how a[href^="#"]')].filter((a) => {
+    const id = a.getAttribute('href').slice(1);
+    return id === '' || id === 'top' || Boolean(document.getElementById(id)?.closest('section#bill'));
+  }).length);
+  assert.ok(links >= 1, 'no link from #r-how to the first block');
+});
+
+test('R9: a dropped log that ran without the skill is set against the five designs, and follows #pay and #r-there', { skip: SKIP }, async (t) => {
+  const log = plainLog(t);
+  const browser = await openWith(t, log);
+  assert.deepEqual(await lacking(browser, [...SIDES, '#r-how input#r-there', '#r-limit']), []);
+  const expected = await replayExpected(log.form);
+  assert.deepEqual([expected.side, expected.there], ['noskill', true], 'control: the made log ran without the skill, with him there');
+  assert.ok(near(String(expected.heldCost), expected.cost), 'control: the log stays under the limit');
+  await eventually(() => wrongReplay(browser, expected));
+  assert.ok(await inPage(browser, () => window.__visible(document.querySelector('#r-limit'))), '#r-limit is hidden on a log that ran without the skill');
+  await setRange(browser, '#pay', 100);
+  await eventually(async () => wrongReplay(browser, await replayExpected(log.form, [], { pay: 100 })));
+  await setCheck(browser, '#r-how input#r-there', false);
+  await eventually(async () => wrongReplay(browser, await replayExpected(log.form, [], { pay: 100, there: false })));
+});
+
+test('R9: a dropped log without the skill that ran past 250k is held at 250k before the function\'s ratio', { skip: SKIP }, async (t) => {
+  const log = madeLog(t, { contexts: cycles(6, OVER) });
+  const browser = await openWith(t, log);
+  assert.deepEqual(await lacking(browser, [...SIDES, '#r-limit']), []);
+  const expected = await replayExpected(log.form);
+  // The limit's part can go either way: history not sent again, less what the new sessions' starts cost.
+  assert.ok(Math.abs(expected.heldCost - expected.cost) > 0.05 * expected.cost, `control: the limit moves the log's ${expected.cost} to ${expected.heldCost}`);
+  await eventually(() => wrongReplay(browser, expected));
+  assert.ok(await inPage(browser, () => window.__visible(document.querySelector('#r-limit'))), '#r-limit is hidden');
+});
+
+test('R9: a dropped log that ran with the skill has data-ran="skill", its figures against no skill, and no limit\'s line when no log passed the limit', { skip: SKIP }, async (t) => {
+  const log = plainLog(t, { type: 'agent-swarm:agent-swarm-helper', calls: 2 });
+  const browser = await openWith(t, log);
+  assert.deepEqual(await lacking(browser, SIDES), []);
+  const expected = await replayExpected(log.form);
+  assert.equal(expected.side, 'skill', 'control: both agent calls are this plugin\'s');
+  await eventually(() => wrongReplay(browser, expected));
+  assert.equal(await inPage(browser, () => window.__visible(document.querySelector('#r-limit'))), false, '#r-limit is visible');
+});
+
+test('R9: where the designs cost more than they save, as on a short session, the figure comes out under 0', { skip: SKIP }, async (t) => {
+  assert.deepEqual(await lacking(await openPage(), ['#r-saved .count[data-saved]', '#r-verdict']), []);
+  let log, expected;
+  for (const stretches of [2, 3, 4, 5]) {   // 0.5M to 1.2M of content
+    log = madeLog(t, { contexts: cycles(stretches, UNDER) });
+    expected = await replayExpected(log.form);
+    if (expected.saved.bill < -0.01) break;
+  }
+  assert.ok(expected.saved.bill < -0.01, 'control: the function gives a short session on which the designs cost more (calc-design.md section 5, 0.2M there)');
+  const browser = await openWith(t, log);
+  await eventually(() => wrongReplay(browser, expected));
+  assert.ok(await inPage(browser, () => window.__visible(document.querySelector('#r-verdict'))), 'no sentence in #r-verdict');
+});
+
+test('R9, page-names 3: a session too small for the function has data-state="outside", and its three counts carry no data-saved', { skip: SKIP }, async (t) => {
+  const log = madeLog(t, { contexts: [3_000, 5_000] });
+  const browser = await openPage();
+  await giveLog(browser, log.path, log.replies);
+  const { analyse } = await replayCore();
+  const a = analyse(log.form);
+  const minutes = (log.form.end - log.form.start) / 60_000;   // no pause in the made log
+  await eventually(async () => {
+    const seen = await readReplay(browser);
+    const wrong = [];
+    for (const [what, value] of [['minutes', minutes], ['dollars of tokens', a.totals.cost]]) {
+      if (!seen.saved.some((count) => near(count.value, value))) wrong.push(`no count of #r-saved holds the log's own ${what}, ${value}`);
+    }
+    if (seen.state !== 'outside') wrong.push(`#replay data-state="${seen.state}", not "outside"`);
+    if (seen.saved.length !== 3 || seen.saved.some((count) => count.k !== null || !count.visible)) wrong.push(`#r-saved: ${JSON.stringify(seen.saved)}`);
+    return wrong;
+  });
+  assert.ok(await inPage(browser, () => window.__visible(document.querySelector('#r-verdict'))), 'no sentence in #r-verdict');
+});
+
+test('R9, page-names 3: a log with a model of no list price prints "no figure" for the bill and the tokens, the time, and no $0.00', { skip: SKIP }, async (t) => {
+  const log = plainLog(t, { model: 'claude-zeta-9-1' });
+  const browser = await openPage();
+  await giveLog(browser, log.path, log.replies);
+  await eventually(async () => {
+    const seen = await readReplay(browser);
+    const wrong = [];
+    if (seen.state !== 'unpriced') wrong.push(`#replay data-state="${seen.state}", not "unpriced"`);
+    const [bill, tokens, time] = seen.saved;
+    for (const [name, count] of [['bill', bill], ['tokens', tokens]]) {
+      if (!count || count.value !== null || !/no figure/i.test(count.text)) wrong.push(`#r-saved ${name}: data-value ${count?.value}, "${count?.text}"`);
+    }
+    if (!time || !Number.isFinite(Number(time.value ?? 'none'))) wrong.push(`#r-saved time: data-value ${time?.value}`);
+    return wrong;
+  });
+  assert.equal(await inPage(browser, () => window.__visible(document.querySelector('#r-limit'))), false, '#r-limit is visible');
+  assert.doesNotMatch(await inPage(browser, () => document.querySelector('#replay').innerText), /\$\s?0\.00/, 'a sum of $0.00');
+});
+
+// ---- R5 and page-names 3 (R6): the player and its sample ----
 
 test('R5, page-names 2: the page as it opens plays the sample, #log-name has data-sample="true"', { skip: SKIP }, async () => {
   const browser = await openPage();
@@ -483,31 +1024,27 @@ test('page-names 3: no time of the sample is a clock time: each t, start and end
   assert.deepEqual(wrong.slice(0, 10), [], `${wrong.length} numbers that are no shifted time, the first ten`);
 });
 
-// ---- R11, R13, R15 ----
+// ---- R10, R13, R15 ----
 
-/** What of the figure for a session "held at 250k" a visitor can see. */
-const heldSeen = (browser) => inPage(browser, () => {
-  const found = ['#hold', '[data-held]', '#b-held-label', '#b-says', '#curve', '#limit']
-    .filter((selector) => [...document.querySelectorAll(selector)].some(window.__visible));
-  const labels = [...(document.querySelector('#hold')?.labels ?? [])];
-  return labels.some(window.__visible) ? [...found, 'the label of #hold'] : found;
+test('R10 (bar B4): a dropped log leaves the browser by no request', { skip: SKIP }, async (t) => {
+  const browser = await openPage();
+  assert.ok(browser.requests.some((request) => request.url === PAGE), 'control: the browser\'s requests are recorded, the page\'s own among them');
+  browser.requests.length = 0;
+  // Waits for #log-name alone: nothing the cut took out, and no part of the replay that is built later.
+  await browser.setFiles('#log-file', [longLog(t)]);
+  await eventually(async () => {
+    const seen = await inPage(browser, () => ({ sample: document.querySelector('#log-name')?.getAttribute('data-sample') ?? null,
+      loading: document.body.hasAttribute('data-loading'), error: document.querySelector('#log-error')?.textContent.trim() ?? null }));
+    return seen.sample !== 'true' && !seen.loading && !seen.error ? [] : [`the log was not read: ${JSON.stringify(seen)}`];
+  });
+  await setRange(browser, '#playhead', 'max');
+  await sleep(500);
+  assert.deepEqual(browser.requests.filter((request) => !/^(file|data|blob):/i.test(request.url)), []);
 });
 
-test('R11: #hold, its label, [data-held], #b-held-label, #b-says, #curve and #limit are not visible on the sample', { skip: SKIP }, async () => {
-  const browser = await openPage();
-  assert.deepEqual(await heldSeen(browser), [], 'visible at the opening');
-  await setRange(browser, '#playhead', 'max');
-  await sleep(300);
-  assert.deepEqual(await heldSeen(browser), [], 'visible with the replay at its end');
-});
-
-test('R11: a visitor\'s log that passes 250k brings none of the held figures into view', { skip: SKIP }, async (t) => {
-  const browser = await openPage();
-  await dropLog(t, browser);
-  assert.deepEqual(await heldSeen(browser), [], 'visible after the log was read');
-  await setRange(browser, '#playhead', 'max');
-  await sleep(300);
-  assert.deepEqual(await heldSeen(browser), [], 'visible with the replay at its end');
+test('R10 (bar B4): index.html holds the rule connect-src \'none\'; form-action \'none\' on 1 line', () => {
+  const lines = readFileSync(join(SITE, 'index.html'), 'utf8').split(/\r?\n/);
+  assert.equal(lines.filter((line) => line.includes("connect-src 'none'; form-action 'none'")).length, 1);
 });
 
 /** The text of the page, hidden parts and attribute values included, without its scripts and styles. */
