@@ -10,7 +10,7 @@ The author built the skill's text in layers, to cut tokens. Main loads the skill
 
 **Not the stack's text in a session from the install.**
 
-At the install, ECC puts 174,027 bytes in a session before its first request, and this skill puts about 2,500. ECC's README counts what the install gives as `Access to 72 agents, 328 skills, and 99 legacy command shims`, and says of its rule files: `Always loaded, so install them selectively`.
+At the install, ECC puts 174,027 bytes in a session before its first request, and this skill puts about 2,600. ECC's README counts what the install gives as `Access to 72 agents, 328 skills, and 99 legacy command shims`, and says of its rule files: `Always loaded, so install them selectively`.
 
 Not chosen: skills and tool definitions that sit in a session before the first request are billed on a call and crowd the window.
 
@@ -22,8 +22,8 @@ Not chosen: a heavy stack is expensive and hard to learn, and loading it burdens
 
 What holds it in the skill:
 
-- The install registers one description, line 3 of `SKILL.md`, and one per agent file, seven, and the hook `moments` names at a session's start the moments that send a session to the skill. Together they put about 2,500 bytes in a session before its first request: about 210 for the description of the skill, about 1,100 for those of the agents, and about 1,200 for the text of `moments`.
-- Main gets the body by a load of the skill, in full: about 19,000 bytes, and main stands at about 22,000 after it.
+- The install registers one description, line 3 of `SKILL.md`, and one per agent file, seven, and the setup command puts 15 lines into the user's CLAUDE.md, which name the moments that send a session to the skill. Together they put about 2,600 bytes in a session before its first request: about 210 for the description of the skill, about 1,100 for those of the agents, and about 1,300 for the lines in CLAUDE.md with their two marks.
+- Main gets the body by a load of the skill, in full: about 20,600 bytes. After a compaction Claude Code puts back its first 5,000 tokens, and the hook `reload` gives main the last sections again, word for word.
 - The `subagent_type` of a dispatch names the type: `agent-swarm:agent-swarm-<type>`. The agent file of the type holds `called.md`, then the file of the type, and the hook `called-files.mjs` gives the session its start text at its start.
 - The files are small. `called.md` has about 8,700 bytes, and a type file runs from about 200 bytes, `helper.md`, to about 5,100, `test-writer.md`.
 - A type that calls no agent, such as the investigator or the helper, is sent to no line of `SKILL.md`. A lead calls agents, so its agent file loads the skill.
