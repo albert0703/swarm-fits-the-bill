@@ -1,13 +1,13 @@
 // Tests for the one function of ./calc-core.mjs (bill, bills, termOf, workOf, rule, refuse): is it the ledger?
 //
 // The surface the tests call is the form of the function: its exported names, a row's fields, a column's shape, PICKS.
-// A job's figures are the ledger's (its fourth pass), not this file's count: printed lines copied word for word into the
-// blocks below (each block names its file and lines; shared-out.txt is sha256 9268fb2128fd298a), single figures typed
+// A job's figures are the ledger's (its fifth pass), not this file's count: printed lines copied word for word into the
+// blocks below (each block names its file and lines; shared-out.txt is sha256 2da90462651bbad3), single figures typed
 // beside a test with the line they are from, and the 128 states in calc-spec.states.json (a copy of shared-states.json,
-// sha256 3e8fdf25ea56b96e). The pay trade's figures, which stay, are what calc-core.mjs at d93e8b1 gives.
+// sha256 de0e687ecfa0e027). The pay trade's figures, which stay, are what calc-core.mjs at d93e8b1 gives.
 // Tolerances: a field of a state to 1e-6; a printed figure to its printed digit; no skill's hours and his minutes under
 // 1M to 0.1 hour (the function takes what he gave from cells, the ledger from a count); a bill at a job that is not one
-// of R's four to 0.011 USD for the same cause.
+// of R's four to 0.011 USD for the same cause, and with him away under 5M to 0.5 USD (calc-design.md:278).
 // Run: node --test calc-spec.test.mjs  (at the root)
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -59,13 +59,13 @@ const wrongArgument = (e) => e instanceof RangeError || e instanceof TypeError;
 const TABLE = {
   S1: String.raw`
 | Tokens, USD | 51.27 | 34.55 | 40.21 | 38.06 | 39.86 | 42.32 | 44.61 |
-| The job, hours | 5.2 | 2.8 | 4.6 | 3.8 | 3.0 | 1.7 | 3.4 |
+| The job, hours | 5.2 | 2.8 | 4.6 | 3.8 | 3.0 | 1.7 | 2.8 |
 | His time, minutes | 106 | 90 | 126 | 94 | 106 | 61 | 101 |
 | The bill, USD | 121.79 | 94.64 | 124.14 | 101.01 | 110.21 | 83.22 | 111.83 |
 | Right at a check-in | 84.80% | 99.96% | 99.98% | 99.96% | 99.96% | 99.97% | 52.43% |`,
   S2t: String.raw`
 | Tokens, USD | 372.14 | 209.81 | 278.62 | 226.45 | 231.11 | 285.37 | 269.53 |
-| The job, hours | 31.2 | 8.0 | 23.1 | 11.0 | 8.8 | 8.0 | 10.6 |
+| The job, hours | 31.2 | 8.0 | 23.1 | 11.0 | 8.8 | 8.0 | 9.5 |
 | His time, minutes | 704 | 245 | 553 | 257 | 305 | 257 | 335 |
 | The bill, USD | 841.66 | 372.88 | 647.01 | 397.72 | 434.46 | 456.88 | 493.06 |
 | Right at a check-in | 87.00% | 99.96% | 99.98% | 99.96% | 99.96% | 99.98% | 51.28% |`,
@@ -86,13 +86,13 @@ const TABLE = {
 const TABLE_INT15 = {
   S1: String.raw`
 | Tokens, USD | 51.27 | 34.54 | 40.21 | 38.05 | 39.86 | 42.32 | 38.45 |
-| The job, hours | 5.2 | 2.8 | 4.6 | 3.8 | 3.0 | 1.7 | 3.0 |
+| The job, hours | 5.2 | 2.8 | 4.6 | 3.8 | 3.0 | 1.7 | 2.7 |
 | His time, minutes | 86 | 91 | 115 | 95 | 105 | 52 | 98 |
 | The bill, USD | 108.62 | 95.19 | 116.96 | 101.63 | 109.90 | 77.18 | 104.11 |
 | Right at a check-in | 92.09% | 99.98% | 99.99% | 99.98% | 99.98% | 99.98% | 72.41% |`,
   S2t: String.raw`
 | Tokens, USD | 372.14 | 209.81 | 278.62 | 226.45 | 231.11 | 285.37 | 231.28 |
-| The job, hours | 31.2 | 8.0 | 23.1 | 11.0 | 8.8 | 8.0 | 9.3 |
+| The job, hours | 31.2 | 8.0 | 23.1 | 11.0 | 8.8 | 8.0 | 8.8 |
 | His time, minutes | 569 | 242 | 454 | 255 | 297 | 211 | 316 |
 | The bill, USD | 751.27 | 371.10 | 581.17 | 396.15 | 429.20 | 425.84 | 441.77 |
 | Right at a check-in | 93.27% | 99.98% | 99.99% | 99.97% | 99.98% | 99.99% | 71.61% |`,
@@ -133,7 +133,7 @@ design 3 off | tokens +5.325 (R +5.325: to the cent) | clock +12.34 (R +12.33: g
 design 3 off, design 5 off too | tokens +5.325 (R +5.325: to the cent) | clock +12.34 (R +12.33: gap +0.01) | his +11.1 (R +11.1: R's figure)
 design 4 off | tokens +7.776 (R +7.780: to the cent) | clock -69.04 (R -69.00: R's figure) | his -46.5 (R -46.0: R's figure)
 design 4 off, design 5 off too | tokens +7.776 (R +7.780: to the cent) | clock -69.04 (R -69.00: R's figure) | his -58.5 (R -46.0: gap -12.5)
-design 5 off | tokens -1.6762 (its own cost, ledger-5's net at price B less the part ledger-2 holds, with the sign turned) | clock -22.15 | his +7.4 | after the rule: tokens +10.06, the job +36 min, his +11 min, bill +17.19`,
+design 5 off | tokens -1.6762 (its own cost, ledger-5's net at price B less the part ledger-2 holds, with the sign turned) | clock -22.15 | his +7.4 | after the rule: tokens +10.06, the job +1 min, his +11 min, bill +17.19`,
   S2t: String.raw`
 design 1 off | tokens +68.812 (R +68.810: to the cent) | clock +907.02 (R +907.00: R's figure) | his -6.9 (R -6.9: R's figure)
 design 1 off, design 5 off too | tokens +68.813 (R +68.810: to the cent) | clock +907.02 (R +907.00: R's figure) | his -6.9 (R -6.9: R's figure)
@@ -143,7 +143,7 @@ design 3 off | tokens +21.303 (R +21.304: to the cent) | clock +49.30 (R +49.25:
 design 3 off, design 5 off too | tokens +21.303 (R +21.304: to the cent) | clock +49.30 (R +49.25: gap +0.05) | his +43.3 (R +43.3: R's figure)
 design 4 off | tokens +75.555 (R +75.560: to the cent) | clock +2.55 (R +3.00: R's figure) | his -86.9 (R -87.0: R's figure)
 design 4 off, design 5 off too | tokens +75.555 (R +75.560: to the cent) | clock +2.55 (R +3.00: R's figure) | his -122.9 (R -87.0: gap -35.9)
-design 5 off | tokens -4.8069 (its own cost, ledger-5's net at price B less the part ledger-2 holds, with the sign turned) | clock -66.51 | his +22.2 | after the rule: tokens +59.72, the job +158 min, his +91 min, bill +120.17`,
+design 5 off | tokens -4.8069 (its own cost, ledger-5's net at price B less the part ledger-2 holds, with the sign turned) | clock -66.51 | his +22.2 | after the rule: tokens +59.72, the job +89 min, his +91 min, bill +120.17`,
   S2a: String.raw`
 design 1 off | tokens +68.812 (R +68.810: to the cent) | clock +907.02 (R +907.00: R's figure) | his -6.9 (R -6.9: R's figure)
 design 1 off, design 5 off too | tokens +68.812 (R +68.810: to the cent) | clock +907.02 (R +907.00: R's figure) | his -6.9 (R -6.9: R's figure)
@@ -167,13 +167,13 @@ design 5 off | tokens -2.6586 (its own cost, ledger-5's net at price B less the 
 };
 // shared-out.txt:248-270: jobs of other sizes
 const SIZED = String.raw`
-0.2M   there | below   | this skill      6.91 $,    0.6 h,    25 his min, bill     23.27 | no skill      7.10 $,    0.8 h,    19 his min, bill     19.51 | lower: tokens 2.7%, time 28.5%, bill -19.2% | before the rule 6.91 against 7.10 | design 5 alone off 7.28 $
-0.25M  there | below   | this skill      8.64 $,    0.7 h,    28 his min, bill     27.35 | no skill      9.90 $,    1.1 h,    22 his min, bill     24.49 | lower: tokens 12.7%, time 35.9%, bill -11.7% | before the rule 8.63 against 9.38 | design 5 alone off 9.33 $
-0.43M  there | below   | this skill     14.85 $,    1.2 h,    41 his min, bill     42.04 | no skill     18.16 $,    1.9 h,    40 his min, bill     44.68 | lower: tokens 18.2%, time 37.8%, bill 5.9% | before the rule 14.85 against 18.16 | design 5 alone off 17.53 $
-0.44M  there | below   | this skill     15.20 $,    1.2 h,    41 his min, bill     42.86 | no skill     18.59 $,    2.0 h,    41 his min, bill     45.80 | lower: tokens 18.2%, time 38.0%, bill 6.4% | before the rule 15.20 against 18.59 | design 5 alone off 18.03 $
-0.54M  there | below   | this skill     18.66 $,    1.5 h,    49 his min, bill     51.11 | no skill     23.75 $,    2.5 h,    51 his min, bill     57.95 | lower: tokens 21.5%, time 39.5%, bill 11.8% | before the rule 18.65 against 23.75 | design 5 alone off 23.20 $
-0.74M  there | below   | this skill     25.56 $,    2.1 h,    67 his min, bill     70.03 | no skill     35.14 $,    3.7 h,    74 his min, bill     84.65 | lower: tokens 27.3%, time 43.0%, bill 17.3% | before the rule 25.56 against 35.14 | design 5 alone off 33.01 $
-0.82M  there | below   | this skill     28.33 $,    2.3 h,    74 his min, bill     77.61 | no skill     40.02 $,    4.1 h,    84 his min, bill     96.02 | lower: tokens 29.2%, time 44.3%, bill 19.2% | before the rule 28.32 against 40.02 | design 5 alone off 36.58 $
+0.2M   there | below   | this skill      6.02 $,    0.5 h,    23 his min, bill     21.04 | no skill      7.10 $,    0.8 h,    19 his min, bill     19.51 | lower: tokens 15.2%, time 34.9%, bill -7.8% | before the rule 6.02 against 7.10 | design 5 alone off 6.16 $
+0.25M  there | below   | this skill      7.52 $,    0.6 h,    26 his min, bill     24.57 | no skill      9.90 $,    1.1 h,    22 his min, bill     24.49 | lower: tokens 24.0%, time 40.1%, bill -0.3% | before the rule 7.52 against 9.38 | design 5 alone off 7.85 $
+0.43M  there | below   | this skill     12.94 $,    1.1 h,    36 his min, bill     37.26 | no skill     18.16 $,    1.9 h,    40 his min, bill     44.68 | lower: tokens 28.7%, time 43.3%, bill 16.6% | before the rule 12.94 against 18.16 | design 5 alone off 14.48 $
+0.44M  there | below   | this skill     13.24 $,    1.1 h,    37 his min, bill     37.96 | no skill     18.59 $,    2.0 h,    41 his min, bill     45.80 | lower: tokens 28.8%, time 43.5%, bill 17.1% | before the rule 13.24 against 18.59 | design 5 alone off 14.87 $
+0.54M  there | below   | this skill     16.25 $,    1.4 h,    43 his min, bill     45.02 | no skill     23.75 $,    2.5 h,    51 his min, bill     57.95 | lower: tokens 31.6%, time 44.9%, bill 22.3% | before the rule 16.25 against 23.75 | design 5 alone off 18.95 $
+0.74M  there | below   | this skill     25.60 $,    2.1 h,    67 his min, bill     70.14 | no skill     35.14 $,    3.7 h,    74 his min, bill     84.65 | lower: tokens 27.2%, time 42.9%, bill 17.1% | before the rule 25.59 against 35.14 | design 5 alone off 33.05 $
+0.82M  there | below   | this skill     28.35 $,    2.3 h,    74 his min, bill     77.68 | no skill     40.02 $,    4.1 h,    84 his min, bill     96.02 | lower: tokens 29.2%, time 44.3%, bill 19.1% | before the rule 28.35 against 40.02 | design 5 alone off 36.60 $
 1M     there | between | this skill     34.55 $,    2.8 h,    90 his min, bill     94.64 | no skill     51.27 $,    5.2 h,   106 his min, bill    121.79 | lower: tokens 32.6%, time 46.3%, bill 22.3% | before the rule 34.54 against 51.27 | design 5 alone off 44.61 $
 1.33M  there | between | this skill     49.01 $,    3.2 h,   103 his min, bill    117.60 | no skill     75.73 $,    7.0 h,   143 his min, bill    171.22 | lower: tokens 35.3%, time 53.9%, bill 31.3% | before the rule 49.00 against 75.73 | design 5 alone off 63.84 $
 2M     there | between | this skill     78.37 $,    4.1 h,   129 his min, bill    164.22 | no skill    127.47 $,   11.1 h,   224 his min, bill    277.03 | lower: tokens 38.5%, time 62.9%, bill 40.7% | before the rule 78.36 against 127.47 | design 5 alone off 102.88 $
@@ -190,22 +190,36 @@ const SIZED = String.raw`
 33.3M  away  | above   | this skill  2,512.62 $,   76.8 h,   327 his min, bill  2,730.37 | no skill  3,321.85 $,  350.7 h, 7,347 his min, bill  8,219.98 | lower: tokens 24.4%, time 78.1%, bill 66.8% | before the rule 2,512.62 against 3,090.39 | design 5 alone off 5,680.23 $
 50M    there | above   | this skill  2,098.11 $,   80.1 h, 2,446 his min, bill  3,728.83 | no skill  4,147.40 $,  656.7 h, 26,596 his min, bill 21,878.32 | lower: tokens 49.4%, time 87.8%, bill 83.0% | before the rule 2,098.11 against 4,147.40 | design 5 alone off 2,695.35 $
 50M    away  | above   | this skill  3,772.70 $,  115.4 h,   492 his min, bill  4,100.71 | no skill  4,995.48 $,  605.2 h, 15,729 his min, bill 15,481.45 | lower: tokens 24.5%, time 80.9%, bill 73.5% | before the rule 3,772.70 against 4,674.55 | design 5 alone off 8,528.87 $`;
+// shared-out.txt:564-573, shared.md 23 item 4: main's compactions under R's first row. Per line: W | this skill as
+// taken | by the fourth pass's straight line | no skill's bill | this skill's bill lower: taken, the line. The last line
+// is with him away.
+const MAIN_SMALL = String.raw`
+0.2M   | k 0.00: 6.02 $, 0.5 h, 23 min, bill 21.04 | k 0.28: 6.91 $, 0.6 h, 25 min, bill 23.27 | 19.51 | -7.8%, -19.2%
+0.25M  | k 0.00: 7.52 $, 0.6 h, 26 min, bill 24.57 | k 0.35: 8.64 $, 0.7 h, 28 min, bill 27.35 | 24.49 | -0.3%, -11.7%
+0.3M   | k 0.00: 9.03 $, 0.8 h, 29 min, bill 28.09 | k 0.42: 10.36 $, 0.8 h, 32 min, bill 31.43 | 29.95 | 6.2%, -4.9%
+0.4M   | k 0.00: 12.04 $, 1.0 h, 35 min, bill 35.14 | k 0.56: 13.82 $, 1.1 h, 39 min, bill 39.59 | 41.16 | 14.6%, 3.8%
+0.54M  | k 0.00: 16.25 $, 1.4 h, 43 min, bill 45.02 | k 0.76: 18.66 $, 1.5 h, 49 min, bill 51.11 | 57.95 | 22.3%, 11.8%
+0.7M   | k 0.00: 21.07 $, 1.8 h, 53 min, bill 56.30 | k 0.99: 24.18 $, 2.0 h, 63 min, bill 66.25 | 79.31 | 29.0%, 16.5%
+0.74M  | k 1.05: 25.60 $, 2.1 h, 67 min, bill 70.14 | k 1.04: 25.56 $, 2.1 h, 67 min, bill 70.03 | 84.65 | 17.1%, 17.3%
+0.82M  | k 1.16: 28.35 $, 2.3 h, 74 min, bill 77.68 | k 1.16: 28.33 $, 2.3 h, 74 min, bill 77.61 | 96.02 | 19.1%, 19.2%
+1M     | k 1.41: 34.55 $, 2.8 h, 90 min, bill 94.64 | k 1.41: 34.55 $, 2.8 h, 90 min, bill 94.64 | 121.79 | 22.3%, 22.3%
+    with him away, under the 5M row (main's calls 80 per 1M, no compaction of main under 0.879M): 0.5M k 0.00 (line 0.55), bill 31.31 (line 33.85) | 0.8M k 0.00 (line 0.88), bill 45.87 (line 49.86) | 1M k 1.13 (line 1.10), bill 60.67 (line 60.52) | 3M k 3.32 (line 3.30), bill 173.02 (line 172.95)`;
 // shared-out.txt:515-542: the rule of his check-ins as the ledger runs it, for a test
 const RULE = String.raw`
 S1  no skill     | in: 51.2652, 307.498, 121.000, 0.206946, 5, 0.000000, 12.703, -, 41.037, 21.1, 0 | out: 4.930, 6.217, 1.0142, 84.804%, 20.695%, 51.27, 314.5, 64.75, 6.97, 0.00, 0.00, 105.8, 121.79
 S1  this skill   | in: 34.5390, 168.867, 112.617, 0.000000, 6.41, 0.999033, 8.171, -, 78.109, 10.0, 1 | out: 1.875, 1.875, 3.4187, 99.959%, 0.023%, 34.55, 168.9, 19.53, 0.00, 7.50, 0.00, 90.1, 94.64
 S1  design 1 off | in: 40.2052, 278.466, 112.617, 0.167992, 5, 0.999033, 12.703, -, 75.829, 10.0, 1 | out: 4.600, 5.528, 1.0870, 99.984%, 16.799%, 40.21, 278.5, 57.58, 0.01, 7.50, 0.00, 125.9, 124.14
-S1  design 2 off | in: 38.0488, 228.521, 173.117, 0.000000, 6.41, 0.999033, 8.171, -, 82.696, 10.0, 1 | out: 1.847, 1.847, 3.4709, 99.958%, 0.023%, 38.06, 228.6, 19.24, 0.00, 7.50, 0.00, 94.4, 101.01
+S1  design 2 off | in: 38.0488, 228.521, 173.117, 0.000000, 6.41, 0.999033, 8.171, -, 82.696, 10.0, 1 | out: 1.847, 1.847, 3.4709, 99.958%, 0.023%, 38.06, 228.5, 19.24, 0.00, 7.50, 0.00, 94.4, 101.01
 S1  design 3 off | in: 39.8640, 181.207, 112.617, 0.107154, 6.41, 0.999033, 8.171, -, 89.209, 21.1, 1 | out: 2.041, 2.286, 3.1401, 99.961%, 10.715%, 39.86, 181.2, 23.81, 0.01, 7.50, 0.00, 105.5, 110.21
 S1  design 4 off | in: 42.3151, 99.829, 14.304, 0.000000, 6.41, 0.999033, 8.171, -, 31.654, 10.0, 0 | out: 2.851, 2.851, 2.2485, 99.970%, 0.016%, 42.32, 99.8, 29.70, 0.00, 0.00, 0.00, 61.4, 83.22
-S1  design 5 off | in: 32.8628, 146.713, 98.313, 0.000000, 6.41, 0.000000, 8.171, -, 85.522, 10.0, 1 | out: 1.613, 2.190, 3.9732, 52.429%, 26.328%, 44.61, 205.3, 22.81, 6.20, 7.50, 0.00, 100.8, 111.83
+S1  design 5 off | in: 32.8628, 146.713, 98.313, 0.000000, 6.41, 0.000000, 8.171, -, 85.522, 10.0, 1 | out: 1.613, 2.190, 3.9732, 52.429%, 26.328%, 44.61, 170.2, 22.81, 6.20, 7.50, 0.00, 100.8, 111.83
 S2t no skill     | in: 372.1370, 1683.818, 363.000, 0.310848, 26, 0.000000, 63.516, -, 142.312, 82.5, 0 | out: 30.341, 44.027, 0.8569, 87.000%, 31.085%, 372.14, 1869.7, 458.57, 185.90, 0.00, 103.40, 704.3, 841.66
 S2t this skill   | in: 209.8114, 479.930, 262.226, 0.039915, 25.5, 0.999033, 40.857, -, 191.524, 39.2, 3 | out: 6.967, 7.257, 3.6600, 99.957%, 3.992%, 209.81, 480.0, 75.58, 0.07, 22.50, 0.00, 244.6, 372.88
 S2t design 1 off | in: 278.6239, 1386.950, 262.226, 0.359421, 26, 0.999033, 63.516, -, 184.594, 39.2, 3 | out: 24.016, 37.491, 1.0826, 99.984%, 35.942%, 278.62, 1387.1, 390.49, 0.19, 22.50, 0.00, 552.6, 647.01
 S2t design 2 off | in: 226.4545, 658.353, 443.726, 0.036982, 25.5, 0.999033, 40.857, -, 204.880, 39.2, 3 | out: 6.890, 7.154, 3.7012, 99.956%, 3.698%, 226.45, 658.4, 74.52, 0.07, 22.50, 0.00, 256.9, 397.72
 S2t design 3 off | in: 231.1144, 529.230, 262.226, 0.169521, 25.5, 0.999033, 40.857, -, 234.824, 82.5, 3 | out: 7.391, 8.900, 3.4500, 99.959%, 16.952%, 231.11, 529.3, 92.70, 0.08, 22.50, 0.00, 305.0, 434.46
 S2t design 4 off | in: 285.3667, 482.476, 42.913, 0.029347, 25.5, 0.999033, 40.857, -, 104.659, 39.2, 0 | out: 14.222, 14.652, 1.7930, 99.976%, 2.935%, 285.37, 482.6, 152.61, 0.08, 0.00, 0.00, 257.3, 456.88
-S2t design 5 off | in: 205.0045, 413.424, 219.313, 0.040851, 25.5, 0.000000, 40.857, -, 213.763, 39.2, 3 | out: 6.206, 8.507, 4.1089, 51.285%, 27.048%, 269.53, 638.2, 88.61, 94.61, 22.50, 55.41, 335.3, 493.06
+S2t design 5 off | in: 205.0045, 413.424, 219.313, 0.040851, 25.5, 0.000000, 40.857, -, 213.763, 39.2, 3 | out: 6.206, 8.507, 4.1089, 51.285%, 27.048%, 269.53, 569.1, 88.61, 94.61, 22.50, 55.41, 335.3, 493.06
 S2a no skill     | in: 372.1370, 1683.818, 0.000, 0.310848, 26, 0.000000, 63.516, 6, 149.812, 0.0, 6 | out: 6.000, 8.706, 4.3333, 49.448%, 31.085%, 372.14, 1839.6, 90.68, 155.83, 45.00, 155.83, 351.3, 606.35
 S2a this skill   | in: 246.4974, 366.113, 0.000, 0.033975, 25.5, 0.999033, 40.857, 3, 30.243, 0.0, 0 | out: 3.000, 3.106, 8.5000, 99.928%, 3.397%, 246.50, 366.2, 32.35, 0.06, 0.00, 0.06, 62.6, 288.26
 S2a design 1 off | in: 315.3099, 1273.133, 0.000, 0.317603, 26, 0.999033, 63.516, 3, 23.313, 0.0, 0 | out: 3.000, 4.396, 8.6667, 99.927%, 31.760%, 315.31, 1273.3, 45.79, 0.13, 0.00, 0.13, 69.2, 361.46
@@ -222,18 +236,18 @@ S3  design 4 off | in: 1363.7338, 2836.594, 0.000, 0.146703, 107.34, 0.999033, 1
 S3  design 5 off | in: 1204.6064, 2185.515, 0.000, 0.166082, 107.34, 0.000000, 130.742, 7, 65.662, 0.0, 0 | out: 7.000, 19.018, 15.3343, 8.274%, 63.193%, 2729.24, 6152.0, 198.09, 1200.34, 0.00, 1200.34, 1464.1, 3705.30`;
 // shared-out.txt:437-449: design 5's line by reading
 const READINGS = String.raw`
-| The picks together | 22.6% / 17.7% / 10.6% / 15.4%; 52.4% | 22.2% / 24.8% / 27.0% / 24.4%; 51.3% | 43.6% / 50.4% / 66.3% / 48.6%; 25.1% | 55.8% / 64.0% / 89.3% / 64.6%; 8.3% |
-| 2a other: 6 and 14 returns with this skill too | 22.6% / 17.7% / 10.6% / 15.4%; 52.4% | 22.2% / 24.8% / 27.0% / 24.4%; 51.3% | 24.9% / 36.2% / 54.7% / 33.8%; 50.1% | 31.3% / 49.4% / 83.8% / 50.4%; 28.8% |
+| The picks together | 22.6% / 0.8% / 10.6% / 15.4%; 52.4% | 22.2% / 15.7% / 27.0% / 24.4%; 51.3% | 43.6% / 50.4% / 66.3% / 48.6%; 25.1% | 55.8% / 64.0% / 89.3% / 64.6%; 8.3% |
+| 2a other: 6 and 14 returns with this skill too | 22.6% / 0.8% / 10.6% / 15.4%; 52.4% | 22.2% / 15.7% / 27.0% / 24.4%; 51.3% | 24.9% / 36.2% / 54.7% / 33.8%; 50.1% | 31.3% / 49.4% / 83.8% / 50.4%; 28.8% |
 | 2b other: a wait cut to 30 minutes | 10.1% / 5.8% / 6.8% / 7.9%; 72.5% | 13.2% / 22.5% / 21.2% / 17.2%; 65.2% | 43.6% / 50.4% / 66.3% / 48.6%; 25.1% | 55.8% / 64.0% / 89.3% / 64.6%; 8.3% |
-| 2c other: own 0 | 22.6% / 17.7% / 10.6% / 15.4%; 52.4% | 24.4% / 26.6% / 27.6% / 25.8%; 52.7% | 45.5% / 51.9% / 66.9% / 50.1%; 25.1% | 63.1% / 69.0% / 90.3% / 69.3%; 8.3% |
-| 2c other: J1 with design 3, in USD | 15.5% / 10.6% / 8.9% / 11.4%; 48.1% | 20.1% / 23.2% / 26.6% / 23.1%; 50.0% | 41.9% / 49.1% / 65.8% / 47.3%; 25.1% | 61.0% / 67.5% / 90.0% / 67.9%; 8.3% |
-| 2c other: J1 as its share of W | 10.4% / 5.4% / 7.8% / 8.7%; 44.9% | 15.2% / 19.2% / 25.6% / 20.1%; 46.9% | 35.6% / 44.5% / 63.9% / 42.5%; 25.1% | 53.5% / 62.6% / 89.0% / 63.2%; 8.3% |
-| n without main's compactions (the third pass) | 17.4% / 11.9% / 9.3% / 12.5%; 60.4% | 16.9% / 17.8% / 21.1% / 18.8%; 59.2% | 36.5% / 43.4% / 60.8% / 41.7%; 33.8% | 45.4% / 55.0% / 86.2% / 55.8%; 15.6% |
-| the compactions along one chain | 6.7% / -0.7% / 7.0% / 6.9%; 78.4% | 1.9% / -5.2% / 6.5% / 3.9%; 84.3% | 12.3% / 16.5% / 32.9% / 16.0%; 70.3% | 12.8% / 22.5% / 69.4% / 24.0%; 50.6% |
+| 2c other: own 0 | 22.6% / 0.8% / 10.6% / 15.4%; 52.4% | 24.4% / 16.7% / 27.6% / 25.8%; 52.7% | 45.5% / 51.9% / 66.9% / 50.1%; 25.1% | 63.1% / 69.0% / 90.3% / 69.3%; 8.3% |
+| 2c other: J1 with design 3, in USD | 15.5% / -2.4% / 8.9% / 11.4%; 48.1% | 20.1% / 14.7% / 26.6% / 23.1%; 50.0% | 41.9% / 49.1% / 65.8% / 47.3%; 25.1% | 61.0% / 67.5% / 90.0% / 67.9%; 8.3% |
+| 2c other: J1 as its share of W | 10.4% / -4.5% / 7.8% / 8.7%; 44.9% | 15.2% / 12.6% / 25.6% / 20.1%; 46.9% | 35.6% / 44.5% / 63.9% / 42.5%; 25.1% | 53.5% / 62.6% / 89.0% / 63.2%; 8.3% |
+| n without main's compactions (the third pass) | 17.4% / -2.4% / 9.3% / 12.5%; 60.4% | 16.9% / 10.0% / 21.1% / 18.8%; 59.2% | 36.5% / 43.4% / 60.8% / 41.7%; 33.8% | 45.4% / 55.0% / 86.2% / 55.8%; 15.6% |
+| the compactions along one chain | 6.7% / -8.7% / 7.0% / 6.9%; 78.4% | 1.9% / -7.5% / 6.5% / 3.9%; 84.3% | 12.3% / 16.5% / 32.9% / 16.0%; 70.3% | 12.8% / 22.5% / 69.4% / 24.0%; 50.6% |
 | his check-ins on the clock, waits included (the third pass) | 5.3% / -0.6% / 4.0% / 4.4%; 80.8% | 8.4% / 13.1% / 16.6% / 12.8%; 73.1% | 43.6% / 50.4% / 66.3% / 48.6%; 25.1% | 55.8% / 64.0% / 89.3% / 64.6%; 8.3% |
 | f, the other end: design 5 as its own cost alone | -5.1% / -15.1% / 4.9% / 1.5%; 100.0% | -2.3% / -16.1% / 5.4% / 1.2%; 100.0% | -0.5% / -2.1% / -2.8% / -0.8%; 99.9% | -0.2% / -1.3% / -1.8% / -0.3%; 99.9% |
-| his acts not netted | 22.6% / 17.7% / 14.7% / 17.6%; 52.4% | 22.2% / 24.8% / 32.7% / 27.4%; 51.3% | 43.6% / 50.4% / 66.3% / 48.6%; 25.1% | 55.8% / 64.0% / 89.3% / 64.6%; 8.3% |
-| the second pass's form of model 5's minutes | 22.6% / 17.7% / 12.0% / 16.6%; 52.4% | 22.2% / 24.8% / 30.3% / 25.6%; 51.3% | 43.6% / 50.4% / 66.3% / 48.6%; 25.1% | 55.8% / 64.0% / 89.3% / 64.6%; 8.3% |
+| his acts not netted | 22.6% / 0.8% / 14.7% / 17.6%; 52.4% | 22.2% / 15.7% / 32.7% / 27.4%; 51.3% | 43.6% / 50.4% / 66.3% / 48.6%; 25.1% | 55.8% / 64.0% / 89.3% / 64.6%; 8.3% |
+| the second pass's form of model 5's minutes | 22.6% / 0.8% / 12.0% / 16.6%; 52.4% | 22.2% / 15.7% / 30.3% / 25.6%; 51.3% | 43.6% / 50.4% / 66.3% / 48.6%; 25.1% | 55.8% / 64.0% / 89.3% / 64.6%; 8.3% |
 | the third pass's forms together | 3.1% / -3.2% / 3.6% / 3.4%; 84.7% | 5.4% / 7.6% / 11.7% / 8.8%; 78.3% | 36.5% / 43.6% / 61.2% / 41.8%; 33.8% | 45.4% / 55.0% / 86.2% / 55.8%; 15.6% |`;
 // shared-out.txt:457-460: the third pass's forms together, the bill of this skill | design 1 off | design 4 off |
 // design 5 off | no skill
@@ -244,8 +258,8 @@ const THIRD = String.raw`
 16M, he is away  | 1,311.51 | 1,330.47 | 1,502.46 | 2,966.90 | 2,888.56`;
 // shared-out.txt:493-496: design 5 off as taken | with R2's part of ledger-2 left in (the third pass) | two more
 const R2_STAYS = String.raw`
-1M, he is there  | 44.61 $, 3.4 h, 101 min, bill 111.83 | 44.50 $, 3.4 h, 102 min, bill 112.19 | 44.55 $, 3.4 h, 101 min, bill 111.67 | 44.16 $, 3.4 h, 98 min, bill 109.26 || design 5 lowers the bill: 15.4% | 15.6% | 15.3% | 13.4%
-5M, he is there  | 269.53 $, 10.6 h, 335 min, bill 493.06 | 269.03 $, 10.6 h, 337 min, bill 493.91 | 269.54 $, 10.6 h, 335 min, bill 492.75 | 269.78 $, 10.5 h, 332 min, bill 490.89 || design 5 lowers the bill: 24.4% | 24.5% | 24.3% | 24.0%
+1M, he is there  | 44.61 $, 2.8 h, 101 min, bill 111.83 | 44.50 $, 2.8 h, 102 min, bill 112.19 | 44.55 $, 2.8 h, 101 min, bill 111.67 | 44.16 $, 2.8 h, 98 min, bill 109.26 || design 5 lowers the bill: 15.4% | 15.6% | 15.3% | 13.4%
+5M, he is there  | 269.53 $, 9.5 h, 335 min, bill 493.06 | 269.03 $, 9.5 h, 337 min, bill 493.91 | 269.54 $, 9.5 h, 335 min, bill 492.75 | 269.78 $, 9.3 h, 332 min, bill 490.89 || design 5 lowers the bill: 24.4% | 24.5% | 24.3% | 24.0%
 5M, he is away   | 437.04 $, 12.3 h, 186 min, bill 561.14 | 437.04 $, 12.3 h, 188 min, bill 562.27 | 436.12 $, 12.3 h, 186 min, bill 560.22 | 429.86 $, 11.9 h, 186 min, bill 553.96 || design 5 lowers the bill: 48.6% | 48.7% | 48.5% | 48.0%
 16M, he is away  | 2,729.24 $, 102.5 h, 1,464 min, bill 3,705.30 | 2,729.24 $, 102.6 h, 1,467 min, bill 3,707.18 | 2,722.47 $, 102.2 h, 1,464 min, bill 3,698.54 | 2,676.65 $, 99.9 h, 1,464 min, bill 3,652.71 || design 5 lowers the bill: 64.6% | 64.6% | 64.5% | 64.1%`;
 // shared-out.txt:428: the column with no skill's sums, n 0 and f 1
@@ -714,7 +728,62 @@ describe('a job of another size (SPEC-16 B3: 0.2M and 26M)', () => {
     none(bad);
   });
 
-  // calc-design.md 1 row 10 (N11), shared-out.txt:509: with him there the cap binds at 11000, 0.2M.
+  // shared-out.txt:564-572. Wrong build: main's compactions on the straight line under R's first row (the fourth pass).
+  test('with him there under 1M main compacts by its calls: this skill at nine sizes', () => {
+    const rows = lines(MAIN_SMALL).slice(0, -1).map((line) => {
+      const c = line.split('|').map((x) => x.trim());
+      const [, tokens, hours, minutes, usd] = c[1].match(/: ([\d.]+) \$, ([\d.]+) h, (\d+) min, bill ([\d.]+)$/).map(Number);
+      return { work: parseFloat(c[0]), tokens, hours, minutes, usd, noskill: Number(c[3]), lower: num(c[4].split(',')[0]) };
+    });
+    assert.equal(rows.length, 9);
+    const bad = [];
+    for (const w of rows) {
+      const r = bill({ work: w.work, there: true });
+      const none_ = bill({ work: w.work, there: true, setup: 'noskill' });
+      const at = `${w.work}M`;
+      same(bad, `${at} state`, r.state, 'ok');
+      cmp(bad, `${at} tokensUsd`, r.tokensUsd, w.tokens, half(2));
+      cmp(bad, `${at} hours`, r.time / 60, w.hours, half(1));
+      cmp(bad, `${at} his minutes`, r.humanLoad, w.minutes, half(0));
+      cmp(bad, `${at} bill`, r.bill, w.usd, w.work === 1 ? half(2) : 0.011);
+      cmp(bad, `${at} no skill's bill`, none_.bill, w.noskill, w.work === 1 ? half(2) : 0.011);
+      cmp(bad, `${at} bill lower %`, ((none_.bill - r.bill) / none_.bill) * 100, w.lower, half(1));
+    }
+    none(bad);
+  });
+
+  // shared.md 23 item 4: main's first compaction falls at 0.703M with him there. Wrong build: no step (a straight line).
+  test('with him there main\'s first compaction is a step: 56.30 at 0.7M, 70.14 at 0.74M', () => {
+    const at = (work) => bill({ work, there: true }).bill;
+    assert.ok(Math.abs(at(0.7) - 56.3) <= 0.011, `0.7M: ${at(0.7)}`);
+    assert.ok(Math.abs(at(0.74) - 70.14) <= 0.011, `0.74M: ${at(0.74)}`);
+    assert.ok(at(0.704) - at(0.702) > 7, `no step at 0.703M: ${at(0.702)} to ${at(0.704)}`);
+  });
+
+  // shared-out.txt:573; his calls are 80 per 1M with him away, so the first compaction of main falls at 0.879M. Wrong
+  // build: the fourth pass's line (33.85 at 0.5M, 49.86 at 0.8M); 100 calls per 1M with him away too (the step at 0.703M).
+  test('with him away main compacts first at 0.879M: the bill at 0.5M, 0.8M, 1M and 3M', () => {
+    const rows = [...lines(MAIN_SMALL).at(-1).matchAll(/([\d.]+)M k [\d.]+ \(line [\d.]+\), bill ([\d.]+)/g)];
+    assert.equal(rows.length, 4);
+    const at = (work) => bill({ work, there: false }).bill;
+    const bad = [];
+    for (const [, work, usd] of rows) cmp(bad, `${work}M bill`, at(Number(work)), Number(usd), 0.5);
+    none(bad);
+    assert.ok(at(0.88) - at(0.878) > 3, `no step at 0.879M: ${at(0.878)} to ${at(0.88)}`);
+  });
+
+  // shared-out.txt:510, shared.md 23 item 3: with him away there is no cap; at 0.2M this skill's row has 11.8 minutes of
+  // his on a clock of 11.4, design 5 alone off 12.6 on 12.1. Wrong build: the cap with him away too; main still
+  // compacting at 0.2M.
+  test('with him away his time may pass the job\'s clock: this skill and design 5 off at 0.2M', () => {
+    for (const [o, his, clock] of [[{}, 11.8, 11.4], [{ designs: off(5) }, 12.6, 12.1]]) {
+      const r = bill({ work: 0.2, there: false, ...o });
+      assert.ok(r.humanLoad > r.time, `his ${r.humanLoad} on a clock of ${r.time}`);
+      assert.ok(Math.abs(r.humanLoad - his) <= 0.5 && Math.abs(r.time - clock) <= 0.5, `his ${r.humanLoad} for ${his}, clock ${r.time} for ${clock}`);
+    }
+  });
+
+  // calc-design.md 1 row 10 (N11), shared-out.txt:509: with him there the cap binds at 11100, 0.2M.
   test('with him there his time is never over the job\'s clock', () => {
     const bad = [];
     for (const work of [0.2, 0.25, 0.5, 1, 2, 5, 16, 50]) {
@@ -728,8 +797,9 @@ describe('a job of another size (SPEC-16 B3: 0.2M and 26M)', () => {
 });
 
 describe('the rule of his check-ins by itself', () => {
-  // shared.md 22 (lines 1 to 8), shared-out.txt:515-542: values in, values out. Wrong build: check-ins counted on the
-  // clock with the waits; the larger of own and rho added; k1 not at least 1; sw 7.5 under an interval of 20.
+  // shared.md 22 (lines 1 to 9), shared-out.txt:515-542: values in, values out. Wrong build: check-ins counted on the
+  // clock with the waits; the larger of own and rho added; k1 not at least 1; sw 7.5 under an interval of 20; the waits
+  // taken times the work done again.
   const columns = () => lines(RULE).map((line) => {
     const [name, i, o] = line.split('|');
     const given = i.replace(/^\s*in:/, '').split(',').map((s) => s.trim());
@@ -769,6 +839,17 @@ describe('the rule of his check-ins by itself', () => {
       const r = need('rule')({ ...v, ...o });
       assert.ok(Math.abs(r.sw - sw) < 1e-9, `${JSON.stringify(o)}: sw ${r.sw}`);
       assert.ok(Math.abs(r.look - r.k * (sw + 186.6 / 64)) < 1e-9, `${JSON.stringify(o)}: look ${r.look}`);
+    }
+  });
+
+  // shared.md 22 line 9 (the fifth pass): in a wait for him no session works, so no work done again lies in a wait; with
+  // him away the waits handed in are 0. Wrong build: the whole clock times the factor (the fourth pass).
+  test('the waits stand once in the clock after the rule', () => {
+    const v = { usd: 100, clock: 600, waits: 200, own: 0, n: 30, f: 0, G: 40, I: 30 };
+    for (const [given, work, waits] of [[v, 400, 200], [{ ...v, waits: 0, returns: 3 }, 600, 0]]) {
+      const r = need('rule')(given);
+      assert.ok(r.factor > 1.1, `factor ${r.factor}: the input does not separate`);
+      assert.ok(Math.abs(r.clock - (work * r.factor + waits + r.fix)) < 1e-9, `clock ${r.clock}, work ${work}, factor ${r.factor}, fix ${r.fix}`);
     }
   });
 
@@ -869,6 +950,42 @@ describe('what the function refuses of a column', () => {
     ];
     for (const [name, col, W] of inputs) assert.ok(refuse(col, W).length >= 1, `${name}: not refused`);
   });
+
+  // shared.md 22 (the scope) and 26.2 item 3; shared-out.txt:431, no skill's values at 5M with one changed. Wrong build:
+  // f and n looked at alone (the fourth pass), so a column the rule has no figure for is billed.
+  const noSkill = () => { const s = STATES.S2t['00000']; return { f: s.f, n: s.n, usd: s.usd, clock: s.clock, waits: s.waits, own: s.own }; };
+  test('own of 1 or over, waits over the clock, tokens under 0 and a clock that is no number are refused', () => {
+    const refuse = need('refuse');
+    assert.deepEqual(refuse(noSkill(), 5e6), []);
+    for (const over of [{ own: 1 }, { own: 1.2 }, { waits: 5000 }, { usd: -100 }, { clock: 'x' }]) {
+      assert.ok(refuse({ ...noSkill(), ...over }, 5e6).length >= 1, `${JSON.stringify(over)}: not refused`);
+    }
+  });
+
+  // The ends: usd over 0, a clock over its waits, waits 0 or more, own from 0 to under 1. Wrong build: `<` for `<=`.
+  test('usd 0, a clock equal to its waits and waits or own under 0 are refused; own 0 and waits 0 are not', () => {
+    const refuse = need('refuse');
+    for (const over of [{ own: 0 }, { waits: 0 }]) assert.deepEqual(refuse({ ...noSkill(), ...over }, 5e6), [], JSON.stringify(over));
+    for (const over of [{ usd: 0 }, { waits: noSkill().clock }, { waits: -1 }, { own: -0.01 }]) {
+      assert.ok(refuse({ ...noSkill(), ...over }, 5e6).length >= 1, `${JSON.stringify(over)}: not refused`);
+    }
+  });
+
+  // shared-out.txt:432: 0 of the ledger's 128 states refused with their usd, clock, waits and own. The control: the
+  // same call with f 1 is refused.
+  test('none of the ledger\'s 128 states is refused with its own usd, clock, waits and own', () => {
+    const refuse = need('refuse');
+    const given = (s) => ({ f: s.f, n: s.n, cls, usd: s.usd, clock: s.clock, waits: s.waits, own: s.own });
+    const bad = [];
+    for (const job of JOB_NAMES) {
+      for (const key of KEYS) {
+        const reasons = refuse(given(STATES[job][key]), JOBS[job].work * 1e6);
+        if (reasons.length) bad.push(`${job} ${key}: ${reasons.join('; ')}`);
+      }
+    }
+    none(bad);
+    assert.ok(refuse({ ...given(STATES.S1['11111']), f: 1 }, 1e6).length >= 1, 'the control');
+  });
 });
 
 // A column written by hand in the shape of calc-design.md 4.3.
@@ -947,6 +1064,43 @@ describe('a column handed in', () => {
     assert.ok(Math.abs(added(3, false) - 10) < 1e-6, `not fixed at 3M: ${added(3, false)}`);
   });
 
+  // 4.3 (the design's mend F6): under a name of add or set stands a cell, or a list of cells whose values add, each with
+  // its own fixed. Wrong build: a list read as one cell or as its first cell.
+  test('a list of cells is the one cell of their sum at R\'s four jobs', () => {
+    const lists = column({
+      add: { usd: [cell4(3, true), cell4(7)], his: [cellAt([1, 2, 3, 4], true), cellAt([10, 20, 30, 40])] },
+      set: { waits: [cell4(20, true), cell4(10)] },
+    });
+    const ones = column({ add: { usd: cell4(10), his: cellAt([11, 22, 33, 44]) }, set: { waits: cell4(30) } });
+    assert.deepEqual(need('unsourced')(lists), []);
+    JOB_NAMES.forEach((job, i) => {
+      const r = bill({ ...JOBS[job], setup: lists });
+      assert.equal(r.state, 'ok', `${job}: ${r.why}`);
+      assert.deepEqual(r, bill({ ...JOBS[job], setup: ones }), job);
+      const base = STATES[job]['00000'];
+      assert.ok(Math.abs(r.parts.usd - base.usd - 10) < 1e-6, `${job} usd ${r.parts.usd}`);
+      assert.ok(Math.abs(r.parts.his - base.his - 11 * (i + 1)) < 1e-6, `${job} his ${r.parts.his}`);
+      assert.ok(Math.abs(r.parts.waits - 30) < 1e-6, `${job} waits ${r.parts.waits}`);
+    });
+  });
+
+  // 4.3, [17527]: the list is for a sum that is part once a job and part growing. Past R's rows of the kind the growing
+  // cell goes per 1M and the fixed one stands. Wrong build: one flag for the sum (32 or 16 for 22 at 10M there).
+  test('outside the four jobs each cell of a list grows or stands by its own flag', () => {
+    const parts = (work, there, over) => {
+      const r = bill({ work, there, setup: column(over) });
+      assert.equal(r.state, 'ok', `${work}M: ${r.why}`);
+      return r.parts;
+    };
+    const add = { add: { his: [cell4(10, true), cell4(6)] } };
+    for (const [work, there, want] of [[10, true, 22], [0.5, true, 13], [3, true, 16], [40, false, 25], [2.5, false, 13]]) {
+      const got = parts(work, there, add).his - bill({ work, there, setup: 'noskill' }).parts.his;
+      assert.ok(Math.abs(got - want) < 1e-6, `${work}M ${there ? 'there' : 'away'}: ${got} added for ${want}`);
+    }
+    const waits = parts(10, true, { set: { waits: [cell4(20, true), cell4(10)] } }).waits;
+    assert.ok(Math.abs(waits - 40) < 1e-6, `waits at 10M there: ${waits}`);
+  });
+
   // 4.2 and 4.3: `values: null` waits; the figures are null.
   test('a column whose values wait is open', () => {
     const r = bill({ setup: { ...handLight(), values: null } });
@@ -981,6 +1135,8 @@ describe('a column handed in', () => {
       ['3 numbers', { add: { usd: cellAt([1, 1, 1]) } }],
       ['a sum the ledger does not hold', { add: { nonsense: cell4(1) } }],
       ['a term the ledger does not hold', { out: ['m9_nothing'] }],
+      ['a list with one cell of no source', { add: { usd: [cell4(1), { at: [1, 1, 1, 1], kind: 'guess', fixed: false }] } }],
+      ['an empty list', { add: { usd: [] } }],
     ];
     for (const [name, over] of bad) {
       const col = column(over);
@@ -1048,7 +1204,7 @@ describe('a pick turned gives the other reading (SPEC-16 R9)', () => {
   // shared-out.txt:451-452, reading B: no skill's loss ends at his check-ins. This skill does not move.
   test('noskillLoss checkins moves no skill alone', () => {
     const picks = { noskillLoss: 'checkins' };
-    const want = { S1: [44.10, 271, 97, 108.59], S2t: [274.73, 1381, 537, 632.51], S2a: [357.28, 1767, 342, 585.36], S3: [1582.12, 8488, 1960, 2888.56] };
+    const want = { S1: [44.10, 288, 97, 108.59], S2t: [274.73, 1476, 537, 632.51], S2a: [357.28, 1767, 342, 585.36], S3: [1582.12, 8488, 1960, 2888.56] };
     const bad = [];
     for (const job of JOB_NAMES) {
       const r = bill({ ...JOBS[job], setup: 'noskill', picks });
@@ -1175,9 +1331,9 @@ describe('the job of a log (workOf)', () => {
   });
 });
 
-// shared.md:776: the rule's scope is a column with usd over 0, a clock over its waits, own under 1, f from 0 to
-// 0.999033 and n from 0 up; a column outside is refused. These three wait for the ledger's fifth pass, whose `refuse`
-// looks at usd, the clock and own; the fourth pass's looks at f and n. Wrong build: a column outside the scope billed.
+// shared.md:778: the rule's scope is a column with usd over 0, a clock over its waits, own under 1, f from 0 to
+// 0.999033 and n from 0 up; a column outside is refused. Since the ledger's fifth pass `refuse` looks at usd, the clock
+// and own too, and `bill` hands them in. Wrong build: a column outside the scope billed.
 describe('the rule\'s scope', () => {
   const sums = STATES.S2t['00000'];
   // 5M with him there: the state 00000 with one sum moved by a cell; -1 keeps it inside, the other value leaves it
@@ -1218,7 +1374,8 @@ describe('the light and the heavy column', () => {
   test('light has no reference and f 0.5; heavy takes superpowers and says it is heavy on the token price', () => {
     const { light, heavy } = S.COLUMNS;
     assert.equal(light.reference, null);
-    assert.deepEqual(light.set?.f?.at, [0.5, 0.5, 0.5, 0.5]);
+    // 4.3: a cell, or a list of cells whose values add
+    assert.deepEqual([0, 1, 2, 3].map((i) => [].concat(light.set?.f ?? []).reduce((sum, c) => sum + c.at[i], 0)), [0.5, 0.5, 0.5, 0.5]);
     assert.deepEqual([light.claims?.file, light.claims?.readAgain], [true, true]);
     assert.equal(heavy.reference, 'superpowers');
     assert.match(String(heavy.heavyOn), /token/i);
@@ -1231,7 +1388,8 @@ describe('the light and the heavy column', () => {
       const col = S.COLUMNS[id];
       assert.notEqual(col.values, null, `${id} waits`);
       assert.deepEqual(unsourced(col), [], id);
-      const all = [...Object.values(col.add ?? {}), ...Object.values(col.set ?? {}), ...(col.claims?.sessions ? [col.claims.sessions] : [])];
+      // 4.3: under a name stands one cell or a list of cells; each cell is asked
+      const all = [...Object.values(col.add ?? {}), ...Object.values(col.set ?? {}), ...(col.claims?.sessions ? [col.claims.sessions] : [])].flatMap((entry) => [].concat(entry));
       assert.ok(all.length >= 1, `${id} has no cell`);
       for (const c of all) {
         assert.match(String(c.src), /:\d/, `${id}: a cell's src names no line`);
