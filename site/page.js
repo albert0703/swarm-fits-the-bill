@@ -333,6 +333,10 @@ function drawVerdict(R, a, w) {
   $('r-verdict').replaceChildren(...parts);
 }
 
+// The two sides of a figure that is not read from the log alone, without the designs first. x: the other side's, y: the
+// log's side's; side: the log's. The page writes "as it ran" only beside a figure a log holds.
+const bothSides = (side, x, y) => (side === 'skill' ? `without them ${x} → with them ${y}` : `without them ${y} → with them ${x}`);
+
 // One of the three figures. saving: it is a saving, and carries data-saved; without it the figure is the log's own.
 function figure(id, value, format, what, sides, saving) {
   const kind = value === null ? ' none' : saving && sign(value, id === 'time' ? SAME_MINUTES : SAME_USD) < 0 ? ' more' : '';
@@ -357,7 +361,7 @@ function drawSaved(R, a, w, pay) {
   $('r-saved').replaceChildren(
     figure('bill', saved.bill, money, saved.bill === null ? 'the bill: no list price for a model of this log'
       : `${word(sign(saved.bill), ranWith ? 'saved on the bill' : 'less on the bill', 'more on the bill', 'no difference on the bill')}: tokens and ${w.your} time at $${pay} an hour`,
-      saved.bill === null ? '' : pair(money(other.bill), money(ran.bill)), true),
+      saved.bill === null ? '' : bothSides(R.side, money(other.bill), money(ran.bill)), true),
     figure('tokens', saved.tokensUsd, money, saved.tokensUsd === null ? 'tokens: no list price for a model of this log'
       : `${word(sign(saved.tokensUsd), ranWith ? 'saved on tokens' : 'less for tokens', 'more for tokens', 'no difference for tokens')}, at list price`,
       saved.tokensUsd === null ? `as it ran ${millions(ran.sent)} tokens` : pair(sent(other), sent(ran)), true),
@@ -367,20 +371,23 @@ function drawSaved(R, a, w, pay) {
 
 // The 250k limit's part, as hold() counts it on the log, for a session of either side: in the three figures for a log
 // that ran without the skill, and past them for one that ran with it. hold() counts the history not sent again less what
-// the new sessions' starts cost, and no accuracy. Where no log ran past the mark there is no part, and the line says so
-// by the log's largest context, in data-passed="0". data-value: the part in USD at list price, under 0 when it costs.
+// the new sessions' starts cost, and no accuracy. Where no log ran past the mark there is no part, and the line says
+// that the limit saves nothing and why, with data-passed="0": the mark lies over the limit for logs that compacted by
+// themselves near it, and is the limit else. data-value: the part in USD at list price, under 0 when it costs.
 function drawLimit(R, a) {
   const hold = R.hold, lim = R.limit, without = R.side === 'noskill', figures = R.state === 'ok', line = $('r-limit');
   let text = '';
   if (priced(a) && !hold.passed) {
-    text = `The ${k(LIMIT)} limit: no reply of this session${hold.each.length > 1 ? ' or its agents' : ''} ran past ${k(hold.mark)}, where its count starts. `
-      + `The largest context was ${k(a.totals.top)}.${without && figures ? ' The figures above are the five designs\'.' : ''}`;
+    text = hold.mark > LIMIT
+      ? `The ${k(LIMIT)} limit saves nothing more: $0. This session already ran at that limit, compacting by itself near it.`
+      : `The ${k(LIMIT)} limit saves nothing: $0. No reply of this session${hold.each.length > 1 ? ' or its agents' : ''} ran past it; its largest context was ${k(a.totals.top)}.`;
   } else if (priced(a)) {
     const tokensLess = `${millions(lim.sent)} ${lim.sent < 0 ? 'more' : 'fewer'} tokens sent`;
     const usdLess = `${money(lim.usd)} ${sign(lim.usd) < 0 ? 'more' : 'less'} at list price`;
-    const logs = hold.each.length === 1 ? 'its one log' : `${hold.passed} of its ${count(hold.each.length)} logs, its own and its agents',`;
+    const one = hold.each.length === 1;
+    const logs = one ? 'its one log' : `${hold.passed} of its ${count(hold.each.length)} logs, its own and its agents',`;
     const measure = 'That is the history a call does not send again, less what starting a new session costs: what a smaller context does for the accuracy of the work is not counted in it.';
-    if (!without) text = `${logs} still ran past ${k(hold.mark)}. Held at ${k(LIMIT)} they send ${millions(lim.sent)} ${lim.sent < 0 ? 'more' : 'fewer'} tokens, ${usdLess}. ${measure} It is not in the figures above.`;
+    if (!without) text = `${logs[0].toUpperCase()}${logs.slice(1)} still ran past ${k(hold.mark)}. Held at ${k(LIMIT)} ${one ? 'it sends' : 'they send'} ${millions(lim.sent)} ${lim.sent < 0 ? 'more' : 'fewer'} tokens, ${usdLess}. ${measure} It is not in the figures above.`;
     else if (figures) text = `Of this, the ${k(LIMIT)} limit alone: ${tokensLess} and ${usdLess} (${logs} ran past ${k(hold.mark)}). ${measure} The five designs: ${money(R.saved.designsUsd)} ${sign(R.saved.designsUsd) < 0 ? 'more' : 'less'}. The time is the designs' alone: holding a session at ${k(LIMIT)} moves no clock in a log.`;
     else text = `Held at ${k(LIMIT)} alone: ${tokensLess} and ${usdLess}. ${measure}`;
   }
@@ -397,17 +404,20 @@ function drawEtc(R, a, w) {
     return;
   }
   const { ran, other } = R;
-  const pair = (x, y) => (R.side === 'skill' ? `without them ${x} → as it ran ${y}` : `as it ran ${y} → with them ${x}`);
   const known = ran.rightAtCheckin !== null && other.rightAtCheckin !== null;
-  $('r-etc').replaceChildren(bold(`${w.Your} time`), `: ${pair(lasting(other.humanLoad), lasting(ran.humanLoad))}. `,
-    bold(`Right at a check-in, before ${w.correct}`), `: ${known ? pair(right(other.rightAtCheckin), right(ran.rightAtCheckin)) : 'no figure for this job'}. `
+  $('r-etc').replaceChildren(bold(`${w.Your} time`), `: ${bothSides(R.side, lasting(other.humanLoad), lasting(ran.humanLoad))}. `,
+    bold(`Right at a check-in, before ${w.correct}`), `: ${known ? bothSides(R.side, right(other.rightAtCheckin), right(ran.rightAtCheckin)) : 'no figure for this job'}. `
     + `${known ? 'Both are' : 'The time is'} the calculation's, set on this session's clock; a log holds the messages ${w.you} typed (${count(a.humanMessages)}) and not ${w.your} minutes.`);
 }
 
 // How it is counted, in one paragraph.
 function drawHow(R, a, w) {
   const figures = R.state === 'ok' || R.state === 'unpriced';
-  const calls = !a.agentCallCount ? 'it called no agent' : `${count(a.ownAgentCalls)} of its ${many(a.agentCallCount, 'agent call')} ${a.ownAgentCalls === 1 ? 'is' : 'are'} this skill's`;
+  // The line under Play counts the agents started. Where that is not the count of calls, the sentence says how many of
+  // the calls left a log among those given: the agents started, less those whose log is missing.
+  const started = H.marks.agents.length;
+  const logged = a.agentCallCount === started ? '' : `; ${count(started - a.missing)} of the ${count(a.agentCallCount)} calls left a log the page was given`;
+  const calls = !a.agentCallCount ? 'it called no agent' : `${count(a.ownAgentCalls)} of its ${many(a.agentCallCount, 'agent call')} ${a.ownAgentCalls === 1 ? 'is' : 'are'} this skill's${logged}`;
   if (!figures) $('r-how-text').replaceChildren('The job in it: ', ...jobSays(R, w), `; ${calls}.`);
   else {
     // The smallest job the calculation ran with the person there, or away.
@@ -436,8 +446,10 @@ function drawLog(R, a, w) {
       body.append(el('tr', {}, el('th', {}, `Of the saving, the ${k(LIMIT)} limit`), el('td', {}, `${millions(R.limit.sent)} tokens`), el('td', {}, signedUsd(R.limit.usd))),
         el('tr', {}, el('th', {}, 'Of the saving, the five designs'), el('td', {}, 'no count'), el('td', {}, signedUsd(R.saved.designsUsd))));
     }
+    // Each column is headed by its side: the log's holds figures of the calculation too.
+    const logs = R.side === 'skill' ? 'With the five designs' : 'Without the five designs';
     const against = R.side === 'skill' ? 'Without the five designs' : `With the five designs${R.hold.passed ? ` and ${k(LIMIT)}` : ''}`;
-    $('r-bill').replaceChildren(el('thead', {}, el('tr', {}, el('td'), el('th', {}, 'As it ran'), el('th', {}, against))), body);
+    $('r-bill').replaceChildren(el('thead', {}, el('tr', {}, el('td'), el('th', {}, logs), el('th', {}, against))), body);
   } else $('r-bill').replaceChildren();
 
   const totals = [['calls', 'Replies', a.totals.calls], ['sent', 'Tokens sent', a.totals.sent], ['fresh', 'of them new, sent by the session for the first time', a.totals.fresh], ['cacheWrite', 'of them stored in the cache', a.raw.cacheWrite],
@@ -447,7 +459,8 @@ function drawLog(R, a, w) {
   $('totals').replaceChildren(el('tbody', {},
     totals.map(([id, name, v]) => el('tr', {}, el('td', {}, name), el('td', { 'data-total': id, 'data-value': v }, v === null ? 'no figure' : id === 'cost' ? v.toFixed(4) : count(v)))),
     [['Minutes from the first line to the last', whole.toFixed(1)], [`Of them in pauses of ${PAUSE} minutes or more, left out of the clock`, (whole - R.clock).toFixed(1)],
-      ['Messages typed, and the sittings they fall into', `${count(a.humanMessages)}, ${count(a.sittings)}`], ['Whether the work was right', 'a log does not say']]
+      ['Messages typed, and the sittings they fall into', `${count(a.humanMessages)}, ${count(a.sittings)}`], ['Whether the work was right', 'a log does not say'],
+      [`The context a log must pass before the ${k(LIMIT)} limit is counted on it`, k(R.hold.mark)]]
       .map(([name, v]) => el('tr', {}, el('td', {}, name), el('td', {}, v)))));
   $('r-log-note').textContent = [`Models: ${a.models.join(', ') || 'none in the price list'}.`,
     a.unpriced ? 'A model of this log is not in the price list of this page, so its replies have no price here and the page prints no bill.' : ''].filter(Boolean).join(' ');
