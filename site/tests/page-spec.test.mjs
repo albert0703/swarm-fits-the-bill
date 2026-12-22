@@ -654,33 +654,45 @@ test('R7: the bill\'s cells are the largest figures of the first block', { skip:
   assert.deepEqual(sizes.other.filter((found) => found.size > least), [], `figures of the block larger than the bill (${least} px)`);
 });
 
-test('R7: the verdict says what this skill saves on the bill, in tokens and in time', { skip: SKIP }, async () => {
+test('R7, page-names 2: the block has no verdict, no pair and no lead, no panel beside the table and no sentence with npx, and outside #slip it shows no sum of money but the pay\'s', { skip: SKIP }, async () => {
   const browser = await openPage();
-  assert.deepEqual(await lacking(browser, ['#work', '#verdict']), [], 'the job and the verdict about it');
-  const text = await verdictText(browser);
-  assert.ok(figuresIn(text).usd.length, `no sum of money in the verdict "${text}"`);
-  assert.match(text, /token/i, 'the verdict does not speak of tokens');
-  assert.ok(figuresIn(text).hours.length || figuresIn(text).percent.length, `no hours and no share in the verdict "${text}"`);
-  assert.deepEqual(wrongVerdict(text, await rowsAt()), []);
+  assert.deepEqual(await lacking(browser, ['#slip', '#designs input[data-design]']), [], 'control: the block is there');
+  assert.deepEqual(await present(browser, ['#bill .lead', '#verdict', '#verdict-more', '#pair', '.pairkey', '#bill .says']), [], 'on the page');
+  const words = await wordsInView(browser);
+  assert.deepEqual(words.filter((group) => !group.inSlip && /\$/.test(group.text)).map((group) => group.text), ['$40 an hour'], 'the sums of money in view outside #slip');
+  assert.doesNotMatch(await inPage(browser, () => document.querySelector('section#bill').textContent), /\bnpx\b/i);
 });
 
 // ---- R4: the designs ----
 
-test('R4: the five switches stand at the top of the first block, above the bill, in the order of the designs, all on', { skip: SKIP }, async () => {
+test('R4, page-names 2: the five switches stand in the left column, under the job, one under another in the order of the designs, all on, each labelled by its number and name and no more, under the legend; #links and #loss are with them', { skip: SKIP }, async () => {
+  const { DESIGNS } = await calc();
   const browser = await openPage();
   const seen = await inPage(browser, () => {
-    const slip = document.querySelector('#slip')?.getBoundingClientRect();
+    const box = (selector) => { const el = document.querySelector(selector); if (!el) return null; const { top, bottom, left, right } = el.getBoundingClientRect(); return { top, bottom, left, right }; };
+    const inputs = [...document.querySelectorAll('section#bill #designs input[data-design]')];
+    const words = (el) => el.innerText.replace(/\s+/g, ' ').trim();
     return {
-      links: ['#links', '#loss'].filter((selector) => !document.querySelector(`section#bill ${selector}`)),
-      switches: [...document.querySelectorAll('section#bill #designs input[data-design]')].map((el) => {
-        const shown = [el, ...el.labels].filter(window.__visible);
-        return { id: el.dataset.design, type: el.type, checked: el.checked,
-          above: Boolean(slip) && shown.length > 0 && shown.every((one) => one.getBoundingClientRect().bottom <= slip.top + 1) };
+      switches: inputs.map((el) => {
+        const { top, bottom, left, right } = el.getBoundingClientRect();
+        return { id: el.dataset.design, type: el.type, checked: el.checked, label: [...el.labels].map(words).join(' '), top, bottom, left, right };
       }),
+      legends: [...new Set(inputs.map((el) => { const legend = el.closest('fieldset')?.querySelector(':scope > legend'); return legend ? words(legend) : null; }))],
+      there: box('#there'), slip: box('#slip'), links: box('section#bill #links'), loss: box('section#bill #loss'),
     };
   });
-  assert.deepEqual(seen.switches, DESIGN_IDS.map((id) => ({ id, type: 'checkbox', checked: true, above: true })), 'the switches of #designs');
-  assert.deepEqual(seen.links, [], 'not beside the switches');
+  assert.deepEqual(seen.switches.map(({ id, type, checked }) => ({ id, type, checked })), DESIGN_IDS.map((id) => ({ id, type: 'checkbox', checked: true })), 'the switches of #designs');
+  assert.deepEqual(seen.switches.map((one) => one.label), DESIGNS.map((design) => `${design.number}. ${design.name}`), 'the labels of the switches');
+  assert.deepEqual(seen.legends, ['The five designs of agent-swarm. Take one out.'], 'the legend over the switches');
+  assert.deepEqual(['there', 'slip', 'links', 'loss'].filter((name) => !seen[name]), [], 'not there');
+  seen.switches.forEach((one, i) => {
+    const before = i ? seen.switches[i - 1].bottom : seen.there.bottom;
+    assert.ok(one.top >= before - 1, `switch ${i + 1} starts at ${one.top}, above the end of what stands before it (${before})`);
+    assert.ok(Math.abs(one.left - seen.switches[0].left) <= 2, `switch ${i + 1} does not stand under switch 1`);
+    assert.ok(one.right <= seen.slip.left, `switch ${i + 1} is not left of #slip`);
+  });
+  assert.ok(seen.links.left >= Math.max(...seen.switches.map((one) => one.right)) && seen.links.right <= seen.slip.left, `#links is not at the right of the switches' column: ${JSON.stringify(seen.links)}`);
+  assert.ok(seen.loss.right <= seen.slip.left, '#loss is not in the column of the switches');
 });
 
 for (const [i, id] of DESIGN_IDS.entries()) {
@@ -696,12 +708,34 @@ for (const [i, id] of DESIGN_IDS.entries()) {
   });
 }
 
-test('R4, R7: the verdict follows the switches, design 1 off', { skip: SKIP }, async () => {
+test('R4, R7, page-names 2: #loss says with the five on that they are set together, and with designs out what that costs this skill: data-value its bill less the bill with the five on, then the sum and his time in words, more, less or the same', { skip: SKIP }, async () => {
   const browser = await openPage();
-  assert.deepEqual(await lacking(browser, ['#designs input[data-design="division"]', '#verdict']), []);
-  const off = await rowsAt({ designs: { ...ALL_ON, division: false } });
-  await setCheck(browser, '#designs input[data-design="division"]', false);
-  await eventually(async () => wrongVerdict(await verdictText(browser), off));
+  assert.deepEqual(await lacking(browser, ['#loss', '#designs input[data-design]', '#pay', '#work']), []);
+  await eventually(async () => { const said = await shownText(browser, '#loss'); return said === LOSS_ON ? [] : [`with the five on #loss says "${said}"`]; });
+  // [designs out, the job in M, pay]: at the opening job, and at 0.2M where the function gives each other sign
+  const cases = [[[5], 5, 40], [[1], 5, 40], [[1, 3, 4], 5, 40], [[1], 0.2, 10], [[4], 0.2, 10], [[3], 0.2, 10], [[1], 0.2, 44], [[4], 0.2, 12]];
+  const costs = [];
+  for (const [out, work, pay] of cases) {
+    const designs = { ...ALL_ON, ...Object.fromEntries(out.map((number) => [DESIGN_IDS[number - 1], false])) };
+    const on = (await rowsAt({ work, pay })).skill, off = (await rowsAt({ work, pay, designs })).skill;
+    costs.push({ out, work, pay, bill: off.bill - on.bill, you: off.humanLoad - on.humanLoad });
+  }
+  const signs = (field, same) => [...new Set(costs.map((cost) => (Math.abs(cost[field]) < same ? 'same' : cost[field] > 0 ? 'more' : 'less')))].sort();
+  assert.deepEqual([signs('bill', 0.005), signs('you', 0.5)], [['less', 'more', 'same'], ['less', 'more', 'same']], 'control: the cases give each sign of the bill and of his time');
+  for (const cost of costs) {
+    await setRange(browser, '#pay', cost.pay);
+    await setRange(browser, '#work', cost.work);
+    for (const [i, id] of DESIGN_IDS.entries()) await setCheck(browser, `#designs input[data-design="${id}"]`, !cost.out.includes(i + 1));
+    await eventually(async () => wrongLoss(await inPage(browser, () => {
+      const el = document.querySelector('#loss');
+      return { value: el.getAttribute('data-value'), text: el.innerText.replace(/\s+/g, ' ').trim() };
+    }), cost));
+  }
+  const none = (await rowsAt({ work: 0.1, designs: { ...ALL_ON, planFiles: false } })).skill;
+  assert.notEqual(none.state, 'ok', 'control: no figure at 0.1M');
+  for (const [i, id] of DESIGN_IDS.entries()) await setCheck(browser, `#designs input[data-design="${id}"]`, i !== 4);
+  await setRange(browser, '#work', 0.1);
+  await eventually(async () => { const said = await shownText(browser, '#loss'); return squash(said) === squash(none.why) ? [] : [`at a job with no figure #loss says "${said}", the row's reason is "${none.why}"`]; });
 });
 
 test('R4, page-names 2: [data-plain], [data-result], #setups and #slip-with are not on the page', { skip: SKIP }, async () => {
@@ -739,7 +773,7 @@ test('page-names 1 (calc-design.md 4.1): calc-core.mjs exports the names of the 
 
 // ---- R16: the words around the figures ----
 
-test('R16: the title, the description, the link\'s preview, #h-bill and the lead are there and say neither "Context is the price" nor "done two ways"', { skip: SKIP }, async () => {
+test('R16: the title, the description, the link\'s preview and #h-bill are there and say neither "Context is the price" nor "done two ways", and the block has no lead', { skip: SKIP }, async () => {
   const browser = await openPage();
   const words = await inPage(browser, () => {
     const meta = (selector) => document.querySelector(selector)?.getAttribute('content') ?? '';
@@ -750,11 +784,11 @@ test('R16: the title, the description, the link\'s preview, #h-bill and the lead
       ['og:description', meta('meta[property="og:description"]')],
       ['og:image:alt', meta('meta[property="og:image:alt"]')],
       ['#h-bill', document.querySelector('#h-bill')?.textContent ?? ''],
-      ['the lead of #bill', document.querySelector('#bill .lead')?.textContent ?? ''],
     ];
   });
   assert.deepEqual(words.filter(([, text]) => !text.trim()).map(([where]) => where), [], 'not there, or empty');
   assert.deepEqual(words.filter(([, text]) => /context is the price|done two ways/.test(squash(text))), [], 'the old words');
+  assert.deepEqual(await present(browser, ['#bill .lead']), [], 'the lead of the block');
 });
 
 // ---- R9: the replay ----
@@ -1553,11 +1587,10 @@ test('page-names, the page\'s words for the share right: the foot\'s paragraph o
   assert.ok(share.some((text) => !lacks(text).length), `the foot's paragraph on the share lacks ${JSON.stringify(share.map(lacks))}: ${JSON.stringify(share)}`);
 });
 
-test('page-names, the page\'s words for the share right: the small text of the row "Right at a check-in" says what a check-in is, a look at the work, and that the share is of the session\'s content', { skip: SKIP }, async () => {
+test('page-names 2: the small line of the row "Right at a check-in" is "before you correct it"', { skip: SKIP }, async () => {
   const browser = await openPage();
   const small = await inPage(browser, () => document.querySelector('#slip [data-field="rightAtCheckin"]')?.closest('tr')?.querySelector('th small')?.innerText.replace(/\s+/g, ' ').trim() ?? null);
-  assert.notEqual(small, null, 'no small text in the head of the row of the share right');
-  assert.deepEqual([/\blook\b/i, /\bsession['’]s content\b|\bcontent of (the|a|each) session/i].filter((words) => !words.test(small)).map(String), [], `the small text is "${small}"`);
+  assert.equal(small, 'before you correct it');
 });
 
 // ---- page-names #r-saved: his time is the third of four counts (after the tests above, whose numbers stand) ----
@@ -1822,5 +1855,311 @@ test('page-names, how it is counted: #r-how holds no "extend the", no "figure of
       if (!/the job in it/i.test(now)) return [`control: ${name}: #r-how does not say how it is counted: "${now}"`];
       return [/extend the/i, /figure of a run/i, /take the largest job['’]s/i].filter((words) => words.test(now)).map((words) => `${name}: #r-how holds "${words.source}": "${now}"`);
     });
+  }
+});
+
+// ---- page-names 2: the first block's rows and its words in view (SPEC-12 R17, B11) ----
+
+const LOSS_ON = 'The five are set together: one holds up another.';
+const wordsOf = (said) => said.replaceAll('’', "'").split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word));
+
+/** The block's words in view as the rows of page-names.md section 2 give them, one string per row's piece. */
+async function blockWords() {
+  const { DESIGNS } = await calc();
+  return ['Set your pay. See the bill.', 'Your pay', '$40 an hour', 'The job, million tokens', 'You are there while it runs',
+    'The five designs of agent-swarm. Take one out.', ...DESIGNS.map((design) => `${design.number}. ${design.name}`), LOSS_ON,
+    'The bill', 'No skill', 'Light skill', 'Heavy skill', 'This skill', 'The bill, USD', 'tokens and your time', 'Tokens, USD', 'The job takes',
+    'Your time', 'Right at a check-in', 'before you correct it', 'Calculated, not measured', 'Copy a link to this bill',
+    'What each design moves, and why', 'An agent has a question. Should it ask you?'];
+}
+
+/**
+ * The text a visitor sees in section#bill: its folds closed (a fold's summary counts), the cells of #slip left out. One
+ * entry per element, an element's own text being its text nodes and those of the marks of emphasis and links in it.
+ */
+const wordsInView = (browser) => inPage(browser, () => {
+  const block = document.querySelector('section#bill');
+  const inline = new Set(['A', 'ABBR', 'B', 'CODE', 'EM', 'I', 'MARK', 'SPAN', 'STRONG', 'SUB', 'SUP', 'U']);
+  const groups = new Map();
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const el = node.parentElement;
+    if (!node.data.trim() || el.closest('script, style, option, title, [data-setup][data-field]') || !window.__visible(el)) continue;
+    let out = false;
+    for (let up = el; up && up !== block; up = up.parentElement) {
+      if (up.parentElement?.tagName === 'DETAILS' && !up.parentElement.open && up.tagName !== 'SUMMARY') out = true;
+      const box = up.getBoundingClientRect();
+      if ((box.width <= 1 || box.height <= 1) && getComputedStyle(up).overflow !== 'visible') out = true;   // text for a screen reader
+    }
+    if (el.tagName === 'DETAILS' && !el.open) out = true;
+    if (out) continue;
+    let own = el;
+    while (inline.has(own.tagName) && own.parentElement !== block) own = own.parentElement;
+    groups.set(own, `${groups.get(own) ?? ''}${node.data}`);
+  }
+  return [...groups].map(([el, text]) => ({ text: text.replace(/\s+/g, ' ').trim(), tag: el.tagName.toLowerCase(),
+    inSlip: Boolean(el.closest('#slip')), inTable: Boolean(el.closest('#slip table')), inCounted: Boolean(el.closest('#counted')) }));
+});
+
+/** The words the groups show beyond the strings wanted, and the wanted words they lack, each counted as often as it stands. */
+function wordDiff(groups, wanted) {
+  const left = new Map();
+  for (const word of wanted.flatMap(wordsOf)) left.set(word, (left.get(word) ?? 0) + 1);
+  const extra = [];
+  for (const group of groups) for (const word of wordsOf(group.text)) {
+    if (left.get(word) > 0) left.set(word, left.get(word) - 1);
+    else extra.push(`${word} (in "${group.text.slice(0, 70)}")`);
+  }
+  return { extra, missing: [...left].flatMap(([word, count]) => Array(count).fill(word)) };
+}
+
+/** What of #loss is not the form of page-names.md for the designs out, at the bill's and his time's differences. */
+function wrongLoss({ value, text: said }, { out, bill, you }) {
+  const names = out.length === 1 ? `design ${out[0]}` : `designs ${out.slice(0, -1).join(', ')} and ${out.at(-1)}`;
+  const sum = Math.abs(bill) < 0.005 ? 'the same bill' : `\\$(?<usd>[\\d,]+(?:\\.\\d+)?) ${bill > 0 ? 'more' : 'less'}`;
+  const time = Math.abs(you) < 0.5 ? 'the same of your time' : `(?<time>\\d+(?:\\.\\d+)? h(?: \\d+ min)?|\\d+ min) ${you > 0 ? 'more' : 'less'} of your time`;
+  const found = new RegExp(`^Without ${names}: ${sum}, ${time}\\.$` + '').exec(said);
+  const at = `designs ${out} out, bill ${bill.toFixed(4)} USD, his time ${you.toFixed(2)} min`;
+  const wrong = near(value, bill) ? [] : [`${at}: #loss has data-value ${value}`];
+  if (!found) return [...wrong, `${at}: #loss says "${said}"`];
+  const usd = found.groups?.usd, stretch = found.groups?.time;
+  if (usd && Math.abs(Number(usd.replaceAll(',', '')) - Math.abs(bill)) > Math.max(0.5, 0.02 * Math.abs(bill))) wrong.push(`${at}: #loss says $${usd}`);
+  if (stretch) {
+    const [, hours, more, minutes] = /^(?:(\d+(?:\.\d+)?) h(?: (\d+) min)?|(\d+) min)$/.exec(stretch);
+    const read = minutes ? Number(minutes) : 60 * Number(hours) + Number(more ?? 0);
+    if (Math.abs(read - Math.abs(you)) > Math.max(0.5, 0.05 * Math.abs(you))) wrong.push(`${at}: #loss says ${stretch}`);
+  }
+  return wrong;
+}
+
+test('page-names 2: the block is W\'s grid: at 1440 wide the heading, the pay, the job and the switches at the left, #slip at the right from the heading\'s top with #copy-link under it, the two folds under both; at 390 one column in that order', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  const boxes = () => inPage(browser, () => {
+    const el = (selector) => document.querySelector(`section#bill ${selector}`);
+    const box = (node) => { if (!node) return null; const { top, bottom, left, right } = node.getBoundingClientRect(); return { top: top + scrollY, bottom: bottom + scrollY, left, right }; };
+    const fold = (selector) => box(el(selector)?.closest('details') ?? el(selector));
+    const switches = [...document.querySelectorAll('section#bill #designs input[data-design]')].map(box);
+    return {
+      heading: box(el('#h-bill')), pay: box(el('form#order #pay')), work: box(el('form#order #work')), there: box(el('form#order #there')),
+      first: switches[0] ?? null, last: switches.at(-1) ?? null, slip: box(el('#slip')), copy: box(el('#copy-link')), whys: fold('#whys'), questions: fold('#questions'),
+      words: [el('#h-bill')?.textContent.replace(/\s+/g, ' ').trim(), el('#copy-link')?.textContent.replace(/\s+/g, ' ').trim()],
+      leads: document.querySelectorAll('#bill .lead').length,
+    };
+  });
+  const wide = await boxes();
+  assert.deepEqual(Object.keys(wide).filter((name) => wide[name] === null), [], 'not there');
+  assert.deepEqual(wide.words, ['Set your pay. See the bill.', 'Copy a link to this bill']);
+  assert.equal(wide.leads, 0, '#bill .lead');
+  const left = ['heading', 'pay', 'work', 'there', 'first', 'last'];
+  assert.deepEqual(left.filter((name) => wide[name].right > wide.slip.left), [], 'not left of #slip');
+  for (const [i, name] of left.entries()) if (i && i < 5) assert.ok(wide[name].top >= wide[left[i - 1]].bottom - 1, `${name} does not stand under ${left[i - 1]}`);
+  assert.ok(Math.abs(wide.slip.top - wide.heading.top) <= 3, `#slip starts at ${wide.slip.top}, the heading at ${wide.heading.top}`);
+  assert.ok(wide.copy.top >= wide.slip.bottom - 1 && wide.copy.left >= wide.slip.left - 2 && wide.copy.right <= wide.slip.right + 2, '#copy-link does not stand under #slip');
+  assert.ok(wide.last.bottom <= 900, `the switches end at ${wide.last.bottom} px, past 900`);
+  for (const name of ['whys', 'questions']) {
+    assert.ok(wide[name].top >= Math.max(wide.last.bottom, wide.copy.bottom) - 1, `${name} does not stand under both columns`);
+    assert.ok(Math.abs(wide[name].left - wide.heading.left) <= 4 && Math.abs(wide[name].right - wide.slip.right) <= 4, `${name} is not at the block's width: ${JSON.stringify(wide[name])}`);
+  }
+  await browser.viewport(390, 844);
+  try {
+    await openPage();
+    const narrow = await boxes();
+    const order = ['heading', 'pay', 'work', 'there', 'first', 'last', 'slip', 'copy', 'whys', 'questions'];
+    for (const [i, name] of order.entries()) if (i) assert.ok(narrow[name].top >= narrow[order[i - 1]].bottom - 1, `at 390: ${name} does not stand under ${order[i - 1]}`);
+  } finally {
+    await browser.viewport(1440, 900);
+  }
+});
+
+test('bar B11: as the page opens the block has 120 words in view at most, and no element over 10 of its own', { skip: SKIP }, async (t) => {
+  const browser = await openPage();
+  const groups = await wordsInView(browser);
+  const count = groups.flatMap((group) => wordsOf(group.text)).length;
+  t.diagnostic(`words in view: ${count}`);
+  assert.deepEqual({ over120: count > 120 ? count : 0, over10: groups.filter((group) => wordsOf(group.text).length > 10).map((group) => group.text) },
+    { over120: 0, over10: [] }, `${count} words in view`);
+});
+
+test('R17, page-names 2: as the page opens the block\'s words in view are the rows\' words, word for word, and no others', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  assert.deepEqual(wordDiff(await wordsInView(browser), await blockWords()), { extra: [], missing: [] });
+});
+
+test('R17, bar B11, page-names 2: with design 5 off the block says no sentence more: #loss takes 12 words at most, the switch shows it by its look, "out", and no other word comes into view', { skip: SKIP }, async (t) => {
+  const browser = await openPage();
+  const looks = () => inPage(browser, () => [...document.querySelectorAll('#designs input[data-design]')].map((input) => {
+    const own = [input, ...input.labels];
+    for (let up = input.parentElement; up && up.querySelectorAll('input[data-design]').length === 1; up = up.parentElement) own.push(up);
+    return ['out', 'weak'].filter((name) => own.some((el) => el.classList.contains(name)));
+  }));
+  assert.deepEqual(await looks(), [[], [], [], [], []], 'the looks with the five on');
+  const opening = await wordsInView(browser);
+  await setCheck(browser, '#designs input[data-design="planFiles"]', false);
+  await eventually(async () => { const said = await shownText(browser, '#loss'); return said.startsWith('Without') ? [] : [`#loss says "${said}"`]; });
+  const said = await shownText(browser, '#loss');
+  t.diagnostic(`#loss: ${wordsOf(said).length} words, "${said}"`);
+  assert.ok(wordsOf(said).length <= 12, `#loss has ${wordsOf(said).length} words with design 5 off: "${said}"`);
+  assert.ok((await looks())[4].includes('out'), 'design 5 does not show "out"');
+  // the block's words are those it opened with, #loss's line in the place of the one it had
+  const wanted = opening.map((group) => (group.text === LOSS_ON ? said : group.text));
+  assert.ok(wanted.includes(said), `no element of the opening block says "${LOSS_ON}"`);
+  assert.deepEqual(wordDiff(await wordsInView(browser), wanted), { extra: [], missing: [] });
+});
+
+test('page-names 2: #pay is "Your pay" with "$40 an hour", #work is "The job, million tokens", #there is "You are there while it runs", and there is no #work-more', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  const labels = await inPage(browser, () => ['#pay', '#work', '#there'].map((selector) => [...(document.querySelector(selector)?.labels ?? [])]
+    .map((label) => label.innerText).join(' ').replace(/\s+/g, ' ').trim()));
+  assert.ok(labels[0].startsWith('Your pay'), `#pay is labelled "${labels[0]}"`);
+  assert.deepEqual(labels.slice(1), ['The job, million tokens', 'You are there while it runs'], 'the labels of #work and #there');
+  assert.deepEqual(await present(browser, ['#work-more']), [], '#work-more is on the page');
+  const outputs = async () => (await wordsInView(browser)).map((group) => group.text).filter((said) => / an hour$/.test(said));
+  assert.deepEqual(await outputs(), ['$40 an hour']);
+  await setRange(browser, '#pay', 100);
+  await eventually(async () => { const said = await outputs(); return said.join() === '$100 an hour' ? [] : [`#pay's output is "${said}" at 100`]; });
+});
+
+test('page-names 2: #slip\'s words are its title "The bill" with no line under it, the four column heads with no small line, the five row names with two small lines, and no other small', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  const seen = await inPage(browser, (fields) => {
+    const table = document.querySelector('#slip table');
+    if (!table) return null;
+    const words = (said) => said.replace(/\s+/g, ' ').trim();
+    return {
+      heads: [...table.querySelectorAll('th')].filter((th) => !th.closest('tr').querySelector('[data-setup][data-field]')).map((th) => words(th.innerText)).filter(Boolean),
+      rows: fields.map((field) => {
+        const head = table.querySelector(`[data-field="${field}"]`)?.closest('tr')?.querySelector('th');
+        if (!head) return null;
+        const name = head.cloneNode(true);
+        for (const small of name.querySelectorAll('small')) small.remove();
+        return [words(name.textContent), [...head.querySelectorAll('small')].map((small) => words(small.innerText)).join(' | ')];
+      }),
+      smalls: [...table.querySelectorAll('small')].filter(window.__visible).map((small) => words(small.innerText)),
+    };
+  }, FIELDS);
+  assert.notEqual(seen, null, 'no table in #slip');
+  assert.deepEqual(seen.heads, ['No skill', 'Light skill', 'Heavy skill', 'This skill'], 'the column heads');
+  assert.deepEqual(seen.rows, [['The bill, USD', 'tokens and your time'], ['Tokens, USD', ''], ['The job takes', ''], ['Your time', ''], ['Right at a check-in', 'before you correct it']], 'the row names');
+  assert.deepEqual(seen.smalls, ['tokens and your time', 'before you correct it'], 'the small lines of the table');
+  assert.deepEqual((await wordsInView(browser)).filter((group) => group.inSlip && !group.inTable && !group.inCounted).map((group) => group.text), ['The bill'], 'what #slip says outside its table and its fold');
+});
+
+test('page-names 2: details#counted stands in #slip under the table, closed, "Calculated, not measured", with the sentence on the equation, the link "Which ones" and #slip-note in it', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  const seen = await inPage(browser, () => {
+    const fold = document.querySelector('#slip details#counted'), table = document.querySelector('#slip table');
+    if (!fold) return null;
+    const words = (said) => said.replace(/\s+/g, ' ').trim();
+    const link = [...fold.querySelectorAll('a')].find((a) => words(a.textContent) === 'Which ones');
+    return { open: fold.open, summary: words(fold.querySelector(':scope > summary')?.textContent ?? ''), said: words(fold.textContent),
+      href: link?.getAttribute('href') ?? null, note: Boolean(fold.querySelector('#slip-note')),
+      under: Boolean(table) && !table.contains(fold) && Boolean(table.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING) };
+  });
+  assert.notEqual(seen, null, 'no details#counted in #slip');
+  assert.deepEqual([seen.open, seen.summary, seen.note, seen.under], [false, 'Calculated, not measured', true, true], 'open, its summary, #slip-note in it, under the table');
+  const sentence = 'This comes from the equation, not from runs side by side, and the columns of no skill, the light skill and the heavy skill are partly guesses.';
+  assert.ok(seen.said.includes(sentence), `the fold says "${seen.said}"`);
+  assert.match(seen.href ?? '', /CALCULATION\.md#how-a-number-was-picked$/, 'the link "Which ones"');
+});
+
+test('page-names 2: #slip-note in details#counted holds one [data-note] line per fact of the rows shown, mark, line and one-session, and is empty when none holds', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['details#counted #slip-note']), [], 'no #slip-note in the fold');
+  // [the job in M, he is there]
+  const jobs = [[5, true], [16, false], [16, true], [0.5, true], [8, false]];
+  const facts = [];
+  for (const [work, there] of jobs) {
+    const rows = Object.values(await rowsAt({ work, there }));
+    const sizes = [...new Set(rows.flatMap((row) => row.lineBetween ?? []))];
+    facts.push({ work, there, sizes, kinds: [...(sizes.length ? ['line'] : []), ...(rows.some((row) => row.mark === 'below' || row.mark === 'above') ? ['mark'] : []), ...(work > 5 ? ['one-session'] : [])] });
+  }
+  assert.deepEqual(facts.map((fact) => fact.kinds), [[], ['one-session'], ['mark', 'one-session'], ['line', 'mark'], ['line', 'one-session']], 'control: the facts of the rows at these jobs');
+  for (const { work, there, sizes, kinds } of facts) {
+    await setRange(browser, '#work', work);
+    await setCheck(browser, '#there', there);
+    await eventually(async () => {
+      const seen = await inPage(browser, () => {
+        const note = document.querySelector('#slip-note');
+        return { said: note.textContent.replace(/\s+/g, ' ').trim(), lines: [...note.querySelectorAll('[data-note]')].map((el) => [el.dataset.note, el.textContent.replace(/\s+/g, ' ').trim()]) };
+      });
+      const at = `at ${work}M, there: ${there}`;
+      const has = seen.lines.map(([kind]) => kind).sort();
+      if (has.join() !== kinds.join()) return [`${at}: #slip-note has the lines [${has}], not [${kinds}]: "${seen.said}"`];
+      if (!kinds.length) return seen.said ? [`${at}: #slip-note is not empty: "${seen.said}"`] : [];
+      const line = (kind) => seen.lines.find(([name]) => name === kind)?.[1].replaceAll('’', "'") ?? '';
+      const wrong = [];
+      if (kinds.includes('mark') && !line('mark').includes("counted on the nearest counted job's figures per 1M")) wrong.push(`${at}: the line of the mark says "${line('mark')}"`);
+      // a size in million tokens of work may be printed as "0.44M" or "440k"
+      if (kinds.includes('line')) for (const size of sizes) if (!countsIn(line('line')).some((count) => Math.abs(count - size * 1e6) <= size * 1e4)) wrong.push(`${at}: the line of the sizes lacks ${size}M: "${line('line')}"`);
+      return wrong;
+    });
+  }
+});
+
+test('page-names 2: a switch\'s line stands in #whys and not beside the switch: per design the five differences of this skill\'s column with that design off, in data-value, at the block\'s job and pay', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  const read = () => inPage(browser, () => [...document.querySelectorAll('[data-line] [data-field]')].map((el) => ({
+    id: el.closest('[data-line]').dataset.line, field: el.dataset.field, value: el.getAttribute('data-value'),
+    place: el.closest('#whys') ? 'whys' : el.closest('#designs, form#order') ? 'beside the switch' : 'elsewhere' })));
+  for (const [work, there, pay] of [[5, true, 40], [16, false, 100]]) {
+    const on = (await rowsAt({ work, there, pay })).skill;
+    const offs = [];
+    for (const id of DESIGN_IDS) offs.push((await rowsAt({ work, there, pay, designs: { ...ALL_ON, [id]: false } })).skill);
+    await setRange(browser, '#pay', pay);
+    await setRange(browser, '#work', work);
+    await setCheck(browser, '#there', there);
+    await eventually(async () => {
+      const seen = await read();
+      const wrong = seen.filter((one) => one.place !== 'whys').map((one) => `${one.id} ${one.field} stands ${one.place}, not in #whys`);
+      for (const [i, id] of DESIGN_IDS.entries()) for (const field of FIELDS) {
+        const found = seen.filter((one) => one.id === id && one.field === field);
+        const wanted = offs[i][field] - on[field];
+        if (found.length !== 1) wrong.push(`[data-line="${id}"] [data-field="${field}"]: ${found.length} elements, not 1`);
+        else if (!near(found[0].value, wanted)) wrong.push(`${id} ${field} at ${work}M, pay ${pay}: data-value ${found[0].value}, the difference of bills() is ${wanted}`);
+      }
+      return wrong;
+    });
+  }
+});
+
+test('page-names 2: #whys is folded as "What each design moves, and why", says "A design\'s first line", and holds per design its heading, its line with the five names, what it loses, its own figure and the README\'s line, in that order', { skip: SKIP }, async () => {
+  const { DESIGNS } = await calc();
+  const browser = await openPage();
+  const seen = await inPage(browser, (designs) => {
+    const whys = document.querySelector('section#bill #whys');
+    const fold = whys?.closest('details') ?? whys?.querySelector('details');
+    if (!fold) return null;
+    const words = (said) => said.replace(/\s+/g, ' ').replaceAll('’', "'").trim();
+    const open = fold.open;
+    fold.open = true;
+    const all = [...fold.querySelectorAll('*')];
+    const at = (el) => (el ? all.indexOf(el) : -1);
+    const headings = designs.map((design) => [...fold.querySelectorAll('h2, h3, h4, h5, h6, dt')].find((el) => el.textContent.includes(design.name)) ?? null);
+    return {
+      open, summary: words(fold.querySelector(':scope > summary')?.textContent ?? ''), first: words(fold.querySelector('p')?.textContent ?? ''),
+      designs: designs.map((design, i) => {
+        const line = fold.querySelector(`[data-line="${design.id}"]`), loses = fold.querySelector(`[data-loses="${design.id}"]`);
+        const own = loses && [...fold.querySelectorAll('[data-own]')].find((el) => loses.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+        let part = '';
+        if (headings[i]) {
+          const range = document.createRange();
+          range.setStartBefore(headings[i]);
+          if (headings[i + 1]) range.setEndBefore(headings[i + 1]); else range.setEndAfter(fold.lastChild);
+          part = words(range.toString());
+        }
+        return { places: [at(headings[i]), at(line), at(loses), at(own)], next: headings[i + 1] ? at(headings[i + 1]) : all.length,
+          names: line ? words(line.textContent).toLowerCase() : '', readme: part.includes(words(design.figure)) };
+      }),
+    };
+  }, DESIGNS);
+  assert.notEqual(seen, null, 'no fold at #whys');
+  assert.deepEqual([seen.open, seen.summary], [false, 'What each design moves, and why']);
+  assert.ok(seen.first.includes("A design's first line") && !/a switch's line/i.test(seen.first), `the first paragraph says "${seen.first}"`);
+  for (const [i, design] of seen.designs.entries()) {
+    const [heading, line, loses, own] = design.places;
+    assert.ok(heading >= 0 && heading < line && line < loses && loses < own && own < design.next, `design ${i + 1}: heading, line, what it loses, own figure stand at ${design.places} of the fold, the next heading at ${design.next}`);
+    assert.deepEqual(['bill', 'tokens', 'job takes', 'your time', 'right at check-in'].filter((name) => !design.names.includes(name)), [], `design ${i + 1}: names its line lacks, "${design.names}"`);
+    // a README line with the words "what you asked for" stands in no text the page shows (page-names.md, piece 12.25)
+    if (!/what you asked for/i.test(DESIGNS[i].figure)) assert.ok(design.readme, `design ${i + 1}: its part lacks the README's line`);
   }
 });
