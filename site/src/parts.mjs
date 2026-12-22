@@ -1,4 +1,4 @@
-// parts.mjs: what the pages of the site share: formats, the header, the theme and the bar chart.
+// parts.mjs: what the page's scripts share: formats, the header, the theme and the bar chart.
 
 export const REPO = 'https://github.com/albert0703/affordable-agent-swarm';
 
@@ -40,10 +40,10 @@ export function el(tag, attrs = {}, ...children) {
   return e;
 }
 
-const LINKS = [['context', '#context', 'Context'], ['bill', '#bill', 'The bill'], ['log', '#log', 'Your log'], ['run', 'run/index.html', 'How it was built']];
+const LINKS = [['#bill', 'The bill'], ['#log', 'Your log'], ['#context', 'Context']];   // in the page's order
 
-// Fills <header id="top">. `here` is the id of the page, 'home' or 'run'; `base` the way from the page to site/.
-export function header(here = 'home', base = '') {
+// Fills <header id="top">: the page's name, its parts, GitHub and the button for the theme.
+export function header() {
   const top = document.getElementById('top');
   top.className = 'wrap top';
   const theme = el('button', { type: 'button', 'aria-label': 'Switch between light and dark' }, 'Light / dark');
@@ -54,10 +54,8 @@ export function header(here = 'home', base = '') {
     repaint();
   });
   top.replaceChildren(
-    el('a', { class: 'name', href: here === 'home' ? '#context' : `${base}index.html` }, 'affordable-agent-swarm', el('small', {}, 'a Claude Code plugin')),
-    el('nav', { 'aria-label': 'Pages' }, LINKS.map(([id, href, text]) => el('a', {
-      href: id === 'run' ? base + href : here === 'home' ? href : `${base}index.html${href}`, 'aria-current': id === here ? 'page' : null }, text)),
-    el('a', { href: REPO }, 'GitHub')),
+    el('a', { class: 'name', href: '#top' }, 'affordable-agent-swarm', el('small', {}, 'a Claude Code plugin')),
+    el('nav', { 'aria-label': 'Parts of the page' }, LINKS.map(([href, text]) => el('a', { href }, text)), el('a', { href: REPO }, 'GitHub')),
     theme,
   );
 }

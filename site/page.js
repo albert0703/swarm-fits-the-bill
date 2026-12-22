@@ -5,16 +5,15 @@
 const S = globalThis.Swarm;
 const { el, tokens, usd, minutes, percent, count, sheet, bars, onPaint, colour } = S;
 const $ = (id) => document.getElementById(id);
-const all = (sel) => [...document.querySelectorAll(sel)];
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const k = (n) => `${Math.round(n / 1000)}k`;
 const change = (now, was) => (was ? now / was - 1 : 0);
 const signed = (x, d = 0) => (Math.abs(x) < 0.5 / 100 / 10 ** d ? '0%' : `${x > 0 ? '+' : '\u2212'}${(Math.abs(x) * 100).toFixed(d)}%`);
 const put = (node, value, text) => { node.dataset.value = String(value); node.textContent = text; };
 
-S.header('home');
+S.header();
 
-// ---- The first screen: one session, a reply at a time ----
+// ---- "Context is the price": one session, a reply at a time ----
 
 // A session made of DATA.TEXT of start text and replies that add 3.5k each; the README's table gives the score in MRCR.
 const HERO = { start: S.DATA.TEXT * 1000, grow: 3500, max: 512000, one: 256000, right: S.README_RIGHT.map(([c, r]) => [c * 1000, Math.round(r * 100)]) };
@@ -61,9 +60,9 @@ function drawHero() {
   $('length').setAttribute('aria-valuetext', `${k(heroEnd)} tokens of context`);
   $('hero-says').textContent = heroParts === 1
     ? `${n} replies up to a context of ${k(heroEnd)} send ${tokens(sent)} tokens. ${percent(1 - (HERO.start + n * HERO.grow) / sent)} of that is history the model had seen before.`
-    : `The same ${n} replies in ${heroParts} sessions, each up to ${k(end)}, send ${tokens(sent)} tokens. In one session they send ${tokens(sentBy(n, 1))}. Handing the work over costs some of that back: the bill below counts it.`;
+    : `The same ${n} replies in ${heroParts} sessions, each up to ${k(end)}, send ${tokens(sent)} tokens. In one session they send ${tokens(sentBy(n, 1))}. Handing the work over costs some of that back: the bill at the top counts it.`;
 }
-$('hero-note').textContent = `1\u00d7 is a session that grows to 256k. Claude Code with nothing changed compacts near ${k(S.STOCK)} (its docs, 2026-12-22); 512k takes a window set to 1M. Each session here starts with ${k(HERO.start)} of text and adds ${tokens(HERO.grow)} per reply. Handing the work from one session to the next and reviewing it are not counted here; the bill below counts them. These are tokens: history from the cache costs less per token than new text, which is why your own session below shows dollars beside them.`;
+$('hero-note').textContent = `1\u00d7 is a session that grows to 256k. Claude Code with nothing changed compacts near ${k(S.STOCK)} (its docs, 2026-12-22); 512k takes a window set to 1M. Each session here starts with ${k(HERO.start)} of text and adds ${tokens(HERO.grow)} per reply. Handing the work from one session to the next and reviewing it are not counted here; the bill at the top counts them. These are tokens: history from the cache costs less per token than new text, which is why the session in the player shows dollars beside them.`;
 $('hero-marks').append(...[...HERO.right.map(([c, right]) => [c, `${right}% in the test`]), [S.STOCK, 'Claude Code compacts here', 'stock']].sort((a, b) => a[0] - b[0]).map(([c, says, kind = '']) => {
   const s = el('span', { class: kind }, el('b', {}, k(c)), says);
   s.style.left = `${(c / 1000 - 40) / (512 - 40) * 100}%`;
@@ -94,16 +93,13 @@ if (!still && !document.hidden) {
 
 // ---- The bill ----
 
-const DEFAULT = S.computeDesigns();
-const share = S.GUESS.SHARE;
-const order = { pay: $('pay'), size: $('size'), a: $('mix-a'), b: $('mix-b') };
-const WORDS = {
-  tokens: (x) => tokens(x * 1e6), tokensAsRight: (x) => (Number.isFinite(x) ? tokens(x * 1e6) : 'no end'), time: minutes, humanLoad: minutes, accuracy: (x) => percent(x), tokensUsd: usd, humanUsd: usd, bill: usd,
-};
-// The four results of the README, each so that less is better: the bars of the bill.
-const FOUR = [['Tokens, USD', (r) => r.tokensUsd], ['Start to end', (r) => r.time], ['Your time', (r) => r.humanLoad, 'you'], ['Wrong', (r) => 1 - r.accuracy]];
-const OF_SETUP = ['tokensUsd', 'time', 'humanLoad', 'accuracy'];
-const OUR_NAME = { noskill: 'Today', skill: 'agent-swarm' };   // a visitor does not know "this skill"
+const START = { pay: 40, size: 1000 };   // USD an hour; million tokens of work: the values the script starts with
+const order = { pay: $('pay'), size: $('size') };
+// compute() gives minutes; the bill reads them in hours.
+const hours = (m) => { const h = m / 60; return `${(h < 10 ? Number(h.toFixed(1)) : Math.round(h)).toLocaleString('en-US')} h`; };
+const WORDS = { humanLoad: hours, time: hours, accuracy: (x) => percent(x), bill: usd, humanUsd: usd, tokensUsd: usd };
+// The bars of the bill, each so that less is better, the rows in which this skill is ahead first.
+const BARS = [['Your time', (r) => r.humanLoad, 'you'], ['Start to end', (r) => r.time], ['Wrong', (r) => 1 - r.accuracy], ['Tokens, USD', (r) => r.tokensUsd]];
 // What each design does, after the README's five.
 const DOES = {
   division: 'The work is cut into pieces that fit a session of 250k, and other sessions review them.',
@@ -112,79 +108,28 @@ const DOES = {
   direction: 'The direction is settled with you and checked before work is built on it.',
   planFiles: 'The plan is kept in files while the work goes on, so another session can take over.',
 };
-const LINKS = S.LINKS ?? [];   // { from, to, text }: what `to` loses with `from` out; `to` is a design or 'human'
 const RISK = { guess: 'Let it guess', 'ask-present': 'Ask, if you are there', 'ask-interrupt': 'Interrupt you' };
 
-$('designs').append(...S.DESIGNS.map((d) => el('label', { class: 'design' },
-  el('input', { type: 'checkbox', 'data-design': d.id, checked: true, role: 'switch' }),
-  el('span', {}, el('b', {}, `${d.number}. ${d.name}`), el('small', {}, DOES[d.id] ?? ''), el('small', { class: 'loses', 'data-loses': d.id })))));
-
-// The designs hold one another up: an arc per link, from the design that holds to the one that is held. With a design
-// out its arcs break, each design it held says what it loses, and the design itself says what you lose.
-const listed = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
-function drawLinks(on) {
-  const rows = new Map(S.DESIGNS.map((d) => [d.id, document.querySelector(`[data-design="${d.id}"]`).closest('.design')]));
-  for (const d of S.DESIGNS) {
-    const row = rows.get(d.id), up = on.includes(d.id), lost = LINKS.filter((l) => l.to === d.id && !on.includes(l.from));
-    row.classList.toggle('out', !up); row.classList.toggle('weak', up && lost.length > 0);
-    document.querySelector(`[data-loses="${d.id}"]`).replaceChildren(...(up ? lost : LINKS.filter((l) => l.from === d.id && l.to === 'human')).map((l) => el('span', { 'data-from': l.from, class: l.to === 'human' ? 'you' : '' }, l.text)));
-  }
-  const at = (id) => rows.get(id).offsetTop + 26, ns = 'http://www.w3.org/2000/svg';
-  const shape = (name, a) => { const e = document.createElementNS(ns, name); for (const [key, v] of Object.entries(a)) e.setAttribute(key, v); return e; };
-  const wide = $('links').clientWidth, order = S.DESIGNS.map((d) => d.id), far = order.length - 1;
-  // One arc per pair, with a dot at each design that is held in it: two designs can hold each other, or one the other twice.
-  const pairs = new Map();
-  for (const l of LINKS) if (rows.has(l.from) && rows.has(l.to)) { const id = [l.from, l.to].sort().join(' '); pairs.set(id, [...pairs.get(id) ?? [], l]); }
-  $('links').replaceChildren(...[...pairs.values()].flatMap((links) => {
-    const [{ from, to }] = links, y1 = at(from), y2 = at(to), reach = (0.3 + 0.7 * Math.abs(order.indexOf(from) - order.indexOf(to)) / far) * wide * 1.24;
-    const state = (l) => (on.includes(l.from) && on.includes(l.to) ? '' : on.includes(l.to) ? 'broken' : 'gone'), states = links.map(state);
-    return [shape('path', { d: `M4 ${y1} C${reach} ${y1}, ${reach} ${y2}, 4 ${y2}`, class: states.includes('broken') ? 'broken' : states[0] }),
-      ...links.map((l) => shape('circle', { cx: 5, cy: at(l.to), r: 4, class: state(l) }))];
-  }));
-}
-new ResizeObserver(() => drawLinks(readOrder().on)).observe($('designs'));
+// The five designs as rows, each with its result line in the README (DESIGNS[i].figure).
+$('designs').append(...S.DESIGNS.map((d) => el('li', { 'data-design': d.id },
+  el('div', {}, el('b', {}, `${d.number}. ${d.name}`), el('small', {}, DOES[d.id] ?? '')),
+  el('p', { 'data-figure': true }, d.figure))));
 
 const hash = location.hash.includes('&') ? new URLSearchParams(location.hash.slice(location.hash.indexOf('&') + 1)) : null;
-order.size.min = Math.log10(DEFAULT.size);   // the smallest job is the module's own: less is no job for a swarm
-order.pay.value = hash?.get('pay') ?? DEFAULT.pay;
-order.size.value = Math.log10(Number(hash?.get('size')) || DEFAULT.size);
-order.a.value = hash?.get('opus') ?? share.opus * 100;
-order.b.value = Number(order.a.value) + Number(hash?.get('fable') ?? share.fable * 100);
-if (hash?.has('on')) for (const i of all('[data-design]')) i.checked = hash.get('on').split('.').includes(i.dataset.design);
+order.pay.value = hash?.get('pay') ?? START.pay;
+order.size.value = Math.log10(Number(hash?.get('size')) || START.size);
 
 function readOrder() {
-  const a = Number(order.a.value) / 100, b = Number(order.b.value) / 100;
-  const mix = { opus: a, fable: b - a, sonnet: 1 - b };
-  // The module's own price for its own mix, so that the page and the script start from one number.
-  const own = Object.keys(share).every((m) => Math.abs(mix[m] - share[m]) < 0.0006);
-  const price = own ? S.modelPrice() : mix.opus * S.MODEL_PRICE.opus + mix.fable * S.MODEL_PRICE.fable + mix.sonnet * S.MODEL_PRICE.sonnet;
   let size = 10 ** Number(order.size.value);
-  if (Math.abs(size / DEFAULT.size - 1) < 1e-3) size = DEFAULT.size;
-  return { pay: Number(order.pay.value), size, price, mix, on: all('[data-design]').filter((i) => i.checked).map((i) => i.dataset.design) };
+  if (Math.abs(size / START.size - 1) < 1e-3) size = START.size;
+  return { pay: Number(order.pay.value), size };
 }
 
-// The trade of leaving designs out, from the module's figures: the bill, and of the other results the one that gets worse
-// the most, with a second one when it gets worse by a fifth or more.
-const WORSE = {
-  accuracy: [(now, was) => (1 - now) / (1 - was), (now, was) => `${now} of the result is right in place of ${was}`],
-  time: [(now, was) => now / was, (now, was) => `it is done after ${now} in place of ${was}`],
-  humanLoad: [(now, was) => now / was, (now, was) => `it takes ${now} of your time in place of ${was}`],
-};
 const round = (x) => (x >= 10 && x < 100 ? `$${Math.round(x)}` : usd(x));   // no cents in a sentence
-function lossSays(out, now, five, held) {
-  const names = (list) => `design${list.length > 1 ? 's' : ''} ${listed(list.map((d) => String(d.number)))}`, you = LINKS.some((l) => l.to === 'human' && out.some((d) => d.id === l.from));
-  const who = [you ? 'you' : '', held.length ? names(held) : ''].filter(Boolean).join(' and '), more = now.bill - five.bill, same = Math.abs(more) < 0.005;
-  const bill = same ? 'costs the same' : more > 0 ? `costs ${round(more)} more` : `is ${round(-more)} cheaper`;
-  const [worst, next] = Object.entries(WORSE).map(([f, [by, says]]) => ({ by: by(now[f], five[f]), at: WORDS[f](now[f]), was: WORDS[f](five[f]), says })).filter((p) => p.by > 1 && p.at !== p.was).sort((x, y) => y.by - x.by);
-  const says = [worst, next].filter((p) => p && (p === worst || p.by >= 1.2)).map((p) => p.says(p.at, p.was)), but = more < 0 && !same;
-  const tail = worst ? `, ${but ? `but ${says.join(' and ')}` : says.length > 1 ? `${says[0]}, and ${says[1]}` : `and ${says[0]}`}.` : more > 0 && !same ? '.' : ', and nothing on this bill gets worse.';
-  return `Without ${names(out)} the job ${bill}${tail}${who ? ` ${who[0].toUpperCase()}${who.slice(1)} lose${!you && held.length === 1 ? 's' : ''} with ${out.length > 1 ? 'them' : 'it'}.` : ''}`;
-}
-
-// What the designs that are on trade against today: the hours and the user's time large, then how much is right and what
-// the tokens cost. The total is a row of the table and stands in no sentence: it rests on a guess (GUESS in calc-core.mjs).
+// What this skill trades against no skill: the hours and the user's time large, then how much is right and what
+// the tokens cost. The sum is a row of the table and stands in no sentence: it rests on a guess (GUESS in calc-core.mjs).
 function tradeSays(was, now) {
-  const differ = (f) => WORDS[f](was[f]) !== WORDS[f](now[f]), of = (f, less, more) => (differ(f) ? `${minutes(Math.abs(was[f] - now[f]))} ${now[f] < was[f] ? less : more}.` : '');
+  const differ = (f) => WORDS[f](was[f]) !== WORDS[f](now[f]), of = (f, less, more) => (differ(f) ? `${hours(Math.abs(was[f] - now[f]))} ${now[f] < was[f] ? less : more}.` : '');
   const large = [of('time', 'sooner', 'later'), of('humanLoad', 'of your time back', 'more of your time')].filter(Boolean), dollars = now.tokensUsd - was.tokensUsd;
   return [large.length ? large : ['As long as today.'], [
     differ('accuracy') ? `${percent(now.accuracy)} of the result is right in place of ${percent(was.accuracy)}.` : `As much of the result is right: ${percent(now.accuracy)}.`,
@@ -192,35 +137,21 @@ function tradeSays(was, now) {
 }
 
 function drawBill() {
-  const o = readOrder(), { pay, size, price } = o;
-  const r = S.computeDesigns({ on: o.on, size, pay, price }), full = S.compute({ size, pay, price });
+  const { pay, size } = readOrder(), full = S.compute({ pay, size }), { noskill, skill } = full.setups;
   $('pay-out').textContent = `$${pay} an hour`;
   $('size-out').textContent = `${tokens(size * 1e6)} tokens`;
-  $('size-more').textContent = `${tokens(size * 1e6 * S.JOB_CONTENT / S.DESIGN_SIZE)} tokens of text, sent again with the replies that follow it: ${tokens(size * 1e6)} when it is done once, in short sessions. The bill adds longer history, reviews and work done again. With the five designs ${count(Math.max(1, full.setups.skill.sessions))} agents do all of it.`;
-  order.size.setAttribute('aria-valuetext', $('size-out').textContent);
-  const parts = [['Opus', o.mix.opus], ['Fable', o.mix.fable], ['Sonnet', o.mix.sonnet]];
-  $('mix-out').textContent = parts.map(([n, x]) => `${n} ${Math.round(x * 100)}%`).join(', ');
-  for (const [n, x] of parts) $(`mix-${n.toLowerCase()}`).style.flex = `${x} 1 0`;
-  for (const [n] of parts) { const i = $(`mix-${n.toLowerCase()}`); i.textContent = n; if (i.scrollWidth > i.clientWidth) i.textContent = ''; } // a name with no room goes; the line above holds it
-  const said = (i) => `${parts[i][0]} ${Math.round(parts[i][1] * 100)}%`;
+  $('size-more').textContent = `That counts the job done once, in short sessions. The bill adds longer history, reviews and work done again. With agent-swarm ${count(Math.max(1, skill.sessions))} agents do all of it.`;
   order.pay.setAttribute('aria-valuetext', $('pay-out').textContent);
-  order.a.setAttribute('aria-valuetext', `${said(0)}, ${said(1)}`); order.b.setAttribute('aria-valuetext', `${said(1)}, ${said(2)}`);
+  order.size.setAttribute('aria-valuetext', $('size-out').textContent);
 
-  for (const [field, words] of Object.entries(WORDS)) {
-    put(document.querySelector(`[data-plain="${field}"]`), r.plain[field], words(r.plain[field]));
-    put(document.querySelector(`[data-result="${field}"]`), r.result[field], words(r.result[field]));
+  for (const cell of document.querySelectorAll('#bill [data-setup]')) {
+    const { setup, field } = cell.dataset, value = full.setups[setup][field];
+    put(cell, value, WORDS[field](value));
   }
-  drawLinks(o.on);
-  // What the job loses with the designs that are out, in one figure: against the five together, never against none.
-  const out = S.DESIGNS.filter((d) => !o.on.includes(d.id)), five = S.computeDesigns({ on: S.DESIGNS.map((d) => d.id), size, pay, price }).result;
-  const lost = r.result.bill - five.bill, held = S.DESIGNS.filter((d) => LINKS.some((l) => l.to === d.id && o.on.includes(d.id) && !o.on.includes(l.from)));
-  put($('loss'), lost, !out.length ? 'The five are set together: one holds up another. Take one out and see what goes with it.' : lossSays(out, r.result, five, held));
-  $('loss').classList.toggle('on', out.length > 0);
-  $('slip-with').textContent = o.on.length === 5 ? 'All five' : o.on.length ? `${o.on.length} on` : 'None on';
-  const [large, small] = o.on.length ? tradeSays(r.plain, r.result) : [['Switch a design on.'], ''];
+  const [large, small] = tradeSays(noskill, skill);
   $('verdict').replaceChildren(...large.map((t) => el('span', {}, `${t} `))); $('verdict-more').textContent = small;
-  $('pair').replaceChildren(...FOUR.map(([name, of, kind = '']) => {
-    const was = of(r.plain), now = of(r.result), bar = (x, c) => { const i = el('i', { class: c }); i.style.width = `${x / Math.max(was, now, 1e-9) * 100}%`; return i; };
+  $('pair').replaceChildren(...BARS.map(([name, of, kind = '']) => {
+    const was = of(noskill), now = of(skill), bar = (x, c) => { const i = el('i', { class: c }); i.style.width = `${x / Math.max(was, now, 1e-9) * 100}%`; return i; };
     return el('div', {}, el('span', {}, name), el('b', {}, bar(was, 'was'), bar(now, kind)));
   }));
 
@@ -229,20 +160,9 @@ function drawBill() {
     el('td', {}, S.QUESTIONS.find((x) => x.id === q.id).label),
     el('td', { 'data-question': q.id, 'data-value': q.risk, 'data-answer': q.answer }, usd(q.risk)),
     el('td', {}, RISK[q.answer]))));
-  $('setups').replaceChildren(...S.SETUP_IDS.map((id) => el('tr', {}, el('th', { scope: 'row' }, OUR_NAME[id] ?? S.SETUP_NAMES[id]),
-    ...OF_SETUP.map((f) => el('td', { 'data-setup': id, 'data-field': f, 'data-value': full.setups[id][f] }, WORDS[f](full.setups[id][f]))))));
 }
-order.a.addEventListener('input', () => { if (Number(order.b.value) < Number(order.a.value)) order.b.value = order.a.value; });
-order.b.addEventListener('input', () => { if (Number(order.a.value) > Number(order.b.value)) order.a.value = order.b.value; });
 $('order').addEventListener('input', drawBill);
 $('order').addEventListener('submit', (e) => e.preventDefault());
-const FIGURE = { tokens: 'tokens', time: 'time', humanLoad: 'your time', accuracy: 'accuracy' };
-$('whys').append(...S.DESIGNS.flatMap((d) => {
-  const why = Array.isArray(d.why) ? d.why : [d.why];
-  const lines = why.filter(Boolean).map((w) => (typeof w === 'string' ? w : [w.factor, w.text ?? w.why].filter(Boolean).join(': ')));
-  const readme = Object.entries(d.figures ?? {}).filter(([, v]) => v !== null).map(([f, v]) => `${FIGURE[f] ?? f} ${typeof v === 'number' ? `${v > 0 ? '+' : '\u2212'}${Math.abs(v)}%` : v}`).join(', ');
-  return [el('h4', {}, `${d.number}. ${d.name}`), ...(lines.length ? lines : [`The README's figure: ${readme}.`]).map((t) => el('p', {}, t))];
-}), el('p', {}, 'The equation, the measured values and the guesses: ', el('a', { href: `${S.REPO}/blob/main/CALCULATION.md` }, 'CALCULATION.md'), '.'));
 
 async function copyText(text, button) {
   const was = button.textContent;
@@ -253,7 +173,7 @@ async function copyText(text, button) {
   setTimeout(() => { button.textContent = was; }, 1800);
 }
 $('copy-link').addEventListener('click', (e) => {
-  const o = readOrder(), q = new URLSearchParams({ pay: o.pay, size: Number(o.size.toPrecision(4)), opus: Number((o.mix.opus * 100).toFixed(1)), fable: Number((o.mix.fable * 100).toFixed(1)), on: o.on.join('.') });
+  const o = readOrder(), q = new URLSearchParams({ pay: o.pay, size: Number(o.size.toPrecision(4)) });
   copyText(`${location.href.split('#')[0]}#bill&${q}`, e.target);
 });
 $('copy-commands').addEventListener('click', (e) => copyText($('commands').textContent, e.target));
@@ -293,6 +213,8 @@ function show(session, agents, name, sample) {
   $('log-error').textContent = '';
   $('log-name').textContent = name; $('log-name').dataset.sample = String(sample);
   $('log-badge').hidden = !sample; $('back').hidden = sample;
+  // The words on what the sample is hold for the session in sample.mjs: a new draw needs them read again.
+  $('log-badge').textContent = sample ? `The author's own session, run with this plugin and shown without its text: ${count(a.main.length)} replies of the main session, ${count(a.totals.calls)} with its ${count(a.agents.length)} agents, ${count(a.compactionCount)} compactions, ${hours(a.minutes)}, ${usd(a.totals.cost)} at list price.` : '';
   const m = $('missing');
   m.hidden = !a.missing; m.dataset.value = String(a.missing);
   m.textContent = a.missing ? `The tokens of ${count(a.missing)} agent${a.missing > 1 ? 's are' : ' is'} missing here, and they can be most of what was sent. This session started them, and their logs lie in another folder: the one with the session's name, beside its file, under subagents. Open the project's folder, or drop the file and that folder together.` : '';
@@ -311,7 +233,7 @@ function drawLimit() {
   $('limit').setAttribute('aria-valuetext', `${k(limit)} tokens`);
   $('b-now').textContent = tokens(was.sent);
   const mainTop = a.main.reduce((m, r) => Math.max(m, r.context), 0);
-  $('b-now-more').textContent = `tokens, in ${count(was.calls)} repl${was.calls === 1 ? 'y' : 'ies'}${a.agents.length ? `, its ${a.agents.length === 1 ? 'agent' : `${count(a.agents.length)} agents`} counted` : ''}. ${none ? '' : `${usd(was.cost)} at list price. `}Longest context ${k(was.top)}${mainTop < was.top ? `, in an agent; ${k(mainTop)} in the session itself` : ''}.`;
+  $('b-now-more').textContent = `tokens, in ${count(was.calls)} repl${was.calls === 1 ? 'y' : 'ies'}${a.agents.length ? `, its ${a.agents.length === 1 ? 'agent' : `${count(a.agents.length)} agents`} counted` : ''}. ${none ? '' : `${usd(was.cost)} at list price. `}Longest context ${mainTop < was.top ? `${k(mainTop)} in the session itself, ${k(was.top)} in an agent` : k(was.top)}.`;
   $('b-held-label').textContent = `Held at ${k(limit)} a session`;
   put(document.querySelector('[data-held="sent"]'), H.sent, tokens(H.sent));
   const more = el('span', { 'data-held': 'sessions', 'data-value': H.extra }, H.extra > 0 ? `, in ${count(H.extra)} more session${H.extra > 1 ? 's' : ''}. ` : '. ');
@@ -325,9 +247,11 @@ function drawLimit() {
       : `${H.saved > 0.005 ? `Shorter sessions send ${tokens(was.sent - H.sent)} fewer tokens (${percent(H.saved)}).` : H.saved < -0.005 ? `Sessions this short send ${tokens(H.sent - was.sent)} more tokens (${percent(-H.saved)}): each starts by reading its texts again.` : 'The same tokens go out.'} ${dollars}`;
   // Why a limit has little to cut here: the log's sessions compact near it by themselves.
   const near = a.compactionCount > 0 && a.compactedAt !== null && a.compactedAt <= limit * 1.2 && saved < was.cost * 0.05 && H.saved < 0.05;
-  const stock = $('log-name').dataset.sample === 'true';
-  $('b-little').hidden = none || small || !(near || stock);
-  $('b-little').textContent = stock ? `This made-up session compacts near ${k(S.STOCK)}, where Claude Code does it with nothing changed (its docs, 2026-12-22).` : near ? `Your sessions already compact near ${k(a.compactedAt)} (the median of ${count(a.compactionCount)}), so a limit of ${k(limit)} has little left to cut.` : '';
+  // For the sample, where its main session compacted by itself, by the median.
+  const own = a.compactions.filter((c) => c.trigger !== 'manual' && c.before > 0).map((c) => c.before).sort((x, y) => x - y);
+  const ofSample = $('log-name').dataset.sample === 'true' && own.length > 0;
+  $('b-little').hidden = none || small || !(near || ofSample);
+  $('b-little').textContent = ofSample ? `The main session here compacted by itself near ${k(own[Math.floor(own.length / 2)])} (the median of ${count(own.length)}).` : near ? `Your sessions already compact near ${k(a.compactedAt)} (the median of ${count(a.compactionCount)}), so a limit of ${k(limit)} has little left to cut.` : '';
   $('b-says').textContent = says;
   $('hold-label').textContent = `Play it held at ${k(limit)}`;
   $('b-how').replaceChildren(...[
@@ -373,10 +297,6 @@ function drawCurve() {
 
 function drawSession() {
   const a = A, t = a.totals;
-  // The one thing of the five that a log does show: a session that worked from a summary of a summary.
-  const most = Math.max(...[a.main, ...a.agents].map((list) => list.filter((r) => r.starts && r.again > 0).length));
-  $('log-again').hidden = most < 2;
-  $('log-again').textContent = most < 2 ? '' : `One session here compacted ${count(most)} times. Past the first, it worked from a summary of a summary.`;
   line = timeline(a, [a.main, ...a.agents], t.cost);
   $('playhead').max = String(a.main.length - 1);
   $('key-agents').hidden = $('agents').hidden = !a.agents.length;
@@ -389,7 +309,7 @@ function drawSession() {
     a.unpriced ? 'A model of this log is not in the price list of this page; its replies count as $0.' : '',
     `Models: ${a.models.join(', ') || 'none in the price list'}.`].filter(Boolean).join(' ');
   $('carried').replaceChildren(...(a.carried.length ? a.carried.map((r) => el('li', {}, el('b', {}, [r.tool, r.target].filter(Boolean).join(' ') + (r.more ? ` and ${r.more} more` : '')), el('span', { class: 'num' }, usd(r.cost)),
-    el('small', {}, `${tokens(r.tokens)} tokens${r.reads > 1 ? ` in ${r.reads} calls` : ''}, sent as ${tokens(r.total)}`))) : [el('li', {}, a.main.some((r) => r.tools.length) ? 'Nothing: no tool brought in text here.' : 'This session came without the names of its tools. Open its log to see them.')]));
+    el('small', {}, `${tokens(r.tokens)} tokens${r.reads > 1 ? ` in ${r.reads} calls` : ''}, sent as ${tokens(r.total)}`))) : [el('li', {}, a.main.some((r) => r.tools.length) ? 'Nothing: no tool brought in text here.' : $('log-name').dataset.sample === 'true' ? 'This session is shown without the names of its tools and files. A log you open shows them.' : 'This session came without the names of its tools. Open its log to see them.')]));
   const totals = [['calls', 'Replies', t.calls], ['sent', 'Tokens sent', t.sent], ['fresh', 'of them new, with no cache', a.raw.input], ['cacheWrite', 'of them stored in the cache', a.raw.cacheWrite], ['cacheRead', 'of them read from the cache, the start of a session included', a.raw.cacheRead],
     ['output', 'Tokens written', t.output], ['compactions', 'Compactions', a.compactionCount], ['agentCalls', 'Agent calls', a.agentCallCount], ['cost', 'Cost at list price, USD', t.cost]];
   $('totals').replaceChildren(...totals.map(([id, name, v]) => el('tr', {}, el('td', {}, name), el('td', { 'data-total': id, 'data-value': v }, id === 'cost' ? v.toFixed(4) : count(v)))),
@@ -595,9 +515,9 @@ addEventListener('drop', async (e) => {
 
 function sample() {
   turn++;
-  const s = S.sampleLogs();
+  const s = S.sampleSession();
   $('session-pick').hidden = true;
-  show(S.readSession(s.main, { targets: true }), s.agents.map((l) => S.readSession(l)), s.name, true);
+  show(s.main, s.agents, s.name, true);
 }
 $('back').addEventListener('click', () => { delete document.body.dataset.loading; sample(); });
 // A command can hand sessions over: it copies site/ to a folder of its own, writes sessions.js there, which sets

@@ -11,7 +11,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { DESIGNS, MODEL_PRICE, SETUP_IDS, computeDesigns } from '../../calc-core.mjs';
+import { DESIGNS } from '../../calc-core.mjs';
 import { PRICES } from '../src/replay-core.mjs';          // the price table only: the counting below is this file's own
 import { findBrowser, launch, sleep } from './cdp.mjs';
 
@@ -242,68 +242,59 @@ async function replayOf(label, paths, expected) {
 
 // ---- P1 ----
 
-const RESULTS = ['tokens', 'tokensAsRight', 'time', 'humanLoad', 'accuracy', 'tokensUsd', 'humanUsd', 'bill'];
-const OF_SETUP = ['tokensUsd', 'time', 'humanLoad', 'accuracy'];
-// pay in USD an hour; size as the exponent of 10, in million tokens; a and b are #mix-a and #mix-b in percent;
-// designs by their place in DESIGNS.
+// The two columns of the bill, and its rows in their order: those in which this skill is ahead first, the tokens last.
+const BILL_SETUPS = ['noskill', 'skill'];
+const BILL_FIELDS = ['humanLoad', 'time', 'accuracy', 'bill', 'humanUsd', 'tokensUsd'];
+const cell = (setup, field) => `#bill [data-setup="${setup}"][data-field="${field}"]`;
+// pay in USD an hour; size as the exponent of 10, in million tokens.
 const SETTINGS = [
-  { pay: 40, size: 0.7, a: 60, b: 80, designs: [] },
-  { pay: 10, size: 0, a: 0, b: 0, designs: [] },
-  { pay: 200, size: 4, a: 100, b: 100, designs: DESIGNS.map((_, i) => i) },
-  { pay: 75, size: 3, a: 25, b: 90, designs: [0] },
-  { pay: 33, size: 1.25, a: 50, b: 50, designs: [1, 2] },
-  { pay: 120, size: 2.5, a: 0, b: 100, designs: [3, 4] },
-  { pay: 61, size: 3.6, a: 33, b: 66, designs: [0, 2, 4] },
+  { pay: 40, size: 3 },
+  { pay: 10, size: 1 },
+  { pay: 200, size: 4 },
+  { pay: 75, size: 2.3 },
+  { pay: 33, size: 1.25 },
+  { pay: 120, size: 3.6 },
 ];
 
-/** Sets the ranges and the switches, and returns what the page's controls hold then. */
+/** Sets the two ranges, and returns what they hold then. */
 const applySetting = (browser, setting) => browser.evaluate(`(() => {
-  const s = ${JSON.stringify(setting)}, ids = ${JSON.stringify(DESIGNS.map((d) => d.id))};
+  const s = ${JSON.stringify(setting)};
   const find = (selector) => { const e = document.querySelector(selector); if (!e) throw new Error('no element ' + selector); return e; };
   const set = (selector, value) => { const e = find(selector); e.value = String(value); e.dispatchEvent(new Event('input', { bubbles: true })); };
-  set('#pay', s.pay); set('#size', s.size); set('#mix-b', s.b); set('#mix-a', s.a); set('#mix-b', s.b);
-  const on = [];
-  ids.forEach((id, i) => {
-    const box = find('input[data-design="' + id + '"]');
-    if (box.checked !== s.designs.includes(i)) box.click();
-    if (box.checked) on.push(id);
-  });
-  const value = (selector) => Number(find(selector).value);
-  return { pay: value('#pay'), size: value('#size'), a: value('#mix-a'), b: value('#mix-b'), on };
+  set('#pay', s.pay); set('#size', s.size);
+  return { pay: Number(find('#pay').value), size: Number(find('#size').value) };
 })()`);
 
-function calculate(pay, size, price) {
-  const run = spawnSync(process.execPath, [join(ROOT, 'calculate.mjs'), '--json', '--pay', String(pay), '--size', `${size}M`, '--price', String(price)], { encoding: 'utf8' });
+function calculate(pay, size) {
+  const run = spawnSync(process.execPath, [join(ROOT, 'calculate.mjs'), '--json', '--pay', String(pay), '--size', `${size}M`], { encoding: 'utf8' });
   assert.equal(run.status, 0, `calculate.mjs: ${run.stderr}`);
   return JSON.parse(run.stdout);
 }
 
-test('P1: the figures equal calculate.mjs and computeDesigns', { skip: SKIP, timeout: 300_000 }, async () => {
+test('P1: the bill and the questions equal calculate.mjs', { skip: SKIP, timeout: 300_000 }, async () => {
   await onPage(async (browser) => {
+    assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll('#bill [data-setup]')].map((e) => [e.dataset.setup, e.dataset.field])`),
+      BILL_FIELDS.flatMap((field) => BILL_SETUPS.map((setup) => [setup, field])), 'the cells of the bill, row by row');
     for (const setting of SETTINGS) {
       const at = await applySetting(browser, setting);
-      assert.deepEqual(at.on, DESIGNS.filter((_, i) => setting.designs.includes(i)).map((d) => d.id), 'the switches that are on');
-      const price = (at.a * MODEL_PRICE.opus + (at.b - at.a) * MODEL_PRICE.fable + (100 - at.b) * MODEL_PRICE.sonnet) / 100;
       const size = 10 ** at.size;
-      const script = calculate(at.pay, size, price);
-      const designs = computeDesigns({ on: at.on, size, pay: at.pay, price });
+      const script = calculate(at.pay, size);
       const expected = [
-        ...RESULTS.map((key) => [`[data-result="${key}"]`, designs.result[key]]),
-        ...RESULTS.map((key) => [`[data-plain="${key}"]`, designs.plain[key]]),
-        ...SETUP_IDS.flatMap((id) => OF_SETUP.map((key) => [`[data-setup="${id}"][data-field="${key}"]`, script.setups[id][key]])),
+        ...BILL_SETUPS.flatMap((id) => BILL_FIELDS.map((key) => [cell(id, key), script.setups[id][key]])),
         ...script.questions.map((q) => [`[data-question="${q.id}"]`, q.risk, q.answer]),
       ];
       await eventually(async () => {
         const shown = await browser.evaluate(`${JSON.stringify(expected.map(([selector]) => selector))}.map((selector) => {
           const e = document.querySelector(selector);
-          return e ? [e.getAttribute('data-value'), e.getAttribute('data-answer')] : null;
+          return e ? [e.getAttribute('data-value'), e.getAttribute('data-answer'), e.textContent] : null;
         })`);
         return expected.flatMap(([selector, value, answer], i) => {
-          const where = `at pay ${at.pay}, size ${size}M, price ${price}, designs ${at.on.join('+') || 'none'}: ${selector}`;
+          const where = `at pay ${at.pay}, size ${size}M: ${selector}`;
           if (!shown[i]) return [`${where} is not on the page`];
           const wrong = [];
           if (!near(shown[i][0], value)) wrong.push(`${where} has data-value ${shown[i][0]}, expected ${value}`);
           if (answer !== undefined && shown[i][1] !== answer) wrong.push(`${where} has data-answer ${shown[i][1]}, expected ${answer}`);
+          if (/data-field="(time|humanLoad)"/.test(selector) && !/^[\d,.]+ h$/.test(shown[i][2])) wrong.push(`${where} reads "${shown[i][2]}", expected hours`);
           return wrong;
         });
       });
@@ -311,19 +302,17 @@ test('P1: the figures equal calculate.mjs and computeDesigns', { skip: SKIP, tim
   });
 });
 
-test('P1: each of tokens, time, humanLoad and accuracy moves for some design',
+test('P1: the five designs show the README\'s figures with no switch, after the player, and the bill\'s columns differ',
   { skip: SKIP, timeout: 300_000 }, async () => {
     await onPage(async (browser) => {
-      const moved = new Set();
-      for (let i = 0; i < DESIGNS.length; i++) {
-        await applySetting(browser, { ...SETTINGS[0], designs: [i] });
-        await sleep(200);
-        const pairs = await browser.evaluate(`['tokens', 'time', 'humanLoad', 'accuracy'].map((key) => [key,
-          Number(document.querySelector('[data-plain="' + key + '"]').dataset.value),
-          Number(document.querySelector('[data-result="' + key + '"]').dataset.value)])`);
-        for (const [key, plain, result] of pairs) if (Math.abs(result - plain) > 1e-9 * Math.abs(plain)) moved.add(key);
+      assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll('#designs [data-design]')].map((e) => [e.dataset.design, e.querySelector('[data-figure]')?.textContent ?? null])`),
+        DESIGNS.map((d) => [d.id, d.figure]), 'the five designs, in their order, each with its figure');
+      assert.equal(await browser.evaluate('document.querySelectorAll("#designs input, input[data-design]").length'), 0, 'switches of designs');
+      assert.equal(await browser.evaluate('Boolean(document.querySelector("#replay").compareDocumentPosition(document.querySelector("#designs")) & Node.DOCUMENT_POSITION_FOLLOWING)'), true, '#designs stands after #replay');
+      for (const field of ['humanLoad', 'time', 'accuracy', 'tokensUsd']) {
+        const [was, now] = [await dataValue(browser, cell('noskill', field)), await dataValue(browser, cell('skill', field))];
+        assert.notEqual(was, now, `${field}: this skill shows what no skill shows`);
       }
-      assert.deepEqual(['tokens', 'time', 'humanLoad', 'accuracy'].filter((key) => !moved.has(key)), [], 'results that no design moves');
     });
   });
 
@@ -553,30 +542,28 @@ async function moveByKeys(browser, selector) {
 
 const dataValue = (browser, selector) => browser.evaluate(`document.querySelector(${JSON.stringify(selector)})?.getAttribute('data-value') ?? null`);
 
-test('P7: Tab, the arrows and Space reach and change pay, a design, the limit and the playhead', { skip: SKIP, timeout: 300_000 }, async (t) => {
+test('P7: Tab, the arrows and Space reach and change pay, the size of the job, Play and the playhead', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const paths = smallSession(t);
   await onPage(async (browser) => {
     await load(browser, paths);
     await sleep(300);
     await browser.evaluate('document.activeElement?.blur(); scrollTo(0, 0)');
 
-    const bill = await dataValue(browser, '[data-plain="bill"]');
+    const bill = await dataValue(browser, cell('skill', 'bill'));
     await moveByKeys(browser, '#pay');
-    await eventually(async () => (await dataValue(browser, '[data-plain="bill"]') === bill ? ['[data-plain="bill"] stays after #pay moved'] : []));
+    await eventually(async () => (await dataValue(browser, cell('skill', 'bill')) === bill ? ['the bill stays after #pay moved'] : []));
 
-    await tabTo(browser, 'input[data-design]');
-    const box = () => browser.evaluate('({ id: document.activeElement.dataset.design, on: document.activeElement.checked })');
-    const was = await box();
-    const tokens = await dataValue(browser, '[data-result="tokens"]');
+    const paid = await dataValue(browser, cell('skill', 'tokensUsd'));
+    await moveByKeys(browser, '#size');
+    await eventually(async () => (await dataValue(browser, cell('skill', 'tokensUsd')) === paid ? ['the tokens stay after #size moved'] : []));
+
+    assert.deepEqual(await browser.evaluate('["#hold", "#limit"].map((s) => document.querySelector(s).getClientRects().length)'), [0, 0], 'the held replay and its limit are not shown');
+    const button = () => browser.evaluate('document.querySelector("#play").textContent');
+    await tabTo(browser, '#play');
     await browser.press('Space');
-    const is = await box();
-    assert.equal(is.on, !was.on, `Space on the switch of ${was.id}`);
-    const { plain, result } = computeDesigns({ on: [was.id] });
-    if (plain.tokens !== result.tokens) {
-      await eventually(async () => (await dataValue(browser, '[data-result="tokens"]') === tokens ? [`[data-result="tokens"] stays after the switch of ${was.id}`] : []));
-    }
-
-    await moveByKeys(browser, '#limit');
+    await eventually(async () => (await button() === 'Pause' ? [] : ['Space on #play does not start the replay']));
+    await browser.press('Space');
+    await eventually(async () => (await button() === 'Play' ? [] : ['Space on #play does not stop the replay']));
     await moveByKeys(browser, '#playhead');
   });
 });
