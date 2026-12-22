@@ -13,56 +13,221 @@ S.header();
 
 // ---- The bill ----
 
-const START = { pay: 40, size: 1000 };   // USD an hour; million tokens of work: the values the script starts with
-const order = { pay: $('pay'), size: $('size') };
-// compute() gives minutes; the bill reads them in hours.
+// The function gives minutes and shares; the bill reads minutes in hours.
 const hours = (m) => { const h = m / 60; return `${(h < 10 ? Number(h.toFixed(1)) : Math.round(h)).toLocaleString('en-US')} h`; };
-const WORDS = { humanLoad: hours, time: hours, accuracy: (x) => percent(x), bill: usd, humanUsd: usd, tokensUsd: usd };
-// The bars of the bill, each so that less is better, the rows in which this skill is ahead first.
-const BARS = [['Your time', (r) => r.humanLoad, 'you'], ['Start to end', (r) => r.time], ['Wrong', (r) => 1 - r.accuracy], ['Tokens, USD', (r) => r.tokensUsd]];
+const spell = (m) => (m < 90 ? minutes(m) : hours(m));                       // a stretch of time inside a sentence
+const round = (x) => (x >= 10 && x < 100 ? `$${Math.round(x)}` : usd(x));   // no cents in a sentence
+const listed = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+// The five figures of a column, in the order of the bill's rows, and their names on a switch's line.
+const WORDS = { bill: usd, tokensUsd: usd, time: hours, humanLoad: hours, rightAtCheckin: (x) => percent(x) };
+const FIELDS = Object.keys(WORDS);
+const LINE = { bill: 'Bill', tokensUsd: 'Tokens', time: 'Job takes', humanLoad: 'Your time', rightAtCheckin: 'Right at check-in' };
+
+// What a design is and what goes without it, after the README's five.
+const WHY = {
+  division: 'The work is divided so that a session stays within its 250k limit, and pieces run side by side. Without it one session does the whole job by itself.',
+  selfManaging: 'The session routes the work to the right part by itself and gives a session what it needs. Without it you type a command for each stage, and the next stage waits for you.',
+  compaction: 'A compaction leaves the plan, the rules and the skill in their files and carries what is new. Without it the summary keeps a short, changed copy of them, and work goes on from that copy.',
+  direction: 'The direction is settled with you and checked by a second agent before work is built on it. Without it agents can build on a wrong reading of you, and that work is done again.',
+  planFiles: 'The plan and spec are kept while the work goes on, so a session after a compaction reads them. Without them a compaction keeps part of what you asked for, and you find the rest missing when you next look.',
+};
+// The switches' arcs: a design leans on another when, with that one out, switching this one off moves the bill by less.
+// The page draws a link only where the function says so at the job on it; `text` is what goes, after the README.
+const LINKS = [
+  { from: 'compaction', to: 'division', text: 'Divided sessions still compact, and each compaction now keeps a changed copy of the plan.' },
+  { from: 'planFiles', to: 'division', text: 'No file holds the plan, so a piece is handed over from memory.' },
+  { from: 'division', to: 'planFiles', text: 'With one session there is no hand-over for the files to carry.' },
+  { from: 'compaction', to: 'planFiles', text: 'The summary keeps a second copy of the plan beside the file.' },
+  { from: 'direction', to: 'planFiles', text: 'The files can hold a wrong reading of you.' },
+  { from: 'planFiles', to: 'compaction', text: 'There is no file for the summary to leave the plan to.' },
+  { from: 'planFiles', to: 'direction', text: 'What you settled is not written down, and a compaction can lose it.' },
+];
+// What you lose with a design out, shown when the function says your time goes up.
+const YOURS = {
+  division: 'One session holds the whole job, and you sit beside it longer.',
+  selfManaging: 'You type the command that starts each stage.',
+  compaction: 'You give again what a compaction dropped.',
+  direction: 'You correct work built on a wrong reading of you.',
+  planFiles: 'When you look, more of what you asked for is lost, and you correct it.',
+};
 
 const hash = location.hash.includes('&') ? new URLSearchParams(location.hash.slice(location.hash.indexOf('&') + 1)) : null;
-order.pay.value = hash?.get('pay') ?? START.pay;
-order.size.value = Math.log10(Number(hash?.get('size')) || START.size);
+const order = { pay: $('pay'), work: $('work'), there: $('there') };
+if (hash?.has('pay')) order.pay.value = hash.get('pay');
+if (hash?.has('work')) order.work.value = hash.get('work');
+if (hash?.has('there')) order.there.checked = hash.get('there') !== '0';
+let work = Number(order.work.defaultValue);                                  // the last job typed that the function takes
 
+$('designs').append(...S.DESIGNS.map((d) => el('label', { class: 'design' },
+  el('input', { type: 'checkbox', 'data-design': d.id, checked: true, role: 'switch' }),
+  el('b', {}, `${d.number}. ${d.name}`),
+  el('span', { class: 'lines', 'data-line': d.id }, FIELDS.map((f) => el('span', {}, el('i', {}, LINE[f]), el('em', { 'data-field': f })))),
+  el('small', { class: 'loses', 'data-loses': d.id }))));
+const switches = [...document.querySelectorAll('#designs input[data-design]')];
+if (hash?.has('on')) for (const i of switches) i.checked = hash.get('on').split('.').includes(i.dataset.design);
+
+// What the visitor has set: the pay in USD an hour, the job in million tokens of work, whether he is there, the switches.
 function readOrder() {
-  let size = 10 ** Number(order.size.value);
-  if (Math.abs(size / START.size - 1) < 1e-3) size = START.size;
-  return { pay: Number(order.pay.value), size };
+  const typed = Number(order.work.value);
+  if (Number.isFinite(typed) && typed > 0) work = typed;
+  return { pay: Number(order.pay.value), work, there: order.there.checked, designs: Object.fromEntries(switches.map((i) => [i.dataset.design, i.checked])) };
+}
+// This skill's row with these switches; a design that is not named is on.
+const skillWith = (o, designs) => S.bill({ work: o.work, there: o.there, pay: o.pay, designs });
+const without = (...ids) => Object.fromEntries(ids.map((id) => [id, false]));
+
+// A change in one of the five figures: its sign and its size. The full number stands in data-value.
+function signed(field, x) {
+  const a = Math.abs(x), time = field === 'time' || field === 'humanLoad', share = field === 'rightAtCheckin';
+  if (time ? a < 0.5 : a < 0.005) return 'the same';
+  return `${x > 0 ? '+' : '\u2212'}${share ? `${Math.round(a * 100)} pts` : time ? spell(a) : usd(a)}`;
 }
 
-const round = (x) => (x >= 10 && x < 100 ? `$${Math.round(x)}` : usd(x));   // no cents in a sentence
-// What this skill trades against no skill: the hours and the user's time large, then how much is right and what
-// the tokens cost. The sum is a row of the table and stands in no sentence: it rests on a guess (GUESS in calc-core.mjs).
-function tradeSays(was, now) {
-  const differ = (f) => WORDS[f](was[f]) !== WORDS[f](now[f]), of = (f, less, more) => (differ(f) ? `${hours(Math.abs(was[f] - now[f]))} ${now[f] < was[f] ? less : more}.` : '');
-  const large = [of('time', 'sooner', 'later'), of('humanLoad', 'of your time back', 'more of your time')].filter(Boolean), dollars = now.tokensUsd - was.tokensUsd;
-  return [large.length ? large : ['As long as today.'], [
-    differ('accuracy') ? `${percent(now.accuracy)} of the result is right in place of ${percent(was.accuracy)}.` : `As much of the result is right: ${percent(now.accuracy)}.`,
-    differ('tokensUsd') ? `The tokens cost ${round(Math.abs(dollars))} ${dollars > 0 ? 'more' : 'less'}.` : 'The tokens cost the same.'].join(' ')];
+// What this skill saves against no skill on the bill, on the price of the tokens, on the job's time and on his; a
+// saving under 0 is a cost. The two skills' columns are named when they have figures.
+function verdictSays(setups) {
+  const { noskill, skill } = setups, bad = [noskill, skill].find((r) => r.state !== 'ok');
+  if (bad) return ['No figure for this job.', bad.why];
+  const bill = noskill.bill - skill.bill, tok = noskill.tokensUsd - skill.tokensUsd, time = noskill.time - skill.time, you = noskill.humanLoad - skill.humanLoad;
+  const large = Math.abs(bill) < 0.005 ? 'This skill’s bill is the same as with no skill.' : bill > 0 ? `This skill saves ${round(bill)} on this bill.` : `This skill costs ${round(-bill)} more on this bill.`;
+  const price = Math.abs(tok) < 0.005 ? 'the same' : `${round(Math.abs(tok))} ${tok > 0 ? 'less' : 'more'}`;
+  const job =Math.abs(time) < 0.5 ? 'takes as long' : `ends ${spell(Math.abs(time))} ${time > 0 ? 'sooner' : 'later'}`;
+  const mine = Math.abs(you) < 0.5 ? 'the same of your time' : `${spell(Math.abs(you))} ${you > 0 ? 'less' : 'more'} of your time`;
+  const others = ['light', 'heavy'].filter((id) => setups[id].state === 'ok').map((id) => {
+    const more = setups[id].bill - skill.bill;
+    return ` Against the ${S.SETUP_NAMES[id].toLowerCase()} the bill is ${round(Math.abs(more))} ${more >= 0 ? 'lower' : 'higher'}.`;
+  }).join('');
+  return [large, `Against no skill: the tokens cost ${price}, the job ${job}, and it takes ${mine}.${others}`];
 }
 
-function drawBill() {
-  const { pay, size } = readOrder(), full = S.compute({ pay, size }), { noskill, skill } = full.setups;
-  $('pay-out').textContent = `$${pay} an hour`;
-  $('size-out').textContent = `${tokens(size * 1e6)} tokens`;
-  $('size-more').textContent = `That counts the job done once, in short sessions. The bill adds longer history, reviews and work done again. With agent-swarm ${count(Math.max(1, skill.sessions))} agents do all of it.`;
-  order.pay.setAttribute('aria-valuetext', $('pay-out').textContent);
-  order.size.setAttribute('aria-valuetext', $('size-out').textContent);
-
-  for (const cell of document.querySelectorAll('#bill [data-setup]')) {
-    const { setup, field } = cell.dataset, value = full.setups[setup][field];
-    put(cell, value, WORDS[field](value));
-  }
-  const [large, small] = tradeSays(noskill, skill);
-  $('verdict').replaceChildren(...large.map((t) => el('span', {}, `${t} `))); $('verdict-more').textContent = small;
-  $('pair').replaceChildren(...BARS.map(([name, of, kind = '']) => {
+// Two bars per result, no skill above and this skill below, each so that less is better.
+const PAIRS = [['Tokens, USD', (r) => r.tokensUsd], ['Start to end', (r) => r.time], ['Your time', (r) => r.humanLoad, 'you'], ['Wrong at a check-in', (r) => 1 - r.rightAtCheckin]];
+function drawPair({ noskill, skill }) {
+  const has = noskill.state === 'ok' && skill.state === 'ok';
+  $('pair').replaceChildren(...(has ? PAIRS : []).map(([name, of, kind = '']) => {
     const was = of(noskill), now = of(skill), bar = (x, c) => { const i = el('i', { class: c }); i.style.width = `${x / Math.max(was, now, 1e-9) * 100}%`; return i; };
     return el('div', {}, el('span', {}, name), el('b', {}, bar(was, 'was'), bar(now, kind)));
   }));
 }
+
+// A line under the table for each fact of the rows shown.
+function slipNotes(o, setups) {
+  const rows = S.SETUP_IDS.map((id) => ({ name: S.SETUP_NAMES[id], ...setups[id] })).filter((r) => r.state === 'ok');
+  const notes = [], marked = rows.filter((r) => r.mark === 'below' || r.mark === 'above').map((r) => r.name);
+  if (marked.length) notes.push(['mark', `${listed(marked)}: counted on the nearest counted job’s figures per 1M.`]);
+  for (const pair of new Set(rows.filter((r) => r.lineBetween).map((r) => r.lineBetween.join(' ')))) {
+    const [low, high] = pair.split(' ').map(Number);
+    notes.push(['line', `${listed(rows.filter((r) => r.lineBetween?.join(' ') === pair).map((r) => r.name))}: a side lies on the line between two counted runs, of ${tokens(low * 1e6)} and ${tokens(high * 1e6)} tokens.`]);
+  }
+  if (o.work > 5 && setups.noskill.state === 'ok') notes.push(['one-session', 'No skill is one session doing the whole job by itself.']);
+  return notes.map(([kind, text]) => el('li', { 'data-note': kind }, text));
+}
+
+let arcs = [];                                                               // the links that hold at the job on the page
+// An arc per pair, with a dot at each design that is held in it. The switches stand in a row, or under one another.
+function drawArcs(on) {
+  const rows = new Map(switches.map((i) => [i.dataset.design, i.closest('.design')])), web = $('links');
+  const across = rows.get('division').offsetTop === rows.get('selfManaging').offsetTop;
+  const wide = web.clientWidth, tall = web.clientHeight, ids = S.DESIGN_IDS, ns = 'http://www.w3.org/2000/svg';
+  const shape = (name, a) => { const e = document.createElementNS(ns, name); for (const [key, v] of Object.entries(a)) e.setAttribute(key, v); return e; };
+  const pairs = new Map();
+  for (const l of arcs) { const id = [l.from, l.to].sort().join(' '); pairs.set(id, [...pairs.get(id) ?? [], l]); }
+  web.replaceChildren(...[...pairs.values()].flatMap((links) => {
+    const [{ from, to }] = links, reach = 0.3 + 0.7 * Math.abs(ids.indexOf(from) - ids.indexOf(to)) / (ids.length - 1);
+    const at = (id) => { const r = rows.get(id); return across ? r.offsetLeft + r.offsetWidth / 2 : r.offsetTop + 20; };
+    const state = (l) => (on[l.from] && on[l.to] ? '' : on[l.to] ? 'broken' : 'gone'), states = links.map(state);
+    const p = at(from), q = at(to), bend = reach * (across ? tall * 1.3 : wide * 1.24);
+    return [shape('path', { d: across ? `M${p} 2 C${p} ${bend}, ${q} ${bend}, ${q} 2` : `M4 ${p} C${bend} ${p}, ${bend} ${q}, 4 ${q}`, class: states.includes('broken') ? 'broken' : states[0] }),
+      ...links.map((l) => shape('circle', { cx: across ? at(l.to) : 5, cy: across ? 4 : at(l.to), r: 4, class: state(l) }))];
+  }));
+}
+
+// The switches: each one's line, the arcs, what goes with a design that is out, and what the job loses with them.
+function drawDesigns(o) {
+  const five = skillWith(o, {}), now = skillWith(o, o.designs), offs = new Map(S.DESIGN_IDS.map((id) => [id, skillWith(o, without(id))]));
+  arcs = LINKS.filter(({ from, to }) => {
+    const held = offs.get(to), gone = offs.get(from), both = skillWith(o, without(from, to));
+    return [five, held, gone, both].every((r) => r.state === 'ok') && both.bill - gone.bill < held.bill - five.bill - 0.5;
+  });
+  for (const d of S.DESIGNS) {
+    const off = offs.get(d.id), has = off.state === 'ok' && five.state === 'ok';
+    for (const cell of document.querySelectorAll(`[data-line="${d.id}"] [data-field]`)) {
+      const field = cell.dataset.field;
+      if (has) put(cell, off[field] - five[field], signed(field, off[field] - five[field]));
+      else { delete cell.dataset.value; cell.textContent = 'no figure'; }
+    }
+    const up = o.designs[d.id], row = document.querySelector(`[data-design="${d.id}"]`).closest('.design');
+    const lost = up ? arcs.filter((l) => l.to === d.id && !o.designs[l.from]) : [];
+    row.classList.toggle('out', !up); row.classList.toggle('weak', lost.length > 0);
+    document.querySelector(`[data-loses="${d.id}"]`).replaceChildren(...lost.map((l) => el('span', { 'data-from': l.from }, l.text)),
+      ...(!up && has && off.humanLoad - five.humanLoad > 0.5 ? [el('span', { class: 'you' }, YOURS[d.id])] : []));
+  }
+  drawArcs(o.designs);
+
+  const out = S.DESIGNS.filter((d) => !o.designs[d.id]), loss = $('loss');
+  loss.classList.toggle('on', out.length > 0);
+  if (now.state !== 'ok' || five.state !== 'ok') { delete loss.dataset.value; loss.textContent = now.why ?? five.why; return; }
+  if (!out.length) { put(loss, 0, 'The five are set together: one holds up another. Take one out and see what goes with it.'); return; }
+  const more = now.bill - five.bill, held = S.DESIGNS.filter((d) => arcs.some((l) => l.to === d.id && o.designs[d.id] && !o.designs[l.from]));
+  const names = (list) => `design${list.length > 1 ? 's' : ''} ${listed(list.map((d) => String(d.number)))}`;
+  const bill = Math.abs(more) < 0.005 ? 'costs the same' : more > 0 ? `costs ${round(more)} more` : `is ${round(-more)} cheaper`;
+  const worse = [
+    now.time - five.time > 0.5 ? `ends ${spell(now.time - five.time)} later` : '',
+    now.humanLoad - five.humanLoad > 0.5 ? `takes ${spell(now.humanLoad - five.humanLoad)} more of your time` : '',
+    five.rightAtCheckin - now.rightAtCheckin >= 0.005 ? `is ${percent(now.rightAtCheckin)} right at a check-in in place of ${percent(five.rightAtCheckin)}` : '',
+  ].filter(Boolean);
+  const costs = !worse.length ? bill : more < -0.005 ? `${bill}, but ${listed(worse)}` : listed([bill, ...worse]);
+  const who = held.length ? ` ${names(held).replace('d', 'D')} lose${held.length === 1 ? 's' : ''} with ${out.length > 1 ? 'them' : 'it'}.` : '';
+  put(loss, more, `Without ${names(out)} the job ${costs}.${who}`);
+}
+
+// What each design moves, and why: its own figures at this job before the check-ins (termOf), and its README line.
+function drawWhys(o) {
+  $('whys').replaceChildren(
+    el('p', {}, 'A switch’s line counts your check-ins: what a design leaves wrong is corrected then, and your time and the work done again stand in it. The figures below are each design’s own, before your check-ins.'),
+    ...S.DESIGNS.flatMap((d) => {
+      const t = S.termOf({ work: o.work, there: o.there, design: d.id });
+      const own = t.state === 'ok' ? `At your job, without it: tokens ${signed('tokensUsd', t.change.tokensUsd)}, the job’s time ${signed('time', t.change.time)}, your time ${signed('humanLoad', t.change.humanLoad)}.` : t.why;
+      return [el('h4', {}, `${d.number}. ${d.name}`), el('p', {}, WHY[d.id]), el('p', { 'data-own': d.id }, own),
+        // Design 5's line in the README is from an earlier count, so its figures here are the function's alone.
+        ...(d.id === 'planFiles' ? [] : [el('p', {}, `In the README, for a job of ${S.R_JOBS.S2t.work}M tokens: ${d.figure}`)])];
+    }),
+    el('p', {}, 'The equation, the measured values and the guesses: ', el('a', { href: `${S.REPO}/blob/main/CALCULATION.md` }, 'CALCULATION.md'), '.'));
+}
+
+const RISK = { guess: 'Let it guess', 'ask-present': 'Ask, if you are there', 'ask-interrupt': 'Interrupt you' };
+function drawQuestions(pay) {
+  const asked = S.questionsOf(pay, S.modelPrice(), S.GUESS.SWITCH);
+  $('ask-note').textContent = `By your pay: an answer you give while you are there costs ${usd(asked.answer.present)} of your time, one that pulls you out of other work ${usd(asked.answer.interrupt)}. A question is worth it when a wrong guess risks more. A piece is the part of the job that one session does.`;
+  $('questions').replaceChildren(...asked.questions.map((q) => el('tr', {},
+    el('td', {}, S.QUESTIONS.find((x) => x.id === q.id).label),
+    el('td', { 'data-question': q.id, 'data-value': q.risk, 'data-answer': q.answer }, usd(q.risk)),
+    el('td', {}, RISK[q.answer]))));
+}
+
+function drawBill() {
+  const o = readOrder(), { setups } = S.bills(o);
+  $('pay-out').textContent = `$${o.pay} an hour`;
+  order.pay.setAttribute('aria-valuetext', $('pay-out').textContent);
+  $('work-more').textContent = `Work counted once, without the history sent again. The figures run from ${S.RANGE[0]}M to ${S.RANGE[1]}M.`;
+  for (const cell of document.querySelectorAll('#slip td[data-setup][data-field]')) {
+    const row = setups[cell.dataset.setup], field = cell.dataset.field, has = row.state === 'ok';
+    cell.classList.toggle('none', !has);
+    if (has) put(cell, row[field], WORDS[field](row[field]));
+    else { delete cell.dataset.value; cell.textContent = row.why; }
+  }
+  for (const head of document.querySelectorAll('#slip th[data-setup]')) head.dataset.state = setups[head.dataset.setup].state;
+  const [large, small] = verdictSays(setups);
+  $('verdict').textContent = large; $('verdict-more').textContent = small;
+  drawPair(setups);
+  $('slip-note').replaceChildren(...slipNotes(o, setups));
+  drawDesigns(o);
+  drawWhys(o);
+  drawQuestions(o.pay);
+}
 $('order').addEventListener('input', drawBill);
 $('order').addEventListener('submit', (e) => e.preventDefault());
+new ResizeObserver(() => drawArcs(readOrder().designs)).observe($('designs'));
 
 async function copyText(text, button) {
   const was = (button.dataset.label ??= button.textContent); // the label of the first click, not "Copied"
@@ -73,7 +238,7 @@ async function copyText(text, button) {
   setTimeout(() => { button.textContent = was; }, 1800);
 }
 $('copy-link').addEventListener('click', (e) => {
-  const o = readOrder(), q = new URLSearchParams({ pay: o.pay, size: Number(o.size.toPrecision(4)) });
+  const o = readOrder(), q = new URLSearchParams({ pay: o.pay, work: o.work, there: o.there ? 1 : 0, on: S.DESIGN_IDS.filter((id) => o.designs[id]).join('.') });
   copyText(`${location.href.split('#')[0]}#bill&${q}`, e.target);
 });
 drawBill();

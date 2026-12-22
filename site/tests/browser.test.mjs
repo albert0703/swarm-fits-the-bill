@@ -5,13 +5,13 @@
 //   SITE_DIR   a folder to test in place of site/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PRICES } from '../src/replay-core.mjs';          // the price table only: the counting below is this file's own
+import { bills } from '../../calc-core.mjs';              // the function the bill prints
 import { findBrowser, launch, sleep } from './cdp.mjs';
 
 // The page's rounding of tokens and dollars for the eye. parts.mjs asks the browser for the theme when it is loaded.
@@ -263,54 +263,49 @@ async function replayOf(label, paths, expected) {
 
 // ---- P1 ----
 
-// The two columns of the bill, and its rows in their order: those in which this skill is ahead first, the tokens last.
-const BILL_SETUPS = ['noskill', 'skill'];
-const BILL_FIELDS = ['humanLoad', 'time', 'accuracy', 'bill', 'humanUsd', 'tokensUsd'];
-const cell = (setup, field) => `#bill [data-setup="${setup}"][data-field="${field}"]`;
-// pay in USD an hour; size as the exponent of 10, in million tokens.
+// The four columns of the bill, and its rows in their order.
+const BILL_SETUPS = ['noskill', 'light', 'heavy', 'skill'];
+const BILL_FIELDS = ['bill', 'tokensUsd', 'time', 'humanLoad', 'rightAtCheckin'];
+const cell = (setup, field) => `#slip [data-setup="${setup}"][data-field="${field}"]`;
+// pay in USD an hour; work in million tokens; off: the design that is switched off.
 const SETTINGS = [
-  { pay: 40, size: 3 },
-  { pay: 10, size: 1 },
-  { pay: 200, size: 4 },
-  { pay: 75, size: 2.3 },
-  { pay: 33, size: 1.25 },
-  { pay: 120, size: 3.6 },
+  { pay: 40, work: 5, there: true },
+  { pay: 10, work: 0.2, there: true },
+  { pay: 200, work: 16, there: false },
+  { pay: 75, work: 1, there: false },
+  { pay: 33, work: 50, there: true },
+  { pay: 120, work: 5, there: true, off: 'compaction' },
 ];
 
-/** Sets the two ranges, and returns what they hold then. */
+/** Sets the pay, the job, whether he is there and the switches, as a visitor does. */
 const applySetting = (browser, setting) => browser.evaluate(`(() => {
   const s = ${JSON.stringify(setting)};
   const find = (selector) => { const e = document.querySelector(selector); if (!e) throw new Error('no element ' + selector); return e; };
   const set = (selector, value) => { const e = find(selector); e.value = String(value); e.dispatchEvent(new Event('input', { bubbles: true })); };
-  set('#pay', s.pay); set('#size', s.size);
-  return { pay: Number(find('#pay').value), size: Number(find('#size').value) };
+  const check = (selector, on) => { const e = find(selector); if (e.checked !== on) e.click(); };
+  set('#pay', s.pay); set('#work', s.work); check('#there', s.there);
+  for (const i of document.querySelectorAll('#designs input[data-design]')) check('#designs input[data-design="' + i.dataset.design + '"]', i.dataset.design !== s.off);
 })()`);
 
-function calculate(pay, size) {
-  const run = spawnSync(process.execPath, [join(ROOT, 'calculate.mjs'), '--json', '--pay', String(pay), '--size', `${size}M`], { encoding: 'utf8' });
-  assert.equal(run.status, 0, `calculate.mjs: ${run.stderr}`);
-  return JSON.parse(run.stdout);
-}
-
-test('P1: the bill equals calculate.mjs', { skip: SKIP, timeout: 300_000 }, async () => {
+test('P1: the bill equals the function', { skip: SKIP, timeout: 300_000 }, async () => {
   await onPage(async (browser) => {
-    assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll('#bill [data-setup]')].map((e) => [e.dataset.setup, e.dataset.field])`),
+    assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll('#slip td[data-setup]')].map((e) => [e.dataset.setup, e.dataset.field])`),
       BILL_FIELDS.flatMap((field) => BILL_SETUPS.map((setup) => [setup, field])), 'the cells of the bill, row by row');
     for (const setting of SETTINGS) {
-      const at = await applySetting(browser, setting);
-      const size = 10 ** at.size;
-      const script = calculate(at.pay, size);
-      const expected = BILL_SETUPS.flatMap((id) => BILL_FIELDS.map((key) => [cell(id, key), script.setups[id][key]]));
+      await applySetting(browser, setting);
+      const { setups } = bills({ work: setting.work, there: setting.there, pay: setting.pay, designs: setting.off ? { [setting.off]: false } : {} });
+      const expected = BILL_SETUPS.flatMap((id) => BILL_FIELDS.map((key) => [cell(id, key), setups[id], key]));
       await eventually(async () => {
         const shown = await browser.evaluate(`${JSON.stringify(expected.map(([selector]) => selector))}.map((selector) => {
           const e = document.querySelector(selector);
           return e ? [e.getAttribute('data-value'), e.textContent] : null;
         })`);
-        return expected.flatMap(([selector, value], i) => {
-          const where = `at pay ${at.pay}, size ${size}M: ${selector}`;
+        return expected.flatMap(([selector, row, key], i) => {
+          const where = `at ${JSON.stringify(setting)}: ${selector}`;
           if (!shown[i]) return [`${where} is not on the page`];
+          if (row.state !== 'ok') return shown[i][0] === null && shown[i][1] === row.why ? [] : [`${where} reads "${shown[i][1]}" (data-value ${shown[i][0]}), expected the reason "${row.why}"`];
           const wrong = [];
-          if (!near(shown[i][0], value)) wrong.push(`${where} has data-value ${shown[i][0]}, expected ${value}`);
+          if (!near(shown[i][0], row[key])) wrong.push(`${where} has data-value ${shown[i][0]}, expected ${row[key]}`);
           if (/data-field="(time|humanLoad)"/.test(selector) && !/^[\d,.]+ h$/.test(shown[i][1])) wrong.push(`${where} reads "${shown[i][1]}", expected hours`);
           return wrong;
         });
@@ -319,9 +314,9 @@ test('P1: the bill equals calculate.mjs', { skip: SKIP, timeout: 300_000 }, asyn
   });
 });
 
-test('P1: the bill\'s two columns differ', { skip: SKIP, timeout: 300_000 }, async () => {
+test('P1: the bill\'s columns of no skill and this skill differ', { skip: SKIP, timeout: 300_000 }, async () => {
   await onPage(async (browser) => {
-    for (const field of ['humanLoad', 'time', 'accuracy', 'tokensUsd']) {
+    for (const field of BILL_FIELDS) {
       const [was, now] = [await dataValue(browser, cell('noskill', field)), await dataValue(browser, cell('skill', field))];
       assert.notEqual(was, now, `${field}: this skill shows what no skill shows`);
     }
@@ -508,8 +503,20 @@ test('P7: Tab, the arrows and Space reach and change pay, the size of the job, P
     await eventually(async () => (await dataValue(browser, cell('skill', 'bill')) === bill ? ['the bill stays after #pay moved'] : []));
 
     const paid = await dataValue(browser, cell('skill', 'tokensUsd'));
-    await moveByKeys(browser, '#size');
-    await eventually(async () => (await dataValue(browser, cell('skill', 'tokensUsd')) === paid ? ['the tokens stay after #size moved'] : []));
+    await tabTo(browser, '#work');                           // a number: the up arrow adds its step
+    await browser.press('ArrowUp');
+    assert.equal(await browser.evaluate('document.querySelector("#work").value'), '5.1', 'ArrowUp on #work');
+    await eventually(async () => (await dataValue(browser, cell('skill', 'tokensUsd')) === paid ? ['the tokens stay after #work moved'] : []));
+
+    await tabTo(browser, '#there');
+    const there = await dataValue(browser, cell('skill', 'bill'));
+    await browser.press('Space');
+    await eventually(async () => (await dataValue(browser, cell('skill', 'bill')) === there ? ['the bill stays after Space on #there'] : []));
+
+    await tabTo(browser, '#designs input[data-design="division"]');
+    const designs = await dataValue(browser, cell('skill', 'bill'));
+    await browser.press('Space');
+    await eventually(async () => (await dataValue(browser, cell('skill', 'bill')) === designs ? ['the bill stays after Space on the first switch'] : []));
 
     assert.equal(await browser.evaluate('document.querySelector("#hold").getClientRects().length'), 0, 'the held replay is not shown');
     const button = () => browser.evaluate('document.querySelector("#play").textContent');
