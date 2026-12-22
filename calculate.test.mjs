@@ -221,7 +221,6 @@ function expectedLines(m) {
     ` and ${usd2(m.answer.interrupt)} USD when it interrupts you (${fmtTokens(m.answer.interruptTokens)} tokens).`,
     ' A guess risks So',
     ...m.questions.map((q, i) => ` ${LEVEL_LABELS[i]} ${usd2(q.risk)} USD (${fmtTokens(q.riskTokens)} tokens) ${ANSWER_WORDS[q.answer]}`),
-    'What each design does: node calculate.mjs --designs all',
     'How a number was picked: CALCULATION.md, or node calculate.mjs --numbers',
   ];
   return lines;
@@ -1077,7 +1076,7 @@ t('--numbers is the same with --pay or without it (it needs no pay), and goes wi
 t('--help prints the usage with every flag and exits 0', async () => {
   const r = await runOk(['--help']);
   const out = r.stdout + r.stderr;
-  for (const flag of ['--pay', '--size', '--price', '--switch', '--set', '--by', '--designs', '--json', '--numbers', '--check', '--update', '--help']) {
+  for (const flag of ['--pay', '--size', '--price', '--switch', '--set', '--by', '--json', '--numbers', '--check', '--update', '--help']) {
     assert.ok(out.includes(flag), `the usage names ${flag}: ${JSON.stringify(out.slice(0, 300))}`);
   }
   assert.equal(out.includes('Your pay, USD an hour'), false, 'no prompt');
@@ -1309,88 +1308,6 @@ t('a setup that does all its work again has no end: the text says so and does no
   const r = await runOk(['--pay', '40', '--set', 'light.A=300']);
   assert.ok(nonblank(r.stdout).some((l) => l.startsWith(' Redo (work done again), tokens') && l.includes('no end')), shown(r));
   assert.equal(/NaN|Infinity/.test(r.stdout), false, 'no NaN and no Infinity');
-});
-
-// ---- 10d. --designs --------------------------------------------------------------------------------------------------------------------
-
-const MOVES = {
-  division: ['atOnce', 'full', 'compactions', 'context', 'errs', 'again', 'B', 'steering'],
-  selfManaging: ['interactions', 'perSitting', 'sonnet'],
-  compaction: ['drift'],
-  direction: ['D', 'questions'],
-  planFiles: ['plan'],
-};
-// A review stands under the designs it needs: with one of them out it is not there, and what it found is not found.
-// share: of the reviews' tokens; found: of the faults they found at their piece.
-const CHECKED = [
-  { needs: ['division'], share: 509.9 / 595.6, found: 58 / 73 }, { needs: ['division', 'planFiles'], share: 34 / 595.6, found: 4 / 73 },
-  { needs: ['planFiles'], share: 22.3 / 595.6, found: 6 / 73 }, { needs: ['direction'], share: 29.4 / 595.6, found: 5 / 73 },
-];
-const RESULTS = ['tokens', 'tokensAsRight', 'usdAsRight', 'tokensUsd', 'time', 'humanLoad', 'accuracy', 'redoRate', 'bill'];
-// A design leans on another: with that one out, some of its values are not this skill's.
-const REREAD = 0.034 / (1 - 0.112 - 0.034 - 0.004 - 0.020); // content that another session has read, per token of the work's own
-function withDesigns(ids) {
-  const v = Object.fromEntries(ids.flatMap((id) => MOVES[id]).map((f) => [f, SKILL[f]]));
-  const has = (id) => ids.includes(id);
-  const checked = (key) => CHECKED.filter((c) => c.needs.every(has)).reduce((n, c) => n + c[key], 0);
-  for (const f of ['reviews', 'A', 'C']) v[f] = DEFAULTS.noskill[f] + (SKILL[f] - DEFAULTS.noskill[f]) * checked(f === 'reviews' ? 'share' : 'found');
-  if (!has('division') && has('selfManaging')) v.sonnet = DEFAULTS.noskill.sonnet;                // no agents, no agent on a cheaper model
-  if (has('division') && !has('selfManaging')) { v.interactions = 2; v.perSitting = 64 / 6; } // you start each session, read what it brings, and stay beside them
-  if (has('division') && !has('planFiles')) v.again += REREAD;                                // the cut is written nowhere: read twice as often
-  if (has('compaction') && !has('planFiles')) v.drift = (SKILL.drift + DEFAULTS.noskill.drift) / 2; // half of what it keeps is the plan
-  return Object.fromEntries(Object.entries(v).map(([f, x]) => [`noskill.${f}`, x]));
-}
-
-t('--designs all --json: the plain job is "No skill", each design is that job with its own factors at this skill\'s values, with a design out the others lose what leans on it, and the five together are "This skill"', async () => {
-  for (const [args, o] of [[[], { W: 200, pay: 40 }], [['--size', '1B', '--pay', '70'], { W: 1000, pay: 70 }], [['--size', '10M'], { W: 10, pay: 40 }]]) {
-    const j = await json(['--designs', 'all', '--json', ...args]);
-    near(j.size, o.W, 'the size');
-    const base = model(o).setups;
-    for (const k of RESULTS) {
-      near(j.plain[k], base.noskill[k], `the plain job's ${k}`);
-      near(j.result[k], base.skill[k], `the five together: ${k}`);
-    }
-    assert.deepEqual(j.designs.map((d) => d.id), Object.keys(MOVES));
-    for (const d of j.designs) {
-      const out = model({ ...o, set: withDesigns(Object.keys(MOVES).filter((id) => id !== d.id)) }).setups.noskill;
-      for (const k of RESULTS) { near(d.without[k], out[k], `the five less ${d.id}: ${k} at ${o.W}M`); near(j.five[k], base.skill[k], `the five: ${k}`); }
-      assert.ok(d.why.length === 4 && d.why.every((w) => w.factor && w.text), `${d.id} has a line of logic per result`);
-    }
-  }
-});
-
-t('the five designs, with the reviews, move each factor in which "No skill" and "This skill" differ, and no two move the same one', () => {
-  const moved = Object.values(MOVES).flat();
-  assert.equal(new Set(moved).size, moved.length, 'no factor is moved twice');
-  for (const key of ['share', 'found']) near(CHECKED.reduce((n, c) => n + c[key], 0), 1, `the shares of the reviews: ${key}`);
-  const differ = Object.keys(SKILL).filter((f) => SKILL[f] !== DEFAULTS.noskill[f]);
-  assert.deepEqual(differ.filter((f) => !moved.includes(f)).sort(), ['A', 'C', 'reviews'], 'the ones no design moves are those of the reviews');
-});
-
-t('--designs takes ids and none, with --set and --price; an id it does not know is a wrong call', async () => {
-  const two = await json(['--designs', 'direction,compaction', '--json', '--price', '1.1', '--set', 'noskill.D=10']);
-  const m = model({ W: 200, price: 1.1, set: { 'noskill.D': 10, ...withDesigns(['direction', 'compaction']) } }).setups.noskill;
-  for (const k of RESULTS) near(two.result[k], m[k], `two designs: ${k}`);
-  const none = await json(['--designs', 'none', '--json']);
-  assert.deepEqual(none.result, none.plain, 'with no design on, the result is the plain job');
-  const bad = await run(['--designs', 'nosuch']);
-  assert.equal(bad.status, 2, shown(bad));
-  assert.ok(bad.stderr.includes('nosuch'), shown(bad));
-});
-
-t('--designs all as text: a row for the plain job, one per design and one for the five together, in ASCII and at most 118 characters wide', async () => {
-  const r = await runOk(['--designs', 'all']);
-  assertAscii(r.stdoutBuf, '--designs');
-  const lines = r.stdout.split('\n');
-  for (const name of ['No skill', 'The five together', 'Less 1. ', 'Less 2. ', 'Less 3. ', 'Less 4. ', 'Less 5. ']) assert.ok(lines.some((l) => l.trim().startsWith(name)), `a row "${name}"`);
-  assert.deepEqual(lines.filter((l) => l.length > 118), []);
-  // the percentages of the README's lines: the five with a design against the five without it, not the other way round
-  const five = model({ W: 200 }).setups.skill;
-  const less = model({ W: 200, set: withDesigns(Object.keys(MOVES).filter((id) => id !== 'direction')) }).setups.noskill;
-  const lower = (k) => `${Math.round((1 - five[k] / less[k]) * 100)}% lower`;
-  const said = r.stdout.replace(/\s+/g, ' ').split('4. Direction check The five with it, against the five without it: ')[1];
-  assert.ok(said.startsWith(`tokens ${lower('tokens')}, until the result is as right ${lower('tokensAsRight')}; USD ${lower('tokensUsd')}, until as right ${lower('usdAsRight')}; time ${lower('time')};`), said.slice(0, 200));
-  assert.ok(/Tokens.*USD.*Time.*Your time.*Right.*Again/.test(r.stdout), 'tokens and USD stand in columns of their own');
 });
 
 // ---- 11. --check and --update ----------------------------------------------------------------------------------------------------

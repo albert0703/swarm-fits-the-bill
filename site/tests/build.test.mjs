@@ -34,7 +34,7 @@ test('P8: site.js is what build.mjs makes, and it sets Swarm', async () => {
     `site.js is not what build() returns, from line ${(first === -1 ? Math.min(made.length, there.length) : first) + 1} on: run node site/build.mjs`);
   const context = vm.createContext(browserNames());
   vm.runInContext(written, context, { filename: 'site.js' });
-  for (const name of ['compute', 'computeDesigns', 'readSession', 'analyse']) {
+  for (const name of ['compute', 'sampleSession', 'readSession', 'analyse']) {
     assert.equal(typeof context.Swarm?.[name], 'function', `Swarm.${name}`);
   }
 });

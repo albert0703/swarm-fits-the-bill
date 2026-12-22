@@ -1,4 +1,4 @@
-/* site.css: the look of the site. index.html and run/index.html load it.
+/* site.css: the look of the site. index.html loads it.
    The idea: a till receipt. Black ink is history that was sent again, the lit tip of a bar is what was new. */
 
 :root {
@@ -64,7 +64,7 @@ h3 { font-size: 27px; line-height: 1.08; }
 .num { font-family: var(--till); font-variant-numeric: tabular-nums; }
 .sign { font-family: var(--sign); font-stretch: 75%; font-weight: 700; line-height: .95; }
 
-/* The header both pages share: Swarm.header() fills it */
+/* The header: Swarm.header() fills it */
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 26px; padding: 18px 0; font-size: 15px; }
 .top .name { font: 700 21px/1 var(--sign); font-stretch: 75%; text-decoration: none; margin-right: auto; }
 .top .name small { font: 400 14px/1 var(--text); color: var(--ink-2); margin-left: 12px; }

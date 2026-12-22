@@ -8,6 +8,7 @@
 import { bars, tokens, usd, minutes, percent, count } from './parts.mjs';
 import { historyPrice } from './replay-core.mjs';
 
+// madeUp: true for the sample the page shows before a visitor's log, a real session without its text.
 export function receiptData(a, { madeUp = false } = {}) {
   const u = a.totals.usd;
   return {
@@ -77,7 +78,7 @@ export function drawReceipt(canvas, d) {
   kinds.forEach(([n, t, u], i) => row(i, mid, x1, n, money ? usd(u) : tokens(t)));
   const sum = at(3) + 20;
   rule(sum);
-  const lines = [d.who ?? (d.madeUp ? 'A made-up session: nobody ran it' : `One Claude Code session${many ? `, ${many}` : ''}`),
+  const lines = [d.who ?? (d.madeUp ? 'A real session, shown without its text' : `One Claude Code session${many ? `, ${many}` : ''}`),
     d.note ?? (money ? 'API list price, not your bill' : '')].filter(Boolean);
   lines.forEach((s, i) => text(s, x0, sum + 36 + i * 30, mono(20), { fill: SOFT, max: mid - x0 + 60 }));
   text(money ? usd(d.cost) : `${tokens(d.sent + d.output)} tokens`, x1, sum + 62, sign(58), { align: 'right' });
