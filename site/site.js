@@ -677,16 +677,29 @@ function termOf(args = {}) {
 
 // A log's content from the counts the replay hands in. fresh: the tokens the sessions took in, counted once; sessions: the main one and its agents;
 // compactions: theirs. Less each session's start context and the context a session starts from again after a compaction: million tokens, or null
-// for a log no larger than those.
+// for a log no larger than those. starts and afters, both optional, are what the log holds of the two: the first context of each session that has
+// a reply, and what the first reply after a compaction, when it is not its session's first, did not send again. With a list, what comes off is
+// the sum of its values, each cut to the size, in place of the size once per session or compaction.
 const START_TOKENS = 37292;             // ledger-1.md:40
 const AFTER_COMPACTION_TOKENS = 27904;  // ledger-1.md:44
+// The tokens taken off for `count` contexts of `size` each; with a list, for the values of the list.
+function takenOff(name, values, count, size) {
+  if (values === undefined) return count * size;
+  if (!Array.isArray(values) || values.length > count) throw new RangeError(`${name}: a list of ${count} values at most`);
+  let sum = 0;
+  for (const x of values) {                    // a hole of the list reads as undefined here
+    if (!(Number.isFinite(x) && x >= 0)) throw new RangeError(`${name}: tokens, numbers of 0 or more`);
+    sum += Math.min(size, x);
+  }
+  return sum;
+}
 function contentOf(args = {}) {
-  known(args, ['fresh', 'sessions', 'compactions']);
-  const { fresh, sessions, compactions } = args;
+  known(args, ['fresh', 'sessions', 'compactions', 'starts', 'afters']);
+  const { fresh, sessions, compactions, starts, afters } = args;
   if (!(Number.isFinite(fresh) && fresh >= 0)) throw new RangeError('fresh: tokens, a number of 0 or more');
   if (!(Number.isInteger(sessions) && sessions >= 1)) throw new RangeError('sessions: a whole number of 1 or more');
   if (!(Number.isInteger(compactions) && compactions >= 0)) throw new RangeError('compactions: a whole number of 0 or more');
-  const content = fresh - sessions * START_TOKENS - compactions * AFTER_COMPACTION_TOKENS;
+  const content = fresh - takenOff('starts', starts, sessions, START_TOKENS) - takenOff('afters', afters, compactions, AFTER_COMPACTION_TOKENS);
   return content > 0 ? content / 1e6 : null;
 }
 
@@ -1159,8 +1172,13 @@ function analyse(session, agents = []) {
   const times = [session, ...agents].flatMap((s) => [s.start, s.end, ...[s.calls, s.agentCalls, s.humanMessages ?? []].flatMap((list) => list.map((x) => x.t))])
     .filter((t) => t !== null).sort((x, y) => x - y);
   const typed = (session.humanMessages ?? []).map((m) => m.t).filter((t) => t !== null);
+  // For contentOf(): what the starts and the compactions put into totals.fresh. startFresh: the first context of each session that has a reply,
+  // the main session first and then the agents as they are handed in. afterFresh: over the same sessions in that order, what each first reply
+  // after a compaction did not send again, where it is not its session's first.
+  const startFresh = [main, ...lists].filter((l) => l.length).map((l) => l[0].fresh);
+  const afterFresh = [main, ...lists].flatMap((l) => l.filter((r, i) => i > 0 && r.starts).map((r) => r.fresh));
   return {
-    main, agents: lists, totals, raw, start,
+    main, agents: lists, totals, raw, start, startFresh, afterFresh,
     minutes: session.start !== null ? (Math.max(session.end, ...agents.map((a) => a.end ?? 0)) - session.start) / 60000 : 0,
     compactions: session.compactions, agentCalls: session.agentCalls,
     compactionCount: [session, ...agents].reduce((n, s) => n + s.compactions.length, 0),
