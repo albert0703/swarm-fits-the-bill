@@ -858,7 +858,7 @@ test('page-names 3: h2#h-log asks in two lines with no lead, and the button #ope
     const range = document.createRange();
     range.selectNodeContents(heading);
     return {
-      heading: heading.innerText.replace(/\s+/g, ' ').trim(),
+      heading: heading.innerText.replace(/\s+/g, ' ').trim().toLowerCase(),        // P's style sets its letters in capitals
       lines: new Set([...range.getClientRects()].filter((box) => box.width > 1).map((box) => Math.round(box.top))).size,
       open: document.querySelector('#open').textContent.trim(),
       way: document.querySelector('#way-line').innerText.replace(/\s+/g, ' ').trim(),
@@ -869,7 +869,7 @@ test('page-names 3: h2#h-log asks in two lines with no lead, and the button #ope
     };
   });
   assert.deepEqual(seen, {
-    heading: 'How much can you save if you use this skill?', lines: 2, open: 'Open my sessions',
+    heading: 'how much can you save if you use this skill?', lines: 2, open: 'Open my sessions',
     way: 'Plays the largest session under %USERPROFILE%\\.claude\\projects. Your browser will call it an upload. The files stay on your computer.',
     folder: ['file', true, false], inputs: ['folder'], lead: 0, error: 'alert',
   });
@@ -2421,6 +2421,8 @@ test('page-names 3 #log-name: a given session\'s line begins "Your" and gives it
     const line = document.querySelector('#log-name');
     new MutationObserver(() => window.__lines.push(line.textContent.replace(/\s+/g, ' ').trim())).observe(line, { subtree: true, childList: true, characterData: true });
   });
+  // P :509 writes how much is read at most once in 120 ms, counted from the load: give the files after that, as a visitor does.
+  await browser.waitFor('performance.now() > 500');
   await giveLog(browser, log.paths, log.replies);
   const line = await shownText(browser, '#log-name');
   assert.ok(line.startsWith('Your ') && holdsMinutes(line, expected.clock), `the line is "${line}", for a clock of ${expected.clock.toFixed(1)} min`);
@@ -2788,4 +2790,54 @@ test('page-names 3, the hooks: the hash #log&frame=<0 to 1> holds the card still
     const seen = await readHead(browser);
     assert.deepEqual([seen.value, seen.ended, seen.play], [head, ended, 'Play'], `#log&frame=${frame}`);
   }
+});
+
+test('page-names 3 #log-error, #all: of a folder none of whose sessions the browser can read the page keeps its sample, says so in P\'s sentence, marks each "unread" and gives no second figure, and does not stay "reading"', { skip: SKIP }, async (t) => {
+  const sessions = fourSessions(t).slice(0, 2);
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#log-error', 'input#folder', '#all']), []);
+  await inPage(browser, () => {
+    const fail = () => { throw new DOMException('network error', 'NotReadableError'); };
+    for (const method of ['stream', 'text', 'arrayBuffer', 'slice']) File.prototype[method] = fail;
+    for (const method of ['readAsText', 'readAsArrayBuffer']) FileReader.prototype[method] = fail;
+  });
+  await giveFolder(browser, sessions.map((one) => one.path));
+  await errorSays(browser, /The browser could not read a session of that folder\./);
+  await eventually(async () => {
+    const seen = await readAll(browser), shown = await shownSession(browser);
+    const wrong = [];
+    if (shown.sample !== 'true' || shown.loading) wrong.push(`the card: data-sample=${shown.sample}, loading ${shown.loading}: "${shown.name}"`);
+    if (seen.options.length !== 2 || seen.options.some((o) => o.state !== 'unread')) wrong.push(`the options' data-state: ${JSON.stringify(seen.options.map((o) => o.state))}`);
+    if (seen.hero !== '–' || seen.value !== null) wrong.push(`#all-hero "${seen.hero}", data-value ${seen.value}`);
+    if (seen.state === 'reading') wrong.push(`#all data-state="reading" with nothing left to read: "${seen.line}"`);
+    if (!/2 sessions not read/.test(seen.line)) wrong.push(`the line does not say that 2 sessions were not read: "${seen.line}"`);
+    return wrong;
+  });
+});
+
+test('page-names 3 #all-kicker: for a folder whose sessions ran with the skill, "In 2 of your 2 sessions the skill saved", their savings added, and the line "They ran with the skill."', { skip: SKIP }, async (t) => {
+  const skill = { type: 'agent-swarm:agent-swarm-helper', calls: 2 };
+  const sessions = [24, 12].map((stretches, n) => ({ id: idOf(n + 1), ...madeLog(t, { id: idOf(n + 1), contexts: cycles(stretches, UNDER), ...skill }) }));
+  const expected = await together(sessions);
+  assert.deepEqual(expected.each.map((x) => [x.out.state, x.side, x.saved.bill > 0]), [['ok', 'skill', true], ['ok', 'skill', true]], 'control: the two made sessions');
+  const browser = await openPage();
+  await giveSessions(browser, sessions);
+  const seen = await readAll(browser);
+  assert.equal(seen.kicker, 'In 2 of your 2 sessions the skill saved');
+  assert.ok(near(seen.value, expected.ran) && holdsMoney(seen.hero, expected.ran), `#all-hero "${seen.hero}", data-value ${seen.value}, the two save ${expected.ran}`);
+  assert.match(seen.line, /They ran with the skill\./);
+  assert.doesNotMatch(seen.line, /ran without the skill|not counted/, seen.line);
+});
+
+test('page-names 3 #all-kicker: where the sessions together cost more with the skill, "By the calculation the skill costs 2 of your 2 sessions more:", #all-hero with no sign over a data-value under 0', { skip: SKIP }, async (t) => {
+  const sessions = [2, 2].map((stretches, n) => ({ id: idOf(n + 1), ...madeLog(t, { id: idOf(n + 1), contexts: cycles(stretches, UNDER) }) }));
+  const expected = await together(sessions);
+  assert.deepEqual(expected.each.map((x) => [x.out.state, x.side]), [['ok', 'noskill'], ['ok', 'noskill']], 'control: the two made sessions');
+  assert.ok(expected.figure < -0.01, `control: together they cost more with the skill: ${expected.figure}`);
+  const browser = await openPage();
+  await giveSessions(browser, sessions);
+  const seen = await readAll(browser);
+  assert.equal(seen.kicker, 'By the calculation the skill costs 2 of your 2 sessions more:');
+  assert.ok(near(seen.value, expected.figure), `#all-hero data-value ${seen.value}, the two give ${expected.figure}`);
+  assert.ok(/^\$/.test(seen.hero) && holdsMoney(seen.hero, expected.figure), `#all-hero prints "${seen.hero}" for ${expected.figure}`);
 });
