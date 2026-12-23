@@ -75,43 +75,63 @@
 
 <section id="log" aria-labelledby="h-log">
   <div class="wrap">
-    <div class="head">
-      <h2 id="h-log">One real session.<br>What the five designs save.</h2>
-      <div>
-        <p class="lead">A session of the author's, picked by a seeded draw and shown without its text. Drop a Claude Code session of your own anywhere on this page, or open one, and read the same for yours. It is read here, in your browser, and the page is locked against sending anything out.</p>
-        <p class="phone">On a phone? Your sessions are on the computer that runs Claude Code: open this page there to play one of yours.</p>
-        <p class="give">
-          <input class="sr" type="file" id="log-folder" webkitdirectory multiple><label class="button primary" for="log-folder">Open a folder</label>
-          <input class="sr" type="file" id="log-file" accept=".jsonl" multiple><label class="button" for="log-file">Open files</label>
-          <button type="button" id="back" hidden>Back to the first session</button>
-        </p>
-        <p class="note">Sessions are in <code>~/.claude/projects/</code>, a folder per project (Windows: <code>%USERPROFILE%\.claude\projects</code>; in a Mac's file dialog, Cmd+Shift+. shows it). A session is a file <code>&lt;id&gt;.jsonl</code> with a folder <code>&lt;id&gt;</code> beside it that holds its agents. Open the project's folder and both are counted.</p>
-      </div>
-    </div>
-    <div class="bar-top">
-      <p class="which"><b id="log-name"></b></p>
-      <label id="session-pick" hidden>Session <select id="sessions"></select></label>
+    <h2 id="h-log">How much can you save<br>if you use this skill?</h2>
+
+    <div class="way">
+      <button id="open" class="primary" type="button">Open my sessions</button>
+      <p id="way-line"></p>
+      <input id="folder" type="file" webkitdirectory multiple hidden>
     </div>
     <p id="log-error" role="alert"></p>
-    <p id="missing" class="missing" hidden></p>
 
-    <div class="replay paper" id="replay">
-      <div aria-live="polite">
-        <p id="r-verdict"></p>
-        <div class="saved" id="r-saved"></div>
+    <div class="paper card" id="replay" data-ended="true">
+      <div class="bar">
+        <span id="log-name"></span>
+        <label id="pick" hidden><span class="sr">Another session of the folder</span><select id="sessions"></select></label>
+      </div>
+      <!-- The two figures: the session on the graph, and the folder's sessions together. The second is a dash until a folder is open. -->
+      <div class="heroes">
+        <div>
+          <p class="kicker" id="kicker"></p>
+          <p class="hero" id="hero"></p>
+          <p class="of">in tokens and your time, at <label>$<input id="log-pay" type="number" min="10" max="200" step="1" aria-label="Your pay, dollars an hour"> an hour</label></p>
+        </div>
+        <div id="all" data-state="none">
+          <p class="kicker" id="all-kicker">Your sessions together</p>
+          <p class="hero none" id="all-hero">–</p>
+          <p class="all-line" id="all-p" hidden><span id="all-line"></span> <button id="sum-go" type="button" hidden>Stop</button></p>
+        </div>
+      </div>
+      <div class="grid">
+        <div class="graph" id="graph">
+          <svg id="plot" role="img" aria-label="The session's dollars of tokens over its clock"></svg>
+          <div id="tip" hidden></div>
+        </div>
+        <div class="list">
+          <table id="rows">
+            <thead><tr><th class="what">This session</th><th scope="col">Without</th><th scope="col">With</th><th scope="col">Saved</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <a class="how" href="#how" aria-expanded="false" aria-controls="how">How this is counted</a>
+        </div>
+      </div>
+      <div class="play">
+        <button id="play" type="button">Play</button>
+        <input id="playhead" type="range" min="0" max="1000" step="1" value="1000" aria-label="The session's clock">
+        <span id="readout"></span>
+      </div>
+      <ul class="key" id="key"></ul>
+      <div id="how" hidden>
+        <div class="note" id="r-how">
+          <p id="r-how-text"></p>
+          <label class="check" id="r-there-label" hidden><input type="checkbox" id="r-there"> I was there for it</label>
+          <a href="#bill" id="r-how-link">The block at the top of the page counts usual jobs, not this session, so its figures differ from these: see it design by design.</a>
+        </div>
         <p id="r-limit" hidden></p>
         <p id="r-etc"></p>
+        <details id="r-log"><summary>The two sides row by row, and the log's own counts</summary>
+          <table id="r-bill"></table><table id="totals"></table><p class="note" id="r-log-note"></p></details>
       </div>
-      <div class="play"><button type="button" id="play">Play</button>
-        <input type="range" id="playhead" min="0" max="1" step="1" value="0" aria-label="Minute of the session"></div>
-      <p id="ticker" class="num"></p>
-      <div class="note" id="r-how">
-        <p id="r-how-text"></p>
-        <label class="check" id="r-there-label" hidden><input type="checkbox" id="r-there"> I was there for it</label>
-        <a href="#bill" id="r-how-link">The block at the top of the page counts usual jobs, not this session, so its figures differ from these: see it design by design.</a>
-      </div>
-      <details id="r-log"><summary>The two sides row by row, and the log's own counts</summary>
-        <table id="r-bill"></table><table id="totals"></table><p class="note" id="r-log-note"></p></details>
     </div>
   </div>
 </section>

@@ -220,10 +220,13 @@ if (hash) document.getElementById(location.hash.slice(1).split('&')[0])?.scrollI
 // ---- A session ----
 
 // The size the played log is also held at; a stretch this long with nothing in the log is out of its clock (minutes);
-// a saving this close to 0, of a dollar and of a minute, is printed as no difference.
-const LIMIT = 250000, PAUSE = 15, SAME_USD = 0.005, SAME_MINUTES = 0.5;
-let H = null;                                            // the session on the page
-let head = 0, playing = 0, shown = '';                   // head: a minute of its clock; shown: its name
+// a sum this close to 0 dollars is printed as no difference.
+const LIMIT = 250000, PAUSE = 15, SAME_USD = 0.005;
+// #log&frame=<0 to 1> in the hash: the card stands at that share of its session's clock, for a picture, and no session
+// plays by itself, as with motion reduced.
+const frame = hash?.has('frame') ? Number(hash.get('frame')) : null, quiet = still || frame !== null;
+let H = null, G = null;                                  // H: the session on the page; G: the graph's scales as last drawn
+let head = 0, playing = 0, turn = 0;                     // head: a minute of its clock; turn: the latest session asked for
 
 // What the page prints of a log: its job for the calculation, the two sides and what stands between them. The one place
 // the page makes them. a: analyse() of the log. set: whether the person was there, when the visitor has said it; else
@@ -250,22 +253,38 @@ function replayOf(a, pay, set) {
 // A log with a model of no list price, or with no dollar in it, has no bill.
 const priced = (a) => !a.unpriced && a.totals.cost > 0;
 
-// The figures of the replay as a visitor reads them. A saving under 0 is said by its words and its colour, so these
-// drop the sign. null: the side has no such figure.
+// The figures of the sentences and the table under "How this is counted". A saving under 0 is said by its words, so
+// these drop the sign. null: the side has no such figure.
 const said = (format) => (x) => (x === null ? 'no figure' : format(x));
 const money = said((x) => `$${Math.abs(x) >= 100 ? count(Math.abs(x)) : Math.abs(x).toFixed(2)}`);
 const lasting = said((m) => (Math.abs(m) < 90 ? `${Math.round(Math.abs(m))} min` : `${(Math.abs(m) / 60).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} h`));
 const millions = (n) => (n === null ? 'no count' : tokens(Math.abs(n) * 1e6));             // n: million tokens; 8k, 1.6M, 812M
 const right = said((x) => `${x > 0.995 ? (Math.floor(x * 1000) / 10).toFixed(1) : Math.round(x * 100)}%`);   // a share under 1 does not print as 100
 const signedUsd = said((x) => `${x <= -SAME_USD ? '-' : ''}${money(x)}`);
-// The two sides in a small line are printed as finely as the large figure over them: cents where money() gives that
-// figure cents, and minutes where lasting() gives it minutes.
+// The two sides of a row of the table are printed as finely as its saving: cents where money() gives the saving cents.
 const moneyAs = (figure) => said((x) => `$${Math.abs(x).toLocaleString('en-US', Math.abs(figure) < 100 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 })}`);
-const lastingAs = (figure) => (figure !== null && Math.abs(figure) < 90 ? said((m) => `${Math.round(Math.abs(m))} min`) : lasting);
-const sign = (x, same = SAME_USD) => (x === null ? null : Math.abs(x) < same ? 0 : Math.sign(x));
-const word = (way, saved, lost, same) => (way > 0 ? saved : way < 0 ? lost : same);
+const sign = (x) => (x === null ? null : Math.abs(x) < SAME_USD ? 0 : Math.sign(x));
 const many = (n, one, more = `${one}s`) => `${count(n)} ${n === 1 ? one : more}`;
 const bold = (text) => el('b', {}, text);
+
+// The card's figures. dollars(true) writes whole dollars, dollars(false) dollars and cents; cardUsd() picks by the
+// figure: whole from $1,000 on. A session's own dollars of tokens are written one way, H.usd, at the rows, the graph
+// and the key: by the larger of its two sides. null: no figure, a dash.
+const dollars = (whole) => (x) => (x === null || x === undefined ? '–' : whole ? `$${Math.round(Math.abs(x)).toLocaleString('en-US')}` : `$${Math.abs(x).toFixed(2)}`);
+const cardUsd = (x) => dollars(Math.abs(x ?? 0) >= 1000)(x);
+function dur(m) {
+  if (m === null || m === undefined) return '–';
+  m = Math.abs(m);
+  if (m < 59.5) return `${Math.round(m)} min`;
+  if (m >= 5970) return `${Math.round(m / 60).toLocaleString('en-US')} h`;
+  let h = Math.floor(m / 60), r = Math.round(m - h * 60);
+  if (r === 60) { h++; r = 0; }
+  return `${h} h ${String(r).padStart(2, '0')}`;
+}
+// What the skill takes off reads with a minus, what it adds with a plus. off(): the same for a figure in running text,
+// kept on one line by a word joiner after the sign and no-break spaces inside.
+const less = (x, f) => (x === null || x === undefined ? '–' : `${x >= 0 ? '−' : '+'}${f(x)}`);
+const off = (x, f) => less(x, f).replace(/^([−+])/, '$1\u2060').replace(/ /g, '\u00a0');
 
 // Who the page speaks of: the sample is the author's session, any other log the visitor's own.
 const whose = (sample) => (sample
@@ -280,79 +299,35 @@ function jobSays(R, w, note = '') {
   return [work, `${R.work === null ? '' : note} with `, there];
 }
 
-// The sentence over the large figures: what is set against what, that it is a calculation, and which way it goes.
-function drawVerdict(R, a, w) {
-  const unpriced = priced(a) ? '' : 'No bill: a model of this log has no list price on this page. ';
-  let parts;
-  if (R.state === 'open') parts = [bold(`${unpriced}The page has no figure for this job yet.`), ' As it ran:'];
-  else if (R.state === 'outside') {
-    if (R.work === null || R.work < S.RANGE[0]) {
-      const holds = R.work === null ? ['no more than what its starts and compactions put in its context'] : jobSays(R, w).map((x) => x.textContent ?? x);
-      parts = [bold(`${unpriced}The page's calculation has no figure for a job this small.`), ' This session holds ', ...holds,
-        `, and the calculation starts at ${S.RANGE[0]}M. To see a saving, open a larger session: of a folder, the largest plays first. This one, as it ran:`];
-    } else if (R.work > S.RANGE[1]) {
-      parts = [bold(`${unpriced}The page's calculation has no figure for a job this large.`), ' This session holds ', ...jobSays(R, w).map((x) => x.textContent ?? x), '. As it ran:'];
-    } else parts = [bold(`${unpriced}The page's calculation has no figure for this log.`), ' As it ran:'];
-  } else {
-    const way = R.saved.bill === null ? sign(R.saved.time, SAME_MINUTES) : sign(R.saved.bill);
-    if (R.side === 'skill') {
-      parts = [unpriced ? bold(unpriced) : '', `By the page's calculation the five designs ${way > 0 ? 'saved' : way < 0 ? 'cost' : 'made no difference'}:`];
-    } else {
-      // What the page reads is which agents ran, not whether the skill was there. A log with no reply past the limit's
-      // mark is not said to have been held at it.
-      const agents = a.ownAgentCalls ? 'Under half of this session\'s agent calls were this skill\'s. ' : 'No agent of this skill ran in this session. ';
-      const limit = R.hold.passed ? ` and a ${k(LIMIT)} limit` : '';
-      parts = [bold(unpriced || agents),
-        `With the five designs${limit}, by the page's calculation, it would have ${way > 0 ? 'saved you' : way < 0 ? 'cost you more' : 'cost you the same'}:`];
-    }
-  }
-  if (a.missing) parts.unshift(`The bill here is too low by what ${many(a.missing, 'agent')} sent, whose logs are missing. `);
-  $('r-verdict').replaceChildren(...parts);
-}
-
 // The two sides of a figure that is not read from the log alone, without the designs first. x: the other side's, y: the
 // log's side's; side: the log's. The page writes "as it ran" only beside a figure a log holds.
 const bothSides = (side, x, y) => (side === 'skill' ? `without them ${x} → with them ${y}` : `without them ${y} → with them ${x}`);
 
-// One large figure. saving: it is a saving, and carries data-saved; without it the figure is the log's own.
-function figure(id, value, format, what, sides, saving) {
-  const kind = value === null ? ' none' : saving && sign(value, id === 'bill' || id === 'tokens' ? SAME_USD : SAME_MINUTES) < 0 ? ' more' : '';
-  return el('div', { class: `count${kind}`, 'data-saved': saving ? id : null, 'data-value': value },
-    el('b', {}, value === null ? 'no figure' : format(value)), el('span', { class: 'what' }, what), el('span', { class: 'sides' }, sides));
+// The card's large figure: the saving on the session's bill, as compare() gives it. Under 0 the words say that the skill
+// costs more, and the figure is printed with no sign. With no saving to print, a dash and why.
+function drawHero(R) {
+  const has = R.state === 'ok' && R.saved.bill !== null, hero = $('hero');
+  $('kicker').textContent = has
+    ? R.saved.bill < 0 ? 'By the calculation the skill costs this session more:' : R.side === 'skill' ? 'The skill saved this session' : 'The skill could save this session'
+    : R.state === 'unpriced' ? 'A model of this session has no list price.' : 'This session is outside the jobs the page calculates.';
+  if (has) put(hero, R.saved.bill, cardUsd(R.saved.bill));
+  else { delete hero.dataset.value; hero.textContent = '–'; }
+  hero.classList.toggle('none', !has);
 }
 
-// The large figures: what is saved on the bill, on tokens, of the person's time and on the job's time. With no saving to
-// print there are three, the log's own: a log holds no minutes of the person's. They stand while the session plays.
-function drawSaved(R, a, w, pay) {
-  const whole = a.times.length > 1 ? (a.times.at(-1) - a.times[0]) / 60000 : 0;
-  const paused = whole - R.clock >= 0.5;
-  if (R.state === 'outside' || R.state === 'open') {
-    $('r-saved').replaceChildren(
-      figure('bill', priced(a) ? a.totals.cost : null, money, 'of tokens, at list price', 'the log\'s own'),
-      figure('tokens', a.totals.sent / 1e6, millions, 'tokens sent', 'the log\'s own'),
-      figure('time', R.clock, lasting, 'from its first line to its last', paused ? `the log's own, pauses of ${PAUSE} minutes or more out` : 'the log\'s own'));
-    return;
-  }
-  const { saved, ran, other } = R, ranWith = R.side === 'skill';
-  const pair = (x, y) => (ranWith ? `without them ${x} → as it ran ${y}` : `as it ran ${y} → with them ${x}`);   // x: the other side, y: as it ran
-  const sent = (side) => `${moneyAs(saved.tokensUsd)(side.tokensUsd)}${side.sent === null ? '' : ` for ${millions(side.sent)} tokens`}`;
-  const billed = moneyAs(saved.bill), jobs = lastingAs(saved.time), mine = lastingAs(saved.humanLoad);
-  // On a short session the two sides of the person's time can read the same while the figure over them says more or
-  // less: then each has a tenth of a minute.
-  const alike = saved.humanLoad !== null && sign(saved.humanLoad, SAME_MINUTES) !== 0 && mine(other.humanLoad) === mine(ran.humanLoad);
-  const his = alike ? (m) => `${m.toFixed(1)} min` : mine;
-  $('r-saved').replaceChildren(
-    figure('bill', saved.bill, money, saved.bill === null ? 'the bill: no list price for a model of this log'
-      : `${word(sign(saved.bill), ranWith ? 'saved on the bill' : 'less on the bill', 'more on the bill', 'no difference on the bill')}: tokens and ${w.your} time at $${pay} an hour`,
-      saved.bill === null ? '' : bothSides(R.side, billed(other.bill), billed(ran.bill)), true),
-    figure('tokens', saved.tokensUsd, money, saved.tokensUsd === null ? 'tokens: no list price for a model of this log'
-      : `${word(sign(saved.tokensUsd), ranWith ? 'saved on tokens' : 'less for tokens', 'more for tokens', 'no difference for tokens')}, at list price`,
-      saved.tokensUsd === null ? `as it ran ${millions(ran.sent)} tokens` : pair(sent(other), sent(ran)), true),
-    figure('you', saved.humanLoad, lasting, saved.humanLoad === null ? `${w.your} time: no figure for this job`
-      : word(sign(saved.humanLoad, SAME_MINUTES), `less of ${w.your} time`, `more of ${w.your} time`, `no difference in ${w.your} time`),
-      saved.humanLoad === null ? '' : bothSides(R.side, his(other.humanLoad), his(ran.humanLoad)), true),
-    figure('time', saved.time, lasting, word(sign(saved.time, SAME_MINUTES), 'sooner done', 'longer on the job', 'no difference in time'),
-      `${pair(jobs(other.time), jobs(ran.time))}${paused ? `; pauses of ${PAUSE} minutes or more are left out on both sides: ${lasting(whole - R.clock)} of the log's ${lasting(whole)} from its first line to its last` : ''}`, true));
+// The three rows beside the graph: each side's dollars of tokens, job's time and your time, and what the skill takes off.
+// In a state with no saving compare() names no side "with" or "without": the side the log ran on shows the log's own
+// figures and the other side a dash.
+const ROWS = [['Tokens', 'tokensUsd'], ['The job\'s time', 'time'], ['Your time', 'humanLoad']];
+function drawRows(R) {
+  const ran = R.side === 'skill' ? 'withThem' : 'without';
+  const sideOf = (which, key) => R[which]?.[key] ?? (which === ran ? R.ran[key] : null);
+  const cell = (key, col, value, text) => el('td', { 'data-row': key, 'data-col': col, 'data-value': value, class: col === 'saved' ? 'less' : null }, text);
+  $('rows').tBodies[0].replaceChildren(...ROWS.map(([name, key]) => {
+    const format = key === 'tokensUsd' ? H.usd : dur, without = sideOf('without', key), withThem = sideOf('withThem', key), saved = R.saved?.[key] ?? null;
+    return el('tr', {}, el('th', { scope: 'row' }, name), cell(key, 'without', without, format(without)), cell(key, 'with', withThem, format(withThem)),
+      cell(key, 'saved', saved, less(saved, format)));
+  }));
 }
 
 // The 250k limit's part, as hold() counts it on the log, for a session of either side: in the savings on tokens and on the
@@ -367,7 +342,7 @@ function drawLimit(R, a) {
     text = hold.mark > LIMIT
       ? `The ${k(LIMIT)} limit saves nothing more: $0. This session already ran at that limit, compacting by itself near it.`
       : `The ${k(LIMIT)} limit saves nothing: $0. No reply of this session${hold.each.length > 1 ? ' or its agents' : ''} ran past it; its largest context was ${k(a.totals.top)}.`;
-    // Said where the large figures are a saving; a reader took the limit for one of the designs.
+    // Said where the card's figures are a saving; a reader took the limit for one of the designs.
     if (figures) text += ' The figures above are the five designs\'.';
   } else if (priced(a)) {
     const tokensLess = `${millions(lim.sent)} ${lim.sent < 0 ? 'more' : 'fewer'} tokens sent`;
@@ -386,7 +361,7 @@ function drawLimit(R, a) {
 }
 
 // The share right at a check-in on the two sides, and what it and the person's time above stand on: both are the
-// calculation's, on this session's clock. The minutes themselves stand among the large figures.
+// calculation's, on this session's clock. The minutes themselves stand in the card's rows.
 function drawEtc(R, a, w) {
   if (R.state === 'outside' || R.state === 'open') {
     $('r-etc').replaceChildren(bold(`${w.Your} time and the share right`), `: no figure for this job. The log holds ${many(a.humanMessages, 'typed message')}.`);
@@ -401,8 +376,8 @@ function drawEtc(R, a, w) {
 // How it is counted, in one paragraph.
 function drawHow(R, a, w) {
   const figures = R.state === 'ok' || R.state === 'unpriced';
-  // The line under Play counts the agents started. Where that is not the count of calls, the sentence says how many of
-  // the calls started an agent. Where a log names the agents it started and some of their logs are not among those
+  // The session's line and the key count the agents started. Where that is not the count of calls, the sentence says how
+  // many of the calls started an agent. Where a log names the agents it started and some of their logs are not among those
   // given, it also says of how many the page was given the log. A log that names none gets no such clause: which of
   // its calls started an agent is not known.
   const started = H.marks.agents.length;
@@ -411,7 +386,8 @@ function drawHow(R, a, w) {
   const lacking = H.marks.named && a.missing
     ? `; the page was given the log of ${given ? count(given) : 'none'} of the agents started, and ${given ? 'the tokens of the rest' : 'their tokens'} are not counted` : '';
   const calls = !a.agentCallCount ? 'it called no agent' : `${count(a.ownAgentCalls)} of its ${many(a.agentCallCount, 'agent call')} ${a.ownAgentCalls === 1 ? 'is' : 'are'} this skill's${began}${lacking}`;
-  // The card gives the tokens sent beside the job's tokens of work, so what work is stands where the paragraph names it.
+  // The folded table gives the tokens sent, many times the job's tokens of work, so what work is stands where the
+  // paragraph names it.
   const once = ' (counted once, without the history sent again)';
   if (!figures) $('r-how-text').replaceChildren('The job in it: ', ...jobSays(R, w, once), `; ${calls}.`);
   else {
@@ -419,7 +395,7 @@ function drawHow(R, a, w) {
     // says which jobs it means. A job under or over them has the nearest job's figures per 1M of work and, beside
     // them, figures worked out at its own size (calc-core.mjs sumsOf), so the sentence says both.
     const sizes = Object.values(S.R_JOBS).filter((job) => job.there === R.there).map((job) => job.work);
-    const outside = (than, named, size, way) => ` This job is ${than} than the jobs the calculation ran with ${w.you} ${R.there ? 'there' : 'away'} (${named} ${size}M). Each large figure above rests in part on the ${size}M job's figures, scaled ${way} to this job's size, and in part on figures worked out at this job's size.`;
+    const outside = (than, named, size, way) => ` This job is ${than} than the jobs the calculation ran with ${w.you} ${R.there ? 'there' : 'away'} (${named} ${size}M). Each of this session's savings above rests in part on the ${size}M job's figures, scaled ${way} to this job's size, and in part on figures worked out at this job's size.`;
     const mark = R.mark === 'above' ? outside('larger', 'up to', Math.max(...sizes), 'up')
       : R.mark === 'below' ? outside('smaller', 'from', Math.min(...sizes), 'down') : '';
     $('r-how-text').replaceChildren(`How this is counted.${mark} `
@@ -464,12 +440,19 @@ function drawLog(R, a, w) {
   ...lines.flatMap((row) => [' ', el('span', { 'data-note': 'line' }, `In the calculation's side ${row.setup === 'skill' ? 'with' : 'without'} the designs, the tokens and the clock of one session doing the job alone are taken between the calculation's figures at ${row.lineBetween[0]}M and ${row.lineBetween[1]}M of work.`)]));
 }
 
-// Draws the replay again: after a new session, a change of the pay, or of whether the person was there.
+// The session's line: its name, its clock, its replies, its agents.
+const nameLine = () => `${H.name} · ${dur(H.clock)} · ${many(H.a.totals.calls, 'reply', 'replies')} · ${many(H.marks.agents.length, 'agent')}`;
+
+// Draws the card again: after a new session, a change of the pay, or of whether the person was there.
 function draw() {
   const { a, sample } = H, pay = Number($('pay').value), R = replayOf(a, pay, H.there), w = whose(sample);
-  $('replay').dataset.state = R.state; $('replay').dataset.ran = R.side;
+  H.R = R;
+  H.usd = dollars(Math.max(a.totals.cost, R.other?.tokensUsd ?? 0) >= 1000);
+  $('replay').dataset.state = R.state; $('replay').dataset.side = R.side;
+  $('log-name').textContent = nameLine();
   $('r-there-label').hidden = sample; $('r-there').checked = R.there;
-  drawVerdict(R, a, w); drawSaved(R, a, w, pay); drawLimit(R, a); drawEtc(R, a, w); drawHow(R, a, w); drawLog(R, a, w);
+  drawHero(R); drawRows(R); drawLimit(R, a); drawEtc(R, a, w); drawHow(R, a, w); drawLog(R, a, w);
+  plot(); setHead(head);
 }
 
 // Where each reply, agent call and typed message of a session stands on its clock: the minutes since its first line, the
@@ -487,57 +470,244 @@ function meter(a, logs) {
   return { replies: [a.main, ...a.agents].flat().map((r) => ({ at: of(r.t), usd: r.cost })), agents: (named.length ? named : calls).map((c) => of(c.t)), named: named.length, typed: a.typed.map(of) };
 }
 
-// The session's counts at a minute of its clock.
-function setHead(minute) {
-  if (!H) return;
-  const { a, marks, clock } = H, range = $('playhead'), end = Number(range.max);
-  head = Math.max(0, Math.min(end, Math.round(minute)));
-  range.value = String(head);
-  range.setAttribute('aria-valuetext', `Minute ${head} of ${end}`);
-  $('replay').dataset.ended = String(head === end);
-  if (head === end) {
-    $('ticker').textContent = `The session, ${lasting(clock)}: ${many(a.totals.calls, 'reply', 'replies')}, ${many(marks.agents.length, 'agent')}, ${priced(a) ? `${money(a.totals.cost)} of tokens` : 'no list price for its tokens'}, ${many(a.humanMessages, 'message')} typed.`;
-    return;
-  }
-  const done = marks.replies.filter((r) => r.at <= head), agents = marks.agents.filter((x) => x <= head).length, typed = marks.typed.filter((x) => x <= head).length;
-  $('ticker').textContent = `${lasting(head)} of ${lasting(clock)}: ${count(done.length)} of ${many(a.totals.calls, 'reply', 'replies')}, ${count(agents)} of ${many(marks.agents.length, 'agent')} started, `
-    + `${priced(a) ? `${money(done.reduce((n, r) => n + r.usd, 0))} of ${money(a.totals.cost)} spent on tokens` : 'no list price for its tokens'}, ${count(typed)} of ${many(a.humanMessages, 'message')} typed.`;
+// ---- The graph ----
+
+const NS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs = {}, ...kids) {
+  const e = document.createElementNS(NS, tag);
+  for (const [key, v] of Object.entries(attrs)) e.setAttribute(key, v);
+  e.append(...kids);
+  return e;
+}
+// A round step that puts about n lines up to max.
+const tickStep = (max, n) => { const raw = max / n, p = 10 ** Math.floor(Math.log10(raw)), f = raw / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; };
+// A label of the clock, and the clock's step over a line `span` px long: the smallest that puts 7 labels or fewer with
+// room between two of them.
+const clockTick = (v) => (v % 60 === 0 ? `${v / 60} h` : v < 60 ? `${v} min` : `${Math.floor(v / 60)} h ${v % 60}`);
+const clockStep = (max, span) => [5, 10, 15, 30, 60, 120, 180, 240, 360, 480, 720, 1440, 2880, 4320, 7200, 14400].find((x) => {
+  if (max / x > 7) return false;
+  let widest = 0;
+  for (let t = x; t <= max; t += x) widest = Math.max(widest, clockTick(t).length);
+  return x / max * span >= widest * 7.3 + 6;
+}) ?? 28800;
+// The dollars of tokens so far at a minute of the clock.
+function spent(t) {
+  const { xs, ys } = H;
+  let lo = 0, hi = xs.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (xs[mid] <= t) lo = mid; else hi = mid - 1; }
+  return ys[lo];
 }
 
-// Puts a session on the page; false when the log holds no reply, and the page then keeps the one it has.
-function show(session, agents, name, sample) {
+// The graph and its key: the session's clock across and its dollars of tokens up, a box per side from the corner, and
+// the two gaps between the boxes. A session with no list price has its clock, its agents and the typed messages, and no
+// dollar.
+function plot() {
+  const svg = $('plot'), W = svg.clientWidth || 720, Hh = svg.clientHeight || 430;
+  const { R, a, clock, xs, ys, marks } = H, has = priced(a);
+  // The two sides as corners. own: the log's. other: the calculation's, or none.
+  const own = { t: clock, usd: a.totals.cost, mine: true };
+  const other = R.state === 'ok' && R.other.time !== null && R.other.tokensUsd !== null ? { t: R.other.time, usd: R.other.tokensUsd, mine: false } : null;
+  const withS = R.side === 'skill' ? own : other, without = R.side === 'skill' ? other : own;
+  const nested = Boolean(other) && withS.t <= without.t && withS.usd <= without.usd;
+  const maxT = Math.max(own.t, other?.t ?? 0) || 1, maxU = has ? Math.max(own.usd, other?.usd ?? 0) : 1;
+  // The larger box is the one with the longer clock; a box's label is its name and its two figures.
+  const big = other && other.t > own.t ? other : own, small = other ? (big === own ? other : own) : null;
+  const name = (c) => (c.mine ? 'This session' : c === withS ? 'With the skill' : 'Without the skill');
+  const figures = (c) => `${dur(c.t)} · ${H.usd(c.usd)}`;
+  const capW = (c) => name(c).length * 7.3, valW = (c) => figures(c).length * 7.7;   // a label's two widths, from its type's width per letter
+  // The dollar lines' labels, written before the margins: the left margin holds the widest of them.
+  const du = tickStep(maxU, 4), dollarLines = [];
+  if (has) for (let u = du; u <= maxU * 1.0001; u += du) dollarLines.push([u, du >= 1 ? `$${u.toLocaleString('en-US')}` : `$${u.toFixed(2)}`]);
+  const m = { l: Math.max(50, Math.max(0, ...dollarLines.map(([, text]) => text.length)) * 7.3 + 14), r: nested ? 90 : 18, t: 30, b: nested ? 64 : 34 };
+  // The larger box's label stands over its top edge in one line, or in two where one line is wider than the graph.
+  const stacked = capW(big) + 10 + valW(big) > W - m.r - 2;
+  if (stacked) m.t = 48;
+  const x0 = m.l, x1 = W - m.r, y0 = m.t, y1 = Hh - m.b;
+  const X = (t) => x0 + t / maxT * (x1 - x0), Y = (u) => y1 - u / maxU * (y1 - y0);
+  G = { X, Y, x0, x1, y0, y1, maxT, W };
+  svg.setAttribute('viewBox', `0 0 ${W} ${Hh}`);
+  const out = [];
+
+  // The grid: dollars across, the clock's labels under the base line.
+  const lines = dollarLines.map(([u]) => Y(u));
+  for (const [u, text] of dollarLines) out.push(svgEl('line', { class: 'gl', x1: x0, x2: x1, y1: Y(u), y2: Y(u) }), svgEl('text', { x: x0 - 8, y: Y(u) + 4, 'text-anchor': 'end' }, text));
+  const dt = clockStep(maxT, x1 - x0);
+  for (let t = dt; t <= maxT * 1.0001; t += dt) out.push(svgEl('text', { x: X(t), y: y1 + 24, 'text-anchor': 'middle' }, clockTick(t)));
+  out.push(svgEl('line', { class: 'base', x1: x0, x2: x1, y1, y2: y1 }));
+
+  // What comes off: the larger box less the smaller one.
+  if (nested) out.push(svgEl('path', { class: 'wash', d: `M${x0},${Y(without.usd)}H${X(without.t)}V${y1}H${X(withS.t)}V${Y(withS.usd)}H${x0}Z` }));
+  if (has) {
+    // A side's corner: the log's own as a hairline, the calculation's as a dashed line, with its name and its two figures.
+    const corner = (c) => svgEl('path', { class: c.mine ? 'own' : 'ref', d: `M${x0},${Y(c.usd)}H${X(c.t)}V${y1}` });
+    // The larger box is named over its top edge, where no path runs.
+    const bx = X(big.t), by = Y(big.usd) - 9;
+    out.push(corner(big), stacked
+      ? svgEl('g', {}, svgEl('text', { class: 'cap', x: bx, y: by - 18, 'text-anchor': 'end' }, name(big)), svgEl('text', { class: 'val', x: bx, y: by, 'text-anchor': 'end' }, figures(big)))
+      : svgEl('text', { x: bx, y: by, 'text-anchor': 'end' }, svgEl('tspan', { class: 'cap' }, name(big)), svgEl('tspan', { class: 'val', dx: 10 }, figures(big))));
+    if (small) {
+      // The smaller box is named at its corner, in two lines 34 px high. A place is free when no dollar line and no stretch
+      // of the path crosses the label there. The places, in the order they are tried: right of the corner, close under the
+      // level of its top edge, then close over it, then further off on either side; then inside the box, at its top left.
+      const sx = X(small.t), sy = Y(small.usd), w = Math.max(capW(small), valW(small)) + 6;
+      const free = (x, y) => {
+        const top = y - 11, bottom = y + 23;
+        if (top < Y(big.usd) + 2 || bottom > y1 - 2 || lines.some((gy) => gy > top && gy < bottom)) return false;
+        for (let px = x - 4; px <= x + w + 4; px += 4) {
+          const t = (px - x0) / (x1 - x0) * maxT, py = t >= 0 && t <= clock ? Y(spent(t)) : null;
+          if (py !== null && py > top - 4 && py < bottom + 4) return false;
+        }
+        return true;
+      };
+      const right = bx - sx >= w + 14, inside = sx - x0 >= w + 14, near = [0, 4, 8, 12], far = [16, 20, 24, 28, 32, 36, 40, 44, 48], spots = [];
+      if (right) spots.push(...near.map((d) => [sx + 10, sy + 20 + d]), ...near.map((d) => [sx + 10, sy - 30 - d]), ...far.map((d) => [sx + 10, sy + 20 + d]), ...far.map((d) => [sx + 10, sy - 30 - d]));
+      if (inside) spots.push(...near.map((d) => [x0 + 10, sy + 20 + d]), ...far.map((d) => [x0 + 10, sy + 20 + d]));
+      const [x, y] = spots.find(([px, py]) => free(px, py)) ?? [right || !inside ? sx + 10 : x0 + 10, sy + 20];
+      out.push(corner(small), svgEl('text', { class: 'cap', x, y }, name(small)), svgEl('text', { class: 'val', x, y: y + 18 }, figures(small)));
+    }
+  }
+
+  // The session, drawn under the playhead: its path, the agents it started, the messages typed.
+  const run = svgEl('g', { 'clip-path': 'url(#reveal)' });
+  if (has) {
+    // One point per half pixel of the clock: the last reply that falls there.
+    const dots = [];
+    let last = null;
+    for (let i = 0; i < xs.length; i++) {
+      const px = Math.round(X(xs[i]) * 2) / 2, at = `${px},${Y(ys[i]).toFixed(1)}`;
+      if (px === last) dots[dots.length - 1] = at; else { dots.push(at); last = px; }
+    }
+    const points = dots.join(' ');
+    run.append(svgEl('polyline', { class: 'path', points }));
+    if (nested && R.side === 'noskill') {
+      run.append(svgEl('g', { 'clip-path': 'url(#outside)' }, svgEl('polyline', { class: 'path over', points })));
+      out.push(svgEl('clipPath', { id: 'outside' }, svgEl('rect', { x: X(withS.t), y: 0, width: W, height: Hh }), svgEl('rect', { x: 0, y: 0, width: X(withS.t), height: Y(withS.usd) })));
+    }
+  }
+  const radius = marks.agents.length > 60 ? 2.5 : 4;
+  for (const t of marks.typed) run.append(svgEl('line', { class: 'typed', x1: X(t), x2: X(t), y1: y1 + 3, y2: y1 + 10 }));
+  for (const t of marks.agents) run.append(svgEl('circle', { class: 'agent', cx: X(t), cy: has ? Y(spent(t)) : y1, r: radius }));
+  out.push(svgEl('clipPath', { id: 'reveal' }, svgEl('rect', { id: 'reveal-rect', x: 0, y: 0, width: W, height: Hh })), run);
+
+  // The two gaps between the corners, each with the figure the rows give it.
+  if (nested) {
+    const xa = X(withS.t), xb = X(without.t), ya = Y(without.usd), yb = Y(withS.usd), ty = y1 + 42, ux = xb + 14;
+    out.push(svgEl('g', { class: 'dims' },
+      svgEl('line', { x1: xa, x2: xb, y1: ty, y2: ty }), svgEl('line', { x1: xa, x2: xa, y1: ty - 4, y2: ty + 4 }), svgEl('line', { x1: xb, x2: xb, y1: ty - 4, y2: ty + 4 }),
+      svgEl('text', { x: Math.max(x0 + 34, Math.min(W - 44, (xa + xb) / 2)), y: ty + 18, 'text-anchor': 'middle' }, less(R.saved.time, dur)),
+      svgEl('line', { x1: ux, x2: ux, y1: ya, y2: yb }), svgEl('line', { x1: ux - 4, x2: ux + 4, y1: ya, y2: ya }), svgEl('line', { x1: ux - 4, x2: ux + 4, y1: yb, y2: yb }),
+      svgEl('text', { x: ux + 9, y: (ya + yb) / 2 + 5 }, less(R.saved.tokensUsd, H.usd))));
+  }
+  out.push(svgEl('g', { class: 'head' }, svgEl('line', { id: 'head-line', x1: 0, x2: 0, y1: y0, y2: y1 }), svgEl('circle', { id: 'head-dot', cx: 0, cy: 0, r: 5 })),
+    svgEl('g', { class: 'hover', id: 'hover', visibility: 'hidden' }, svgEl('line', { id: 'hover-line', x1: 0, x2: 0, y1: y0, y2: y1 }), svgEl('circle', { id: 'hover-dot', cx: 0, cy: 0, r: 5 })));
+  svg.replaceChildren(...out);
+  svg.setAttribute('aria-label', has
+    ? `The session's dollars of tokens over its clock: ${cardUsd(own.usd)} in ${dur(own.t)}.${other ? ` ${name(other)}, by the page's calculation: ${cardUsd(other.usd)} in ${dur(other.t)}.` : ''}`
+    : `The session's clock: ${dur(own.t)}. A model of this session has no list price, so no dollars are drawn.`);
+
+  // The key names the marks drawn; its first three items carry the session's counts up to the playhead (setHead()).
+  const key = [[has ? 'k-path' : null, '', 'k-usd'], ['k-agent', '', 'k-agents'], ['k-typed', '', 'k-typed']];
+  if (other) key.push(['k-ref', R.side === 'skill' ? 'without the skill, as calculated' : 'with the skill, as calculated']);
+  if (nested && R.side === 'noskill') key.push(['k-over', 'past where the skill ends the job']);
+  $('key').replaceChildren(...key.map(([cls, text, id]) => el('li', {}, cls && el('i', { class: cls }), el('span', { id }, text))));
+}
+
+// The session's counts at a minute of its clock, and the graph drawn up to it.
+function setHead(minute) {
+  if (!H || !G) return;
+  const { clock, a, marks } = H;
+  head = Math.max(0, Math.min(clock, minute));
+  const ended = head >= clock, x = G.X(head), usd = spent(head), has = priced(a), so = (n, all) => (ended ? '' : `${n} of `) + all;
+  $('replay').dataset.ended = String(ended);
+  $('reveal-rect').setAttribute('width', ended ? G.W : x + 1);   // no stretch of the path ahead of the playhead
+  $('head-line').setAttribute('x1', x); $('head-line').setAttribute('x2', x);
+  $('head-dot').setAttribute('cx', x); $('head-dot').setAttribute('cy', has ? G.Y(usd) : G.y1);
+  const range = $('playhead');
+  range.value = String(ended ? 1000 : Math.round(head / clock * 1000));
+  range.setAttribute('aria-valuetext', `${dur(head)} of ${dur(clock)}`);
+  $('readout').textContent = ended ? dur(clock) : `${dur(head)} of ${dur(clock)}`;
+  $('k-usd').textContent = has ? `${so(H.usd(usd), H.usd(a.totals.cost))} of tokens` : 'no list price for its tokens';
+  $('k-agents').textContent = `${so(marks.agents.filter((t) => t <= head).length, many(marks.agents.length, 'agent'))} started`;
+  $('k-typed').textContent = `${so(marks.typed.filter((t) => t <= head).length, many(a.humanMessages, 'message'))} typed`;
+}
+
+// Puts a session on the page, at its end; false when the log holds no reply, and the page then keeps the one it has.
+// x: the session as the folder gave it.
+function show(session, agents, name, sample, x) {
   const a = S.analyse(session, agents);
-  if (!a.main.length) { $('log-error').textContent = 'No reply of a model stands in this file. A session is a .jsonl under ~/.claude/projects.'; return false; }
-  const clock = S.workingMinutes(a, PAUSE);
-  H = { a, sample, clock, marks: meter(a, [session, ...agents]), there: undefined }; shown = name; stop();
+  if (!a.main.length) { $('log-error').textContent = 'No reply of a model stands in this session.'; return false; }
+  const clock = S.workingMinutes(a, PAUSE), met = meter(a, [session, ...agents]), at = (t) => Math.min(clock, t);
+  // The path: after each reply, in the order of the clock, the dollars of tokens so far.
+  const xs = [0], ys = [0];
+  let total = 0;
+  for (const r of met.replies.map((r) => ({ at: at(r.at), usd: r.usd })).sort((p, q) => p.at - q.at)) { total += r.usd; xs.push(r.at); ys.push(total); }
+  H = { a, sample, clock, name, x, there: x?.there, marks: { ...met, agents: met.agents.map(at), typed: met.typed.map(at) }, xs, ys };
   $('log-error').textContent = '';
-  $('log-name').textContent = name; $('log-name').dataset.sample = String(sample);
-  $('back').hidden = sample;
-  const m = $('missing');
-  m.hidden = !a.missing; m.dataset.value = String(a.missing);
-  m.textContent = a.missing ? `The tokens of ${count(a.missing)} agent${a.missing > 1 ? 's are' : ' is'} missing here, and they can be most of what was sent. This session started them, and their logs lie in another folder: the one with the session's name, beside its file, under subagents. Open the project's folder, or drop the file and that folder together.` : '';
-  draw();
-  $('playhead').max = String(Math.max(1, Math.round(clock)));
-  setHead(Infinity);
+  $('log-name').dataset.sample = String(sample);
+  stop(); head = clock; draw();
   return true;
 }
 
 function stop() { cancelAnimationFrame(playing); playing = 0; $('play').textContent = 'Play'; }
 function play() {
   if (playing) { stop(); return; }
-  const end = Number($('playhead').max), from = head >= end ? 0 : head, time = Math.min(16000, 5000 + end * 30) * (end - from) / end, t0 = performance.now();
+  const end = H.clock;
+  if (!(end > 0)) return;                                      // a log of one moment has nothing to play
+  const from = head >= end ? 0 : head, time = Math.min(12000, 4500 + end * 20) * (end - from) / end, t0 = performance.now();
   $('play').textContent = 'Pause';
-  const step = (t) => {
+  const tick = (t) => {
     const p = Math.min(1, (t - t0) / time);
     setHead(from + (end - from) * p);
-    if (p < 1) playing = requestAnimationFrame(step); else stop();
+    if (p < 1) playing = requestAnimationFrame(tick); else stop();
   };
-  playing = requestAnimationFrame(step);
+  playing = requestAnimationFrame(tick);
 }
 $('play').addEventListener('click', play);
-$('playhead').addEventListener('input', (e) => { stop(); setHead(Number(e.target.value)); });
-$('pay').addEventListener('input', () => { if (H) draw(); });
-$('r-there').addEventListener('change', (e) => { H.there = e.target.checked; draw(); });
+$('playhead').addEventListener('input', (e) => { stop(); setHead(Number(e.target.value) / 1000 * H.clock); });
+new ResizeObserver(() => { if (H) { plot(); setHead(head); } }).observe($('graph'));
+
+// Under the pointer: the minute and the dollars so far.
+$('plot').addEventListener('pointermove', (e) => {
+  if (!H || !G) return;
+  const box = $('plot').getBoundingClientRect(), px = e.clientX - box.left, t = (px - G.x0) / (G.x1 - G.x0) * G.maxT;
+  if (t < 0 || t > H.clock) { $('hover').setAttribute('visibility', 'hidden'); $('tip').hidden = true; return; }
+  const has = priced(H.a), usd = spent(t), y = has ? G.Y(usd) : G.y1, tip = $('tip');
+  $('hover').setAttribute('visibility', 'visible');
+  $('hover-line').setAttribute('x1', px); $('hover-line').setAttribute('x2', px);
+  $('hover-dot').setAttribute('cx', px); $('hover-dot').setAttribute('cy', y);
+  tip.textContent = has ? `${dur(t)} · ${H.usd(usd)}` : dur(t); tip.hidden = false;
+  tip.style.left = `${Math.min(px + 12, box.width - tip.offsetWidth - 4)}px`; tip.style.top = `${Math.max(0, y - 38)}px`;
+});
+$('plot').addEventListener('pointerleave', () => { if (H) $('hover').setAttribute('visibility', 'hidden'); $('tip').hidden = true; });
+
+// The page has one pay, #pay of the first block, and the card's #log-pay follows it and sets it. A change of either draws
+// both blocks, and the folder's figure with no file read again.
+function payMoved() {
+  if (H) draw();
+  if (sessions.length) { sessions.forEach((x, i) => { if (x.a !== undefined) judge(x, i); }); tell(); }
+}
+$('log-pay').value = $('pay').value;
+$('pay').addEventListener('input', () => { $('log-pay').value = $('pay').value; payMoved(); });
+$('log-pay').addEventListener('input', (e) => {
+  const v = Number(e.target.value);
+  if (!(v >= Number($('pay').min) && v <= Number($('pay').max))) return;   // nothing until the field holds a pay inside
+  $('pay').value = String(v); drawBill(); payMoved();
+});
+$('log-pay').addEventListener('blur', () => { $('log-pay').value = $('pay').value; });
+$('r-there').addEventListener('change', (e) => {
+  H.there = e.target.checked;
+  // Said of a folder's session, it holds for that session's row and for the sum too.
+  if (H.x) { H.x.there = H.there; judge(H.x, sessions.indexOf(H.x)); tell(); }
+  draw();
+});
+
+// "How this is counted" shows the panel under the play row and moves to it, and hides it again.
+document.querySelector('#replay a.how').addEventListener('click', (e) => {
+  e.preventDefault();
+  const how = $('how'), opens = how.hidden;
+  how.hidden = !opens; e.currentTarget.setAttribute('aria-expanded', String(opens));
+  if (opens) how.scrollIntoView({ block: 'nearest' });
+});
 
 // ---- Files ----
 
@@ -580,36 +750,168 @@ async function group(files) {
   return [...by.values()].sort((a, b) => b.size - a.size);
 }
 
-const agentsOf = (n) => (n ? `${count(n)} agent${n === 1 ? '' : 's'}` : 'no agent');
-let turn = 0;
-async function open(s) {
-  const mine = ++turn, body = document.body, mb = (n) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0);
-  body.dataset.loading = 'true'; $('log-error').textContent = ''; stop();
-  let read1 = 0, told = 0;
-  const on = (n) => { read1 += n; if (performance.now() - told > 120) { told = performance.now(); $('log-name').textContent = `Reading ${mb(read1)} of ${mb(s.size)} MB`; } };
-  try {
-    const main = await read(s.main, true, on), agents = [];
-    for (const f of s.agents) { if (mine !== turn) return; const a = await read(f, false, on); if (a.calls.length) agents.push(a); }
-    if (mine !== turn) return;
-    if (!show(main, agents, s.main.name + (agents.length ? ` with ${agentsOf(agents.length)}` : ''), false)) toError();
-  } catch (e) {
-    $('log-error').textContent = `This file could not be read: ${e.message}`; toError();
-  } finally { if (mine === turn) { delete body.dataset.loading; $('log-name').textContent = shown; } }
+const mb = (n) => (n < 1e5 ? `${Math.ceil(n / 1e3)} KB` : n < 1e7 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round(n / 1e6).toLocaleString('en-US')} MB`);
+const date = (ms) => new Date(ms).toLocaleDateString('en-CA');
+const day = (x) => date(x.main.lastModified);
+// A session's row in the select: its day, its size, its agents; once the sum has read it, its own figure (x.told).
+const rowText = (x, i) => `${i ? '' : 'Largest: '}${day(x)}, ${mb(x.size)}, ${many(x.agents.length, 'agent')}${x.told ? ` · ${x.told}` : ''}`;
+let sessions = [], sumRun = 0, stopped = false;            // the folder's sessions, largest first
+const sum = { bytes: 0, total: 0, span: '' };              // the sum's progress and the days it covers
+
+// Reads a session of the folder: its log, then its agents' logs.
+async function load(x, on) {
+  const main = await read(x.main, true, on), agents = [];
+  for (const f of x.agents) { const a = await read(f, false, on); if (a.calls.length) agents.push(a); }
+  return { main, agents };
 }
+// A browser reads a picked file as it was at the pick, and refuses it once it has changed on disk. The log of a session
+// that is still running changes, so its read can fail. Such a session is marked not read (x.err), and a new pick of the
+// folder gives the browser the files as they are then.
+const UNREAD = 'A log still being written fails this way.', AGAIN = '“Open my sessions” again reads the folder as it is then.';
+const nth = (i) => (i === 0 ? 'largest' : i === 1 ? '2nd largest' : i === 2 ? '3rd largest' : `${i + 1}th largest`);
 const toError = () => $('log-error').scrollIntoView({ block: 'center' });
+// Shows a session of the folder. auto: the page's own pick after a folder is opened, with its place by size; null: the
+// visitor's pick. Returns whether it is on the page, or null when another session was asked for meanwhile.
+async function open(x, auto) {
+  const mine = ++turn;
+  document.body.dataset.loading = 'true'; $('log-error').textContent = ''; stop();
+  let got = 0, told = 0, done = false;
+  const on = (n) => { got += n; if (performance.now() - told > 120) { told = performance.now(); $('log-name').textContent = `Reading ${mb(got)} of ${mb(x.size)}`; } };
+  try {
+    let logs = null;
+    try { logs = await load(x, on); } catch (e) {
+      if (x.a === undefined) { x.a = null; x.err = String(e?.message ?? e); judge(x, sessions.indexOf(x)); }
+      if (mine === turn) $('log-error').textContent = `The browser could not read this session. ${UNREAD} ${AGAIN}`;
+    }
+    if (logs && mine === turn) {
+      done = show(logs.main, logs.agents, `${auto === null ? 'Your session' : `Your ${nth(auto)} session`} · ${day(x)} · ${mb(x.size)}`, false, x);
+      if (x.a === undefined) { x.a = done ? H.a : null; judge(x, sessions.indexOf(x)); }   // kept for the sum, which then does not read this session again
+      if (done && !quiet) { head = 0; play(); }
+    }
+  } finally { if (mine === turn) { delete document.body.dataset.loading; $('log-name').textContent = nameLine(); } }
+  return mine === turn ? done : null;
+}
 async function take(files) {
   if (!files.length) return;
   document.body.dataset.loading = 'true';
-  const sessions = await group(files);
-  if (!sessions.length) { delete document.body.dataset.loading; $('log-error').textContent = 'There is no .jsonl with text in there. A session is a .jsonl under ~/.claude/projects.'; toError(); return; }
+  const found = await group(files);
+  if (!found.length) { delete document.body.dataset.loading; $('log-error').textContent = 'There is no session in that folder. Sessions are the .jsonl files under .claude/projects.'; toError(); return; }
+  sessions = found;
+  const mine = ++sumRun;                                     // a sum still reading the folder before this one ends here
   const pick = $('sessions');
-  $('session-pick').hidden = sessions.length < 2;
-  pick.replaceChildren(...sessions.slice(0, 200).map((s, i) => el('option', { value: i }, `${new Date(s.main.lastModified).toLocaleDateString('en-CA')}, ${s.size < 1e5 ? `${Math.ceil(s.size / 1e3)} KB` : `${(s.size / 1e6).toFixed(1)} MB`}, ${agentsOf(s.agents.length)} (${s.main.name.slice(0, 8)})`)));
-  pick.onchange = () => open(sessions[Number(pick.value)]);
+  $('pick').hidden = sessions.length < 2;
+  pick.replaceChildren(...sessions.slice(0, 200).map((x, i) => el('option', { value: i, 'data-id': x.id }, rowText(x, i))));
+  pick.onchange = () => open(sessions[Number(pick.value)], null);
+  // What the second figure covers: the days the folder's sessions were last written on.
+  const used = sessions.map((x) => x.main.lastModified);
+  sum.total = sessions.reduce((n, x) => n + x.size, 0); sum.bytes = 0; sum.span = `${date(Math.min(...used))} to ${date(Math.max(...used))}`;
+  $('all').dataset.state = 'reading'; $('sum-go').hidden = true; tell();
   $('log').scrollIntoView();
-  await open(sessions[0]);
+  // The largest session the browser reads and that holds a reply is played: else the next by size is tried.
+  let n = 0, got = false;
+  while (n < sessions.length && (got = await open(sessions[n], n)) === false) n++;
+  if (mine !== sumRun) return;                               // another folder was opened meanwhile
+  if (got) {                                                 // not so when the visitor picked a session meanwhile
+    pick.value = String(n);
+    const lost = sessions.slice(0, n).filter((x) => x.err).length;
+    if (lost) $('log-error').textContent = `${lost === 1 ? 'A larger session' : `${lost} larger sessions`} could not be read. ${UNREAD}`;
+  }
+  sumUp();                                                   // that session plays; the others are read meanwhile
+  if (got === false) {
+    if (sessions.some((x) => x.err)) $('log-error').textContent = `The browser could not read a session of that folder. ${UNREAD} ${AGAIN}`;
+    toError();
+  }
 }
-for (const id of ['log-file', 'log-folder']) $(id).addEventListener('change', (e) => { const f = [...e.target.files].map((file) => ({ file, path: file.webkitRelativePath || file.name })); e.target.value = ''; take(f); });
+
+// The way in: the click copies the folder's path, then opens the browser's folder dialog.
+const os = /Windows/.test(navigator.userAgent) ? 'win' : /Mac/.test(navigator.userAgent) ? 'mac' : 'other';
+const folderPath = os === 'win' ? '%USERPROFILE%\\.claude\\projects' : '~/.claude/projects';
+const paste = { win: 'paste it (Ctrl+V), press Enter, then confirm', mac: 'press ⌘⇧G, paste it, press Enter, then confirm', other: 'press Ctrl+L, paste it, press Enter, then confirm' }[os];
+const stays = 'Your browser will call it an upload. The files stay on your computer.';
+function wayLine(copied) {
+  $('way-line').replaceChildren(...(copied ? [el('b', {}, 'Path copied.'), ` In the dialog: ${paste}. ${stays}`]
+    : ['Plays the largest session under ', el('code', {}, folderPath), `. ${stays}`]));
+}
+wayLine(false);
+function copyPath() {
+  const t = el('textarea', { class: 'sr' });
+  t.value = folderPath; document.body.append(t); t.select();
+  let done = false;
+  try { done = document.execCommand('copy'); } catch { /* the dialog still opens */ }
+  t.remove();
+  if (!done) navigator.clipboard?.writeText(folderPath).catch(() => {});
+}
+$('open').addEventListener('click', () => { copyPath(); wayLine(true); $('folder').click(); });
+$('folder').addEventListener('change', (e) => { const f = [...e.target.files].map((file) => ({ file, path: file.webkitRelativePath || file.name })); e.target.value = ''; take(f); });
+
+// ---- The second figure: the folder's sessions together ----
+// It starts by itself once the largest session is on the page, reads the sessions largest first, and counts up as it
+// reads. A session read once keeps its analysis (x.a: undefined while unread, null with no reply of a model), so a change
+// of the pay counts again without a read; x.R is the session's result at the pay on the page.
+const counted = (R) => R !== null && R.state === 'ok' && R.saved.bill !== null;
+// A session's result at the pay on the page, and its own figure at its row of the select.
+function judge(x, i) {
+  const R = x.R = x.a ? replayOf(x.a, Number($('pay').value), x.there) : null, ok = counted(R);
+  x.told = x.err ? 'not read' : !ok ? 'not counted' : R.saved.bill < 0 ? `${cardUsd(R.saved.bill)} more with the skill` : `${R.side === 'noskill' ? 'could save' : 'saved'} ${cardUsd(R.saved.bill)}`;
+  const o = $('sessions').options[i];
+  if (o) { o.textContent = rowText(x, i); o.dataset.side = R?.side ?? ''; o.dataset.state = x.err ? 'unread' : R?.state ?? 'none'; o.dataset.bill = ok ? R.saved.bill.toFixed(2) : ''; }
+}
+// The figure and its line, from the sessions read so far.
+function tell() {
+  const could = { n: 0, bill: 0, usd: 0, time: 0, his: 0 }, did = { n: 0, bill: 0 };
+  let seen = 0, out = 0, unread = 0;
+  for (const x of sessions) {
+    if (x.a === undefined) continue;
+    seen++;
+    const R = x.R ?? null;
+    if (x.err) unread++;
+    else if (counted(R) && R.side === 'noskill') { could.n++; could.bill += R.saved.bill; could.usd += R.saved.tokensUsd; could.time += R.saved.time; could.his += R.saved.humanLoad ?? 0; }
+    else if (counted(R)) { did.n++; did.bill += R.saved.bill; }
+    else out++;
+  }
+  // The kicker names the sessions the figure is of: those that ran without the skill, or with none of those, those that
+  // ran with it.
+  const N = many(sessions.length, 'session'), figure = could.n ? could.bill : did.n ? did.bill : null, of = `${could.n || did.n} of your ${N}`;
+  $('all-kicker').textContent = figure === null ? `Your ${N} together` : figure < 0 ? `By the calculation the skill costs ${of} more:` : could.n ? `In ${of} the skill could save` : `In ${of} the skill saved`;
+  const all = $('all-hero');
+  if (figure === null) { delete all.dataset.value; all.textContent = '–'; } else put(all, figure, cardUsd(figure));
+  all.classList.toggle('none', figure === null);
+  $('all-line').textContent = (seen < sessions.length ? `Reading: ${seen} of ${N}, ${mb(sum.bytes)} of ${mb(sum.total)}. ` : '') + `Last used ${sum.span}.`
+    + (could.n ? ` They ran without the skill: tokens ${off(could.usd, cardUsd)}, the job's time ${off(could.time, dur)}, your time ${off(could.his, dur)}.` : '')
+    + (did.n && could.n ? ` ${many(did.n, 'session')} ran with it and saved ${cardUsd(did.bill)}.` : did.n ? ' They ran with the skill.' : '')
+    + (out ? ` ${many(out, 'session')} not counted: outside the jobs the page calculates, or with no list price.` : '')
+    + (unread ? ` ${many(unread, 'session')} not read: ${AGAIN}` : '');
+  $('all-p').hidden = false;
+}
+async function sumUp() {
+  const mine = ++sumRun;
+  stopped = false;
+  $('all').dataset.state = 'reading'; $('sum-go').hidden = false; $('sum-go').textContent = 'Stop';
+  // The bytes of the sessions read so far; a session the visitor opened from the select meanwhile is among them.
+  const done = () => sessions.reduce((n, x) => n + (x.a === undefined ? 0 : x.size), 0);
+  let told = 0;
+  sum.bytes = done();
+  for (const [i, x] of sessions.entries()) {
+    if (stopped) break;
+    if (x.a === undefined) {
+      let part = 0, a = null;
+      const before = done();
+      try {
+        const { main, agents } = await load(x, (n) => { part += n; if (mine !== sumRun) return; sum.bytes = before + Math.min(part, x.size); if (performance.now() - told > 200) { told = performance.now(); tell(); } });
+        a = S.analyse(main, agents);
+        if (!a.main.length) a = null;
+      } catch (e) { a = null; if (x.a === undefined) x.err = String(e?.message ?? e); }
+      if (mine !== sumRun) return;                           // another folder was opened meanwhile
+      if (x.a === undefined) x.a = a;
+    }
+    sum.bytes = done(); judge(x, i); tell();
+  }
+  const whole = sessions.every((x) => x.a !== undefined);
+  $('all').dataset.state = whole ? 'done' : 'stopped';
+  $('sum-go').hidden = whole; $('sum-go').textContent = 'Go on';
+  tell();
+}
+$('sum-go').addEventListener('click', () => { if ($('all').dataset.state === 'reading') stopped = true; else sumUp(); });
 
 async function inside(entry, path = '') {
   if (entry.isFile) return [{ path: path + entry.name, file: await new Promise((ok, no) => { entry.file(ok, no); }) }];
@@ -629,38 +931,38 @@ addEventListener('drop', async (e) => {
   if (!withFiles(e)) return;
   e.preventDefault(); over = 0; $('drop').hidden = true;
   const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean), plain = [...e.dataTransfer.files];
-  take(entries.length ? (await Promise.all(entries.map((x) => inside(x)))).flat() : plain.map((file) => ({ file, path: file.name })));
+  // The folders' reading is for a drop that holds a folder: a page opened from disk may not read through it, and reads
+  // dropped files all the same.
+  take(entries.some((x) => x.isDirectory) ? (await Promise.all(entries.map((x) => inside(x)))).flat() : plain.map((file) => ({ file, path: file.name })));
 });
 
 function sample() {
-  turn++;
   const s = S.sampleSession();
-  $('session-pick').hidden = true;
-  show(s.main, s.agents, s.name, true);
+  show(s.main, s.agents, 'A real session', true);
 }
-$('back').addEventListener('click', () => { delete document.body.dataset.loading; sample(); });
 // A command can hand sessions over: it copies site/ to a folder of its own, writes sessions.js there, which sets
 // SwarmSessions = [{ name, main, agents }] (each session through Swarm.bare()), and puts its script tag in the place of
 // the comment "sessions" in index.html. The page then opens with the first of them; with #log&agent=<n> it opens with the
 // agent at place n (from 0) of the first one's list.
 const given = [...globalThis.SwarmSessions ?? []], one = hash?.has('agent') ? given[0]?.agents?.[Number(hash.get('agent'))] : null;
 if (one) given.unshift({ name: `${given[0].name}: one of its agents, by itself`, main: one, agents: [] });
-function hand(s) { turn++; show(s.main, s.agents ?? [], s.name, false); $('back').hidden = true; }
+function hand(s) { turn++; show(s.main, s.agents ?? [], s.name, false); }
 if (given.length) {
-  $('session-pick').hidden = given.length < 2;
+  $('pick').hidden = given.length < 2;
   $('sessions').replaceChildren(...given.map((s, i) => el('option', { value: i }, s.name)));
   $('sessions').onchange = (e) => hand(given[Number(e.target.value)]);
   hand(given[0]);
   if (!location.hash) $('log').scrollIntoView();
 } else sample();
-// The first time the replay comes into view it plays once.
-if (!still && 'IntersectionObserver' in globalThis) {
+if (frame !== null && H) { $('replay').classList.add('frozen'); setHead(frame * H.clock); }
+// The first time half of the graph is in view, the sample plays once.
+if (!quiet && 'IntersectionObserver' in globalThis) {
   const seen = new IntersectionObserver((e) => {
     if (!e.some((x) => x.isIntersecting)) return;
     seen.disconnect();
     if ($('log-name').dataset.sample === 'true' && !playing) play();
   }, { threshold: 0.5 });
-  seen.observe($('replay'));
+  seen.observe($('graph'));
 }
 document.body.dataset.ready = 'true';
 })();
