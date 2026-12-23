@@ -117,7 +117,9 @@ async function start(executable, args, limit, wait) {
     '--disable-renderer-backgrounding',
     '--disable-backgrounding-occluded-windows',
     '--mute-audio',
-    ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []),
+    // As root a browser does not start with its sandbox. A runner of GitHub Actions runs the tests as another user,
+    // and whether its system gives a browser the sandbox there is not known here: the flag takes the question away.
+    ...(process.getuid?.() === 0 || process.env.GITHUB_ACTIONS === 'true' ? ['--no-sandbox'] : []),
     ...args,
     'about:blank',
   ], {
