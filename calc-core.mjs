@@ -298,7 +298,7 @@ export const PICKS = {
   awayReturns: 'steps',    // this skill's returns when away, one per held step | 'stages': one per stage, as with no skill
   wait: 60.5,              // minutes a held step or a stage waits for the human | 30: and the check-ins run on the clock
   own: 'ledger',           // the share of a state that is work done again after a compaction | 'zero' | 'j1' | 'j1W'
-  net: true,               // one act of the human billed once | false
+  net: true,               // one switch of the human billed once | false
   held5: 'kept',           // design 5 at a held step stays with design 1 or 4 off, R2's refusals go with design 5 | 'pass3': they go with design 1 or 4, R2's minutes stay
   m5Minutes: 'pass4',      // design 5's minute H1 inside design 4's read | 'pass2': taken off it
   price5: 'B',             // design 5's own cost at price B | 'A'
@@ -342,13 +342,14 @@ const REDONE_LOGS = 0.00042, C_LOGS = 47 / 6;
 export const F_LOGS = 1 - REDONE_LOGS / meanLost(Q, C_LOGS);
 // The human's check-ins count on the minutes the sessions work: `waits`, the clock's minutes in a wait for the human, are left out of the count.
 // The waits stand once in the clock after the rule (shared.mjs:131-133, the fifth pass): no session works in a wait, so no work done again lies in one.
-export function rule({ usd, clock, n, f = 0, I, returns, G, own = 0, link = 1, bill = 'larger', waits = 0 }) {
+export function rule({ usd, clock, n, f = 0, I, returns, G, own = 0, link = 1, bill = 'sum', waits = 0 }) {
   const u1 = usd * (1 - own);                          // the first pass: n is counted on it, so the check-ins are counted on it too
   const k1 = returns ?? Math.max(1, (clock - waits) * (1 - own) / I);   // check-ins of the first pass, the job's end being one
   const c = n / k1, right = f + (1 - f) * Q ** c, lost = 1 - right;
   const rho = link * (1 - f) * meanLost(Q, c);         // share of the work since the last check-in that rests on a lost part
-  // a loss billed once: the larger share stands. bill 'rule': the check-ins end the state's own loss too, the rule's share stands alone
-  const again = bill === 'rule' ? rho : Math.max(own, rho), factor = 1 / (1 - again), k = k1 * factor;
+  // the state's own loss stands as the ledger counted it, and the rule's share of the job is added to it: usd / (1 - rho). `again` is the share of the
+  // job that is the two together. bill 'rule': the check-ins end the state's own loss too, the rule's share stands alone
+  const again = bill === 'rule' ? rho : 1 - (1 - own) * (1 - rho), factor = 1 / (1 - again), k = k1 * factor;
   const sw = returns || I >= SITTING_GAP ? GUESS.SWITCH : GUESS.SWITCH / perSitting;
   const look = k * (sw + A_MIN), fix = lost * G * (k + 1) / 2, work = (clock - waits) * (1 - own) * factor + waits;
   return { k1, k, c, right, lost, rho, own, again, factor, usd: u1 * factor, work, clock: work + fix, look, fix, sw };
@@ -553,7 +554,7 @@ function gaveOf(M, id) {
   return Math.max(A_MIN, v);
 }
 
-// The rule on a column's sums, and one act of the human billed once (shared.mjs:193-222). `gave`, `f`, `returns` and `shared` are a column's
+// The rule on a column's sums, and one switch of the human billed once (shared.mjs:193-222). `gave`, `f`, `returns` and `shared` are a column's
 // own values where it sets them.
 function finish(L, there, d, M, o, pay) {
   const G = L.gave ?? gaveOf(M, d[1] ? 'skill' : 'noskill');     // what the human gave: this skill's while the job is cut, no skill's with one session
@@ -566,10 +567,10 @@ function finish(L, there, d, M, o, pay) {
   const n = !d[1] ? L.n : o.chain ? L.kmain + L.nPiece : L.n + (o.nAgents ? 0 : L.kmain);
   const onWork = there && !o.onClock && !o.wait30;
   const handed = { usd: L.usd, clock: clockIn, waits: onWork ? L.waits : 0, own };   // what the rule is handed, and `refuse` reads of it
-  const r = rule({ ...handed, n, f, I: o.interval, returns, G, bill: o.readB && !d[1] ? 'rule' : 'larger' });
-  // one act of the human billed once (checkin.md:254-259): the typing again after a compaction (ledger-3's H1, H3) and the rule's correcting: the larger stands;
-  // a held step read at a check-in, and a command typed at a return, share that check-in's switch
-  const fix = o.noNet ? r.fix : Math.max(r.fix, L.m3his) - L.m3his;
+  const r = rule({ ...handed, n, f, I: o.interval, returns, G, bill: o.readB && !d[1] ? 'rule' : 'sum' });
+  // the rule's correcting is added to the typing again after a compaction (ledger-3's H1, H3, in `his`).
+  // One act of the human billed once: a held step read at a check-in, and a command typed at a return, share that check-in's switch
+  const fix = r.fix;
   const acts = L.shared ?? ((there && d[4] ? L.steps : 0) + (!there && !d[2] ? L.stages : 0));
   const sharedSwitch = o.noNet ? 0 : Math.min(r.k, acts) * r.sw;
   // with the human there the human's minutes are at most the job's clock

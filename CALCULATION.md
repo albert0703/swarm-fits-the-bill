@@ -17,11 +17,11 @@ The equation in USD: your pay 40 USD an hour, a token 0.690 USD per million.
 
 2. A job of 5M tokens of work, with you there, under four setups
                          No skill   Light skill   Heavy skill   This skill
-   Tokens, USD             372.14        372.14        339.82       209.81
-   The job takes           31.2 h        29.6 h         5.5 h        8.1 h
-   Your time              704 min       611 min       183 min      245 min
-   Your time, USD          469.52        407.56        121.94       163.07
-   The bill, USD           841.66        779.69        461.76       372.88
+   Tokens, USD             398.65        384.94        341.66       212.14
+   The job takes           32.9 h        30.4 h         5.5 h        8.1 h
+   Your time              832 min       713 min       185 min      249 min
+   Your time, USD          554.94        475.16        123.62       165.90
+   The bill, USD           953.59        860.09        465.28       378.04
    Right at a check-in     87.00%        93.50%        99.00%       98.00%
    The USD here stand at the ledger's own prices; --price and --switch move parts 1 and 3.
 
@@ -148,9 +148,9 @@ Switch a design of this skill off and run it again: `--off` takes its number or 
 node calculate.mjs --pay 40 --off 5
 ```
 
-- **Against no skill:** at the four jobs the ledger is counted at (1M and 5M of work with you there, 5M and 16M with you away), no skill takes more USD of tokens and more of your time than this skill, so no pay turns their order there. At 5M with you there and 40 USD an hour the bills are 841.66 and 372.88 USD, of which your time is 469.52 and 163.07.
-- **A small job:** at 40 USD an hour with you there, no skill has the lower bill at 0.2M and 0.25M of work, and with you away at none of the sizes that `node calculate.mjs --by work --away` prints.
-- **Design 5, the plan files:** with it off, at 5M with you there, this skill's bill goes from 372.88 to 493.06 USD, and its share right at a check-in from 98.00% to 51.28%. That is under no skill's 87.00%: no skill's job is slower, so it gets more of your looks per compaction.
+- **Against no skill:** at the four jobs the ledger is counted at (1M and 5M of work with you there, 5M and 16M with you away), no skill takes more USD of tokens and more of your time than this skill, so no pay turns their order there. At 5M with you there and 40 USD an hour the bills are 953.59 and 378.04 USD, of which your time is 554.94 and 165.90.
+- **A small job:** at 40 USD an hour with you there, no skill has the lower bill at 0.2M of work, and with you away at none of the sizes that `node calculate.mjs --by work --away` prints.
+- **Design 5, the plan files:** with it off, at 5M with you there, this skill's bill goes from 378.04 to 535.59 USD, and its share right at a check-in from 98.00% to 51.28%. That is under no skill's 87.00%: no skill's job is slower, so it gets more of your looks per compaction.
 - **Against a light or a heavy skill:** their columns are guesses, so an order that rests on them is a guess.
 - **Your pay:** `node calculate.mjs --by pay` prints the bills from 30 to 100 USD an hour.
 
