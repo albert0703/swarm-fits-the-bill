@@ -13,7 +13,6 @@ const HELP = `node site/tests/shoot.mjs [options]
   --scheme <list>    light, dark or both (default: light,dark)
   --selector <css>   one element instead of the whole page
   --window           the first window of the page instead of the whole page
-  --log <path>       a log for #folder, may be given several times
   --eval <js>        run in the page before the shot
   --wait <ms>        wait before the shot (default: 300)`;
 
@@ -25,7 +24,6 @@ const { values } = parseArgs({
     scheme: { type: 'string', default: 'light,dark' },
     selector: { type: 'string' },
     window: { type: 'boolean', default: false },
-    log: { type: 'string', multiple: true, default: [] },
     eval: { type: 'string' },
     wait: { type: 'string', default: '300' },
     help: { type: 'boolean', default: false },
@@ -58,11 +56,6 @@ try {
       await browser.open(url);
       await browser.waitFor('document.body.dataset.ready === "true"', { timeout: 10_000 })
         .catch(() => console.log('body[data-ready] did not appear in 10 s; the shot shows the page as it is'));
-      if (values.log.length) {
-        await browser.evaluate('document.querySelector("#folder").removeAttribute("webkitdirectory")'); await browser.setFiles('#folder', values.log);
-        await sleep(100);
-        await browser.waitFor('!document.body.hasAttribute("data-loading")', { timeout: 120_000 });
-      }
       if (values.eval) await browser.evaluate(values.eval);
       await sleep(Number(values.wait));
       const path = join(resolve(values.out), `page-${width}-${scheme}.png`);
