@@ -24,7 +24,7 @@ try {
   // takes a size set on them before off again.
   await styled([
     ['html', { scrollbarWidth: 'none' }],
-    ['.top nav, .top button, .skip, #links, #loss, #bill details, .copyrow, #log, footer', { display: 'none' }],
+    ['.top nav, .top button, .skip, #links, #loss, #bill details, .copyrow, #log', { display: 'none' }],
     ['.top', { width: 'auto', margin: '0', padding: '18px 40px 0' }],
     ['#bill', { padding: '0' }],
     ['#bill .wrap', { width: 'auto', padding: '16px 40px 0' }],

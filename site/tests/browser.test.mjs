@@ -1,17 +1,19 @@
-// The bars of the page's spec that need a browser: P1 (the calculation), P2 (the replay of a log), P3 (the log
-// stays), P6 (opened from a folder) and P7 (the keyboard). They drive an installed Edge, Chrome
+// The bars of the page's spec that need a browser: P1 (the calculation), P2 (the replay of a handed session), P3 (handed
+// sessions stay), P6 (opened from a folder) and P7 (the keyboard). They drive an installed Edge, Chrome
 // or Chromium (cdp.mjs) and are skipped, with a line that says so, when none is found.
 //   SITE_LOGS  paths of main logs of real sessions for P2, separated by `;`
 //   SITE_DIR   a folder to test in place of site/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { PRICES } from '../src/replay-core.mjs';          // the price table only: the counting below is this file's own
+import { PRICES, bare } from '../src/replay-core.mjs';    // the price table and bare(): the counting below is this file's own
 import { bills } from '../../calc-core.mjs';              // the function the bill prints
+import { createReader } from '../../log-core.mjs';        // for sessions.js, as the command reads the logs
 import { findBrowser, launch, sleep } from './cdp.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -175,52 +177,62 @@ function countLogs(paths) {
   return s;
 }
 
-// ---- loading a log ----
+// ---- handing a session to the page ----
 
-// Records the times of the frames, and when body[data-loading] is gone again, from before the files are chosen.
-const WATCH_LOAD = `new Promise((started) => {
-  const L = window.__load = { start: null, end: null, seen: false, frames: [] };
-  document.querySelector('#folder').addEventListener('change', () => { L.start ??= performance.now(); }, { capture: true });
-  new MutationObserver(() => {
-    L.seen = true;
-    L.end = document.body.hasAttribute('data-loading') ? null : performance.now();
-  }).observe(document.body, { attributes: true, attributeFilter: ['data-loading'] });
+/** A session as sessions.js holds it: its logs through the reader and bare(), as the command does. The main log first. */
+async function handed([main, ...rest], name) {
+  const read = async (path, targets) => {
+    const reader = createReader({ targets });
+    for await (const line of createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity })) if (line) reader.push(line);
+    return bare(reader.done());
+  };
+  const agents = [];
+  for (const path of rest) { const agent = await read(path, false); if (agent.calls.length) agents.push(agent); }
+  return { name, main: await read(main, true), agents };
+}
+
+/** A copy of the page's folder whose index.html loads a sessions.js that sets SwarmSessions. */
+function pageWith(t, sessions) {
+  const folder = mkdtempSync(join(tmpdir(), 'site-test-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  cpSync(SITE, folder, { recursive: true, filter: (path) => path !== join(SITE, 'tests') });
+  const index = readFileSync(join(folder, 'index.html'), 'utf8');
+  assert.equal(index.split('<!-- sessions -->').length, 2, 'index.html holds the comment "sessions" once');
+  writeFileSync(join(folder, 'index.html'), index.replace('<!-- sessions -->', '<script src="sessions.js"></script>'));
+  writeFileSync(join(folder, 'sessions.js'), `SwarmSessions = ${JSON.stringify(sessions)};\n`);
+  return { folder, url: pathToFileURL(join(folder, 'index.html')).href };
+}
+
+// Records the times of the frames, and when the page has counted the sessions, from before the page's own scripts run.
+const WATCH_COUNT = `(() => {
+  const L = window.__count = { end: null, frames: [] };
   const tick = () => {
     L.frames.push(performance.now());
-    if (L.frames.length === 2) started(true);
+    if (L.end === null && document.querySelector('#all')?.dataset.state === 'done') L.end = performance.now();
     if (L.end === null || performance.now() < L.end + 2500) requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
-})`;
+})()`;
 
-/**
- * Gives the files to #folder and waits for the page to have read the largest of their sessions. A driver cannot pick a
- * folder, so the attribute that makes the input a folder's is taken off first; an agent's log is then matched to its
- * session by the sessionId it holds.
- */
-async function load(browser, paths) {
-  await browser.evaluate(WATCH_LOAD);
-  await browser.evaluate('document.querySelector("#folder").removeAttribute("webkitdirectory")');
-  await browser.setFiles('#folder', paths);
-  const why = async () => `#log-error: "${await browser.evaluate('document.querySelector("#log-error")?.textContent ?? ""')}"; console: ${browser.errors.join(' | ') || 'no error'}`;
-  await browser.waitFor('window.__load.seen', { timeout: 60_000 })
-    .catch(async () => assert.fail(`body never had data-loading after the files were chosen; ${await why()}`));
-  await browser.waitFor('window.__load.end !== null', { timeout: 300_000, interval: 100 })
-    .catch(async () => assert.fail(`body still has data-loading; ${await why()}`));
+/** Waits for the page to have counted the sessions handed to it. */
+async function whenCounted(browser) {
+  const why = async () => `#all: "${await browser.evaluate('document.querySelector("#all")?.dataset.state ?? ""')}"; #log-error: "${await browser.evaluate('document.querySelector("#log-error")?.textContent ?? ""')}"; console: ${browser.errors.join(' | ') || 'no error'}`;
+  await browser.waitFor('document.querySelector("#all")?.dataset.state === "done"', { timeout: 300_000, interval: 100 })
+    .catch(async () => assert.fail(`the sessions are not counted; ${await why()}`));
 }
 
-/** The longest time between two frames while the page read, and in the 2 s after. */
+/** The longest time between two frames while the page counted, and in the 2 s after. */
 async function frameGaps(browser) {
   await sleep(2600);
   return browser.evaluate(`(() => {
-    const { start, end, frames } = window.__load;
+    const { end, frames } = window.__count;
     let during = 0, after = 0;
     for (let i = 1; i < frames.length; i++) {
       const from = frames[i - 1], to = frames[i], gap = to - from;
-      if (to > start && from < end) during = Math.max(during, gap);
-      else if (from >= end && from < end + 2000) after = Math.max(after, gap);
+      if (from < end) during = Math.max(during, gap);
+      else if (from < end + 2000) after = Math.max(after, gap);
     }
-    return { during: Math.round(during), after: Math.round(after), took: Math.round(end - start) };
+    return { during: Math.round(during), after: Math.round(after), took: Math.round(end) };
   })()`);
 }
 
@@ -237,19 +249,21 @@ function compareTotals(shown, expected) {
 const textOf = (browser, selector) => browser.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? ''`);
 
 /**
- * Loads the files, then checks the totals. The gaps between frames are printed, and checked when SITE_LOGS is set: they are a
- * measure of a quiet PC, and a machine that runs other tests beside this one breaks them with a page that is right.
+ * Opens the page with the session handed to it, then checks the totals. The gaps between frames are printed, and checked
+ * when SITE_LOGS is set: they are a measure of a quiet PC, and a machine that runs other tests beside this one breaks them
+ * with a page that is right.
  */
-async function replayOf(label, paths, expected) {
+async function replayOf(t, label, paths, expected) {
+  const { url } = pageWith(t, [await handed(paths, 'Your largest session')]);
   await onPage(async (browser) => {
-    await load(browser, paths);
+    await whenCounted(browser);
     const gaps = await frameGaps(browser);
-    console.log(`P2 ${label}: ${paths.length} files read in ${gaps.took} ms; longest frame gap ${gaps.during} ms while reading, ${gaps.after} ms in the 2 s after`);
+    console.log(`P2 ${label}: ${paths.length} logs on the page and counted ${gaps.took} ms after it opens; longest frame gap ${gaps.during} ms until then, ${gaps.after} ms in the 2 s after`);
     await eventually(async () => compareTotals(await readTotals(browser), expected));
     if (!REAL_LOGS.length) return;
-    assert.ok(gaps.during <= 1000, `a gap of ${gaps.during} ms between two frames while the log was read (at most 1000)`);
-    assert.ok(gaps.after <= 100, `a gap of ${gaps.after} ms between two frames after the log was read (at most 100)`);
-  }, { limit: 600_000 });
+    assert.ok(gaps.during <= 1000, `a gap of ${gaps.during} ms between two frames while the session was counted (at most 1000)`);
+    assert.ok(gaps.after <= 100, `a gap of ${gaps.after} ms between two frames after the session was counted (at most 100)`);
+  }, { url, before: WATCH_COUNT, limit: 600_000 });
 }
 
 // ---- P1 ----
@@ -349,9 +363,9 @@ test('P2: the replay of a log: totals, missing agents, a compaction and frame ga
     const counted = countLogs(paths);
     assert.ok(Math.abs(counted.cost - byHand.cost) < 1e-12, `the count of this file gives ${counted.cost}, by hand ${byHand.cost}`);
     assert.deepEqual({ ...counted, cost: 0 }, { ...byHand, cost: 0 }, 'the count of this file against the numbers by hand');
-    await replayOf('small session', paths, byHand);
+    await replayOf(t, 'small session', paths, byHand);
+    const { url } = pageWith(t, [await handed(paths, 'Your largest session')]);
     await onPage(async (browser) => {
-      await load(browser, paths);
       await eventually(async () => {
         const says = await textOf(browser, '#r-how-text');
         return says.includes('was given the log') ? [`with both agents' logs given, #r-how-text reads "${says}"`] : [];
@@ -376,25 +390,25 @@ test('P2: the replay of a log: totals, missing agents, a compaction and frame ga
         const says = await textOf(browser, '#log-name');
         return says.endsWith(' · 8 replies · 2 agents') ? [] : [`#log-name reads "${says}"`];
       });
-    });
+    }, { url });
   });
 
   await t.test('the main log alone says that its agents\' logs are missing', async (t) => {
     const [main] = smallSession(t);
+    const { url } = pageWith(t, [await handed([main], 'Your largest session')]);
     await onPage(async (browser) => {
-      await load(browser, [main]);
       await eventually(async () => {
         const says = await textOf(browser, '#r-how-text');
         return says.includes('was given the log of none of the agents started') ? [] : [`#r-how-text reads "${says}"`];
       });
-    });
+    }, { url });
   });
 
   for (const [i, main] of REAL_LOGS.entries()) {
-    await t.test(`real session ${i + 1} of ${REAL_LOGS.length}`, async () => {
+    await t.test(`real session ${i + 1} of ${REAL_LOGS.length}`, async (t) => {
       assert.ok(existsSync(main), 'SITE_LOGS names a file that is not there');
       const paths = withAgentLogs(main);
-      await replayOf(`${basename(main).slice(0, 8)} (${paths.length - 1} agents' logs)`, paths, countLogs(paths));
+      await replayOf(t, `${basename(main).slice(0, 8)} (${paths.length - 1} agents' logs)`, paths, countLogs(paths));
     });
   }
   if (!REAL_LOGS.length) {
@@ -408,13 +422,13 @@ test('P2: the replay of a log: totals, missing agents, a compaction and frame ga
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
 
-async function serve(t) {
+async function serve(t, folder) {
   const hits = [];
   const server = createServer((request, response) => {
     hits.push(`${request.method} ${request.url}`);
-    let path = resolve(SITE, '.' + decodeURIComponent(new URL(request.url, 'http://local').pathname));
-    if (path === SITE) path = join(SITE, 'index.html');
-    if (!path.startsWith(SITE + sep) || !existsSync(path)) { response.writeHead(404).end(); return; }
+    let path = resolve(folder, '.' + decodeURIComponent(new URL(request.url, 'http://local').pathname));
+    if (path === folder) path = join(folder, 'index.html');
+    if (!path.startsWith(folder + sep) || !existsSync(path)) { response.writeHead(404).end(); return; }
     try {
       const body = readFileSync(path);
       response.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream' }).end(body);
@@ -425,12 +439,15 @@ async function serve(t) {
   return { url: `http://127.0.0.1:${server.address().port}/index.html`, hits };
 }
 
-test('P3: the log stays in the browser: no request from the choice of the file, or its drop, to the end of its replay', { skip: SKIP, timeout: 300_000 }, async (t) => {
-  const { url, hits } = await serve(t);
+test('P3: handed sessions stay in the browser: the page asks for its own files, then sends no request from the count to the end of each replay', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const paths = smallSession(t);
-  const files = paths.map((path) => [basename(path), readFileSync(path, 'utf8')]);
+  const { folder } = pageWith(t, [await handed(paths, 'Your largest session'), await handed([paths[0]], 'Your session')]);
+  const { url, hits } = await serve(t, folder);
   await onPage(async (browser) => {
+    await whenCounted(browser);
     await sleep(500);                                        // what the page loads by itself is over
+    const elsewhere = browser.requests.filter((request) => !/^(blob|data):/.test(request.url) && !request.url.startsWith(new URL(url).origin));
+    assert.deepEqual(elsewhere.map((request) => `${request.method} ${request.url.slice(0, 200)}`), [], 'requests to another place');
     const mark = { requests: browser.requests.length, hits: hits.length };
     const toTheEnd = async () => {                           // the replay from its first reply to its last
       await browser.evaluate(`(() => {
@@ -443,21 +460,19 @@ test('P3: the log stays in the browser: no request from the choice of the file, 
       })()`);
       await browser.waitFor('document.querySelector(\'#replay[data-ended="true"]\') !== null', { timeout: 60_000 });
     };
-    await load(browser, paths);
     await toTheEnd();
-    await browser.evaluate(`(() => {                         // then the same files are dropped
-      document.querySelector('#log-name').textContent = '';
-      const drop = new DataTransfer();
-      for (const [name, text] of ${JSON.stringify(files)}) drop.items.add(new File([text], name));
-      dispatchEvent(new DragEvent('drop', { dataTransfer: drop, bubbles: true, cancelable: true }));
+    await browser.evaluate(`(() => {                         // then the second session is picked
+      const select = document.querySelector('#sessions');
+      select.value = '1';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
-    await browser.waitFor('!document.body.hasAttribute("data-loading") && document.querySelector("#log-name").textContent.endsWith(" · 2 agents")', { timeout: 60_000 })
-      .catch(() => assert.fail('the dropped log was not played'));
+    await browser.waitFor('document.querySelector("#log-name").textContent.startsWith("Your session · ")', { timeout: 60_000 })
+      .catch(() => assert.fail('the second session was not played'));
     await toTheEnd();
     await sleep(1000);                                       // for a request sent late
     const left = browser.requests.slice(mark.requests).filter((request) => !/^(blob|data):/.test(request.url));
-    assert.deepEqual(left.map((request) => `${request.method} ${request.url.slice(0, 200)}`), [], 'requests after the log was chosen');
-    assert.deepEqual(hits.slice(mark.hits), [], 'what the server got after the log was chosen');
+    assert.deepEqual(left.map((request) => `${request.method} ${request.url.slice(0, 200)}`), [], 'requests after the sessions were counted');
+    assert.deepEqual(hits.slice(mark.hits), [], 'what the server got after the sessions were counted');
     assert.deepEqual(browser.popups, [], 'windows the page opened');
   }, { url });
 });
@@ -495,9 +510,9 @@ async function moveByKeys(browser, selector) {
 const dataValue = (browser, selector) => browser.evaluate(`document.querySelector(${JSON.stringify(selector)})?.getAttribute('data-value') ?? null`);
 
 test('P7: Tab, the arrows and Space reach and change pay, the size of the job, Play and the playhead', { skip: SKIP, timeout: 300_000 }, async (t) => {
-  const paths = smallSession(t);
+  const { url } = pageWith(t, [await handed(smallSession(t), 'Your largest session')]);
   await onPage(async (browser) => {
-    await load(browser, paths);
+    await whenCounted(browser);
     await browser.waitFor('document.querySelector("#play").textContent === "Play"', { timeout: 60_000 });   // a given session plays by itself
     await sleep(300);
     await browser.evaluate('document.activeElement?.blur(); scrollTo(0, 0)');
@@ -531,5 +546,5 @@ test('P7: Tab, the arrows and Space reach and change pay, the size of the job, P
     await browser.press('Space');
     await eventually(async () => (await button() === 'Play' ? [] : ['Space on #play does not stop the replay']));
     await moveByKeys(browser, '#playhead');
-  });
+  }, { url });
 });
