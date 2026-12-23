@@ -936,7 +936,7 @@ function header() {
   });
   top.replaceChildren(
     el('a', { class: 'name', href: '#top' }, 'swarm-fits-the-bill', el('small', {}, 'a Claude Code plugin')),
-    el('nav', { 'aria-label': 'Parts of the page' }, LINKS.map(([href, text]) => el('a', { href }, text)), el('a', { href: REPO }, 'GitHub')),
+    el('nav', { 'aria-label': 'Parts of the page' }, LINKS.map(([href, text]) => el('a', { href }, text)), el('a', { href: REPO }, '★ Star on GitHub')),
     theme,
   );
 }
