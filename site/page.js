@@ -805,7 +805,7 @@ async function take(files) {
   // What the second figure covers: the days the folder's sessions were last written on.
   const used = sessions.map((x) => x.main.lastModified);
   sum.total = sessions.reduce((n, x) => n + x.size, 0); sum.bytes = 0; sum.span = `${date(Math.min(...used))} to ${date(Math.max(...used))}`;
-  $('all').dataset.state = 'reading'; $('sum-go').hidden = true; tell();
+  $('all').dataset.state = 'reading'; $('all').hidden = false; $('sum-go').hidden = true; tell();
   $('log').scrollIntoView();
   // The largest session the browser reads and that holds a reply is played: else the next by size is tried.
   let n = 0, got = false;

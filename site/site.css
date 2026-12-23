@@ -102,7 +102,7 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 24px; border-radius
 .key i.tear { width: 3px; background: var(--new); border-radius: 0; }
 
 section { padding: clamp(64px, 9vw, 124px) 0 0; }
-footer { margin-top: clamp(72px, 10vw, 130px); padding: 34px 0 60px; border-top: 1px solid var(--rule); font-size: 15px; color: var(--ink-2); }
+main { padding-bottom: 60px; }
 
 @media (max-width: 1040px) { .top .name small { display: none; } }
 @media (max-width: 860px) {
