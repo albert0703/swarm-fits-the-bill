@@ -631,11 +631,24 @@ function setHead(minute) {
   $('k-typed').textContent = `${so(marks.typed.filter((t) => t <= head).length, many(a.humanMessages, 'message'))} typed`;
 }
 
-// Puts a session on the page, at its end; false when the log holds no reply, and the page then keeps the one it has.
-// x: the handed session; none for the sample.
-function show(session, agents, name, sample, x) {
+// A session's analysis, or null with no reply of a model. It throws where the page cannot count the session, since its
+// numbers do not fit together: a step of the count fails, or a time or a figure of it is no number. A session is put on
+// the page or counted only after this.
+function analysed(session, agents, there) {
   const a = S.analyse(session, agents);
-  if (!a.main.length) { $('log-error').textContent = 'No reply of a model stands in this session.'; return false; }
+  if (!a.main.length) return null;
+  const R = replayOf(a, Number($('pay').value), there);
+  const figures = [...a.times, a.totals.sent, a.totals.fresh, a.totals.output, a.totals.cost, a.raw.cacheWrite, a.raw.cacheRead, ...Object.values(R.saved ?? {}).filter((v) => v !== null)];
+  if (!figures.every(Number.isFinite)) throw new RangeError('a figure of this session is no number');
+  return a;
+}
+
+// Puts a session on the page, at its end; false when the log holds no reply or the page cannot count it, and the page
+// then keeps the one it has. x: the handed session; none for the sample.
+function show(session, agents, name, sample, x) {
+  let a;
+  try { a = analysed(session, agents, x?.there); } catch (e) { console.warn(e); $('log-error').textContent = 'This session cannot be counted.'; return false; }
+  if (!a) { $('log-error').textContent = 'No reply of a model stands in this session.'; return false; }
   const clock = S.workingMinutes(a, PAUSE), met = meter(a, [session, ...agents]), at = (t) => Math.min(clock, t);
   // The path: after each reply, in the order of the clock, the dollars of tokens so far.
   const xs = [0], ys = [0];
@@ -773,8 +786,8 @@ async function countAll() {
   for (const x of sessions) {
     if (performance.now() - since > 30) { tell(); await new Promise((go) => { setTimeout(go); }); since = performance.now(); }
     if (x.a === undefined) {                                 // not so for the session on the page
-      // A session the page cannot analyse is not counted, and the others still are.
-      try { const a = S.analyse(x.main, x.agents); x.a = a.main.length ? a : null; } catch (e) { console.warn(e); x.a = null; }
+      // A session the page cannot count has no figure, as one with no reply, and the others are still counted.
+      try { x.a = analysed(x.main, x.agents, x.there); } catch (e) { console.warn(e); x.a = null; }
     }
     judge(x);
   }
@@ -786,7 +799,7 @@ function sample() {
   const s = S.sampleSession();
   show(s.main, s.agents, 'A real session', true);
 }
-// Puts a handed session on the page and plays it from its start; false when it holds no reply of a model.
+// Puts a handed session on the page and plays it from its start; false when show() does not take it.
 function open(x) {
   if (!show(x.main, x.agents, x.name, false, x)) return false;
   if (x.a === undefined) x.a = H.a;                          // kept for the count, which does not analyse it again
@@ -802,7 +815,7 @@ if (choices.length) {
   $('pick').hidden = choices.length < 2;
   $('sessions').replaceChildren(...choices.map((x, i) => (x.option = el('option', { value: i, 'data-id': i }, rowText(x)))));
   $('sessions').onchange = (e) => open(choices[Number(e.target.value)]);
-  // The first that holds a reply opens. With none, the page shows its sample beside the sentence on the last one tried.
+  // The first that show() takes opens. With none, the page shows its sample beside the sentence on the last one tried.
   const first = choices.findIndex((x) => open(x));
   if (first < 0) { const why = $('log-error').textContent; sample(); $('log-error').textContent = why; }
   else $('sessions').value = String(first);
