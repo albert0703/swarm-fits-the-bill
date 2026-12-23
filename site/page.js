@@ -733,17 +733,22 @@ function judge(x) {
   const o = x.option;
   if (o) { o.textContent = rowText(x); o.dataset.side = R?.side ?? ''; o.dataset.state = R?.state ?? 'none'; o.dataset.bill = ok ? R.saved.bill.toFixed(2) : ''; }
 }
+// Why a session has no figure, by the state of its result: 'small' and 'large' for one outside the jobs the calculation
+// takes, under them or with no work to count, and over them; 'price'; null for another reason.
+const cause = (R) => (R?.state === 'outside' ? (R.work > S.RANGE[1] ? 'large' : 'small') : R?.state === 'unpriced' ? 'price' : null);
+// The sentence of each cause, for one session and for more.
+const UNTOLD = { small: ['is too small to count', 'are too small to count'], large: ['is too large to count', 'are too large to count'], price: ['has no list price', 'have no list price'] };
 // The figure and its line, from the sessions counted so far.
 function tell() {
-  const could = { n: 0, bill: 0, usd: 0, time: 0, his: 0 }, did = { n: 0, bill: 0 };
-  let seen = 0, out = 0;
+  const could = { n: 0, bill: 0, usd: 0, time: 0, his: 0 }, did = { n: 0, bill: 0 }, out = { small: 0, large: 0, price: 0 };
+  let seen = 0;
   for (const x of sessions) {
     if (x.a === undefined) continue;
     seen++;
     const R = x.R ?? null;
     if (counted(R) && R.side === 'noskill') { could.n++; could.bill += R.saved.bill; could.usd += R.saved.tokensUsd; could.time += R.saved.time; could.his += R.saved.humanLoad ?? 0; }
     else if (counted(R)) { did.n++; did.bill += R.saved.bill; }
-    else out++;
+    else if (cause(R)) out[cause(R)]++;
   }
   // The kicker names the sessions the figure is of: those that ran without the skill, or with none of those, those that
   // ran with it.
@@ -758,7 +763,7 @@ function tell() {
     days.length ? `Last used ${days[0]} to ${days.at(-1)}.` : '',
     could.n ? `They ran without the skill: tokens ${off(could.usd, cardUsd)}, the job's time ${off(could.time, dur)}, your time ${off(could.his, dur)}.` : '',
     did.n && could.n ? `${many(did.n, 'session')} ran with it and saved ${cardUsd(did.bill)}.` : did.n ? 'They ran with the skill.' : '',
-    out ? `${many(out, 'session')} not counted: outside the jobs the page calculates, or with no list price.` : '',
+    ...Object.entries(out).filter(([, n]) => n).map(([why, n]) => `${many(n, 'session')} ${UNTOLD[why][n === 1 ? 0 : 1]}.`),
   ].filter(Boolean).join(' ');
   $('all-p').hidden = false;
 }
