@@ -931,7 +931,9 @@ addEventListener('drop', async (e) => {
   if (!withFiles(e)) return;
   e.preventDefault(); over = 0; $('drop').hidden = true;
   const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean), plain = [...e.dataTransfer.files];
-  take(entries.length ? (await Promise.all(entries.map((x) => inside(x)))).flat() : plain.map((file) => ({ file, path: file.name })));
+  // The folders' reading is for a drop that holds a folder: a page opened from disk may not read through it, and reads
+  // dropped files all the same.
+  take(entries.some((x) => x.isDirectory) ? (await Promise.all(entries.map((x) => inside(x)))).flat() : plain.map((file) => ({ file, path: file.name })));
 });
 
 function sample() {
