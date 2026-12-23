@@ -7,7 +7,7 @@
 //   SITE_DIR   the folder of the page, else site/. calc-core.mjs is the one in that folder's parent.
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -68,6 +68,15 @@ async function openPage() {
     assert.fail(neverReady);
   });
   return browser;
+}
+
+/** The page at an address of its own, a hash or a copy of its folder. */
+async function openAt(browser, url) {
+  await browser.open('about:blank');
+  browser.errors.length = 0;
+  await browser.open(url);
+  await browser.waitFor('document.body?.dataset.ready === "true"', { timeout: 20_000 })
+    .catch(() => assert.fail(`no body[data-ready="true"] 20 s after ${url} was opened; console: ${browser.errors.join(' | ') || 'no error'}`));
 }
 
 const inPage = (browser, run, ...args) => browser.evaluate(`(${run})(...${JSON.stringify(args)})`);
@@ -178,7 +187,7 @@ async function wrongStates(browser, rows) {
 /** The twenty cells of #slip by their selectors. */
 const CELLS = SETUPS.flatMap((setup) => FIELDS.map((field) => `#slip [data-setup="${setup}"][data-field="${field}"]`));
 /** What a dropped log's figures are read from. */
-const SIDES = ['#r-saved .count[data-saved]', 'details#r-log #r-bill [data-side]'];
+const SIDES = ['#hero', '#rows [data-row]', 'details#r-log #r-bill [data-side]'];
 
 const rowsAt = async (job = {}) => (await exported('bills'))({ work: 5, there: true, pay: 40, ...job }).setups;
 
@@ -206,8 +215,8 @@ function numberIn(text) {
  * context drops, written as Claude Code writes one, and the same session in the form replay-core reads. `calls` agent
  * calls of the type `type` stand on the first reply.
  */
-function madeLog(t, { contexts, output = 500, model = 'claude-opus-5-6', type = null, calls = 0, pause = 0 }) {
-  const name = '99999999-8888-7777-6666-555555555555';
+function madeLog(t, { contexts, output = 500, model = 'claude-opus-5-6', type = null, calls = 0, pause = 0, id = '99999999-8888-7777-6666-555555555555', used = null }) {
+  const name = id;
   const folder = mkdtempSync(join(tmpdir(), 'site-spec-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const start = Date.parse('2026-02-03T08:00:00Z');
@@ -240,6 +249,7 @@ function madeLog(t, { contexts, output = 500, model = 'claude-opus-5-6', type = 
   });
   const path = join(folder, `${name}.jsonl`);
   writeFileSync(path, `${records.map((record) => JSON.stringify(record)).join('\n')}\n`);
+  if (used) utimesSync(path, used, used);                        // the day the session was last written on
   return { path, form, replies: contexts.length };
 }
 
@@ -276,19 +286,33 @@ function longLog(t) {
   return path;
 }
 
-/** Gives a log to #log-file, with the logs of its agents if more paths come, and waits until the page shows it: `calls` replies, not the sample. */
+/** Gives files to #folder as the prototype's own test does (cdp-test.mjs:104-105): `webkitdirectory` off, then the files. */
+async function giveFolder(browser, paths) {
+  assert.deepEqual(await lacking(browser, ['input#folder']), [], 'the page has no #folder to take files');
+  await inPage(browser, () => document.querySelector('#folder').removeAttribute('webkitdirectory'));
+  await browser.setFiles('#folder', [paths].flat());
+}
+
+/** What the page says of the session the card shows. */
+const shownSession = (browser) => inPage(browser, () => ({
+  sample: document.querySelector('#log-name')?.getAttribute('data-sample') ?? null,
+  name: document.querySelector('#log-name')?.textContent.replace(/\s+/g, ' ').trim() ?? null,
+  loading: document.body.hasAttribute('data-loading'),
+  calls: document.querySelector('[data-total="calls"]')?.getAttribute('data-value') ?? null,
+  error: document.querySelector('#log-error')?.textContent.trim() ?? null,
+}));
+
+/** Waits until the card shows a given session of `calls` replies. */
+const showsLog = (browser, calls) => eventually(async () => {
+  const seen = await shownSession(browser);
+  return seen.sample === 'false' && !seen.loading && seen.calls === String(calls) ? []
+    : [`the page does not show the log of ${calls} replies: ${JSON.stringify(seen)}`];
+});
+
+/** Gives a log to #folder, with the logs of its agents if more paths come, and waits until the card shows it: `calls` replies, not the sample. */
 async function giveLog(browser, path, calls) {
-  await browser.setFiles('#log-file', [path].flat());
-  await eventually(async () => {
-    const seen = await inPage(browser, () => ({
-      sample: document.querySelector('#log-name')?.getAttribute('data-sample') ?? null,
-      loading: document.body.hasAttribute('data-loading'),
-      calls: document.querySelector('[data-total="calls"]')?.getAttribute('data-value') ?? null,
-      error: document.querySelector('#log-error')?.textContent ?? null,
-    }));
-    return seen.sample !== 'true' && !seen.loading && seen.calls === String(calls) ? []
-      : [`the page does not show the log of ${calls} replies: #log-name data-sample=${seen.sample}, [data-total="calls"] ${seen.calls}, data-loading ${seen.loading}, #log-error "${seen.error}"`];
-  });
+  await giveFolder(browser, path);
+  await showsLog(browser, calls);
 }
 
 const dropLog = (t, browser) => giveLog(browser, longLog(t), 7);
@@ -297,11 +321,13 @@ const dropLog = (t, browser) => giveLog(browser, longLog(t), 7);
 
 const readReplay = (browser) => inPage(browser, () => {
   const replay = document.querySelector('#replay');
+  const one = (el) => el && { value: el.getAttribute('data-value'), text: el.textContent.replace(/\s+/g, ' ').trim() };
   return {
     state: replay?.getAttribute('data-state') ?? null,
-    ran: replay?.getAttribute('data-ran') ?? null,
-    saved: [...document.querySelectorAll('#r-saved .count')].map((el) => ({ k: el.getAttribute('data-saved'), value: el.getAttribute('data-value'),
-      text: el.innerText.replace(/\s+/g, ' ').trim(), visible: window.__visible(el) })),
+    side: replay?.getAttribute('data-side') ?? null,
+    hero: one(document.querySelector('#hero')),
+    kicker: one(document.querySelector('#kicker'))?.text ?? null,
+    rows: [...document.querySelectorAll('#rows [data-row][data-col]')].map((el) => ({ row: el.dataset.row, col: el.dataset.col, ...one(el) })),
     bill: [...document.querySelectorAll('details#r-log #r-bill [data-side][data-field]')].map((el) => ({ side: el.dataset.side, field: el.dataset.field,
       value: el.getAttribute('data-value') })),
   };
@@ -313,12 +339,21 @@ const billCell = (seen, side, field) => {
   return found.length === 1 ? found[0].value : undefined;
 };
 
+/** The sums of dollars and the lengths of time a text of the card prints, as P writes them: "$1,234", "45 min", "1 h 56", "120 h". */
+const moneyIn = (text) => [...String(text).matchAll(/\$\s?(\d[\d,]*(?:\.\d+)?)/g)].map((match) => Number(match[1].replace(/,/g, '')));
+const minutesIn = (text) => [...String(text).matchAll(/(?<![\d.,])(\d[\d,]*)\s*h\b(?:\s*(\d{1,2})\b)?|(\d+)\s*min\b/g)]
+  .map((match) => (match[3] !== undefined ? Number(match[3]) : 60 * Number(match[1].replace(/,/g, '')) + Number(match[2] ?? 0)));
+const closeMoney = (printed, value) => Math.abs(printed - Math.abs(value)) <= (Number.isInteger(printed) ? 0.5 : 0.005) + 1e-9;
+const closeMinutes = (printed, value) => Math.abs(printed - Math.abs(value)) <= (Math.abs(value) >= 5970 ? 30 : 0.5) + 1e-9;
+const holdsMoney = (text, value) => moneyIn(text).some((printed) => closeMoney(printed, value));
+const holdsMinutes = (text, value) => minutesIn(text).some((printed) => closeMinutes(printed, value));
+
 /**
- * What the replay shows of a session, from replay-idea.md: the log's own is the level of the side it ran on, the function
- * gives how the other side stands to it, his minutes are set on the log's clock (P1), a log without the skill is held at
- * 250k before the ratio (P8), and what is saved is the side without the designs less the side with them.
+ * What the card shows of a session: compare() (page-names.md section 4) of the log on its own clock, the log held at 250k,
+ * the function's two rows for the log's job, the pay and the side it ran on. `lists` {} is contentOf() without its two
+ * lists; `figures: false` is for a session the calculation gives no saving.
  */
-async function replayExpected(form, agents = [], { pay = 40, there: set, lists } = {}) {
+async function replayExpected(form, agents = [], { pay = 40, there: set, lists, figures = true } = {}) {
   const contentOf = await exported('contentOf'), workOf = await exported('workOf'), bills = await exported('bills');
   const core = await replayCore();
   const a = core.analyse(form, agents);
@@ -331,38 +366,95 @@ async function replayExpected(form, agents = [], { pay = 40, there: set, lists }
   // A list that is not there is left out of the call by its name: contentOf() refuses an argument it does not know.
   const content = contentOf({ fresh: a.totals.fresh, sessions: 1 + agents.length, compactions: a.compactionCount, ...(starts && { starts }), ...(afters && { afters }) });
   assert.notEqual(content, null, 'control: the session holds content for the function');
-  const rows = bills({ work: workOf(content, side, there), there, pay }).setups;
-  const ran = rows[side], other = rows[side === 'skill' ? 'noskill' : 'skill'];
-  assert.deepEqual([ran.state, other.state], ['ok', 'ok'], 'control: the function has a figure at this session\'s job');
-  const level = clock / ran.time;
+  const work = workOf(content, side, there);
+  const rows = bills({ work, there, pay }).setups;
   const held = core.hold(a, 250_000);
-  const base = side === 'noskill' ? held : a.totals;
-  const asRan = { tokensUsd: a.totals.cost, time: clock, humanLoad: Math.min(ran.humanLoad * level, clock), rightAtCheckin: ran.rightAtCheckin };
-  const against = { tokensUsd: base.cost * other.tokensUsd / ran.tokensUsd, time: clock * other.time / ran.time, humanLoad: other.humanLoad * level, rightAtCheckin: other.rightAtCheckin };
-  for (const one of [asRan, against]) one.bill = one.tokensUsd + pay * one.humanLoad / 60;
-  const [withThem, without] = side === 'skill' ? [asRan, against] : [against, asRan];
-  return { side, there, work: workOf(content, side, there), rows, clock, cost: a.totals.cost, heldCost: held.cost, ran: asRan, other: against,
-    saved: { bill: without.bill - withThem.bill, tokens: without.tokensUsd - withThem.tokensUsd, time: without.time - withThem.time } };
+  const out = core.compare({ log: { cost: a.totals.cost, sent: a.totals.sent, minutes: clock }, held, ran: rows[side],
+    other: rows[side === 'skill' ? 'noskill' : 'skill'], pay, ranWith: side, unpriced: a.unpriced });
+  if (figures) assert.equal(out.state, 'ok', 'control: the function has a figure at this session\'s job');
+  return { a, out, side, there, work, rows, clock, cost: a.totals.cost, heldCost: held.cost, ran: out.ran, other: out.other, saved: out.saved };
 }
 
-/** What of #replay, #r-saved and #r-bill is not what replayExpected() gives. */
+/** What replayExpected() gives for the page's own sample. */
+async function sampleExpected(options) {
+  const session = (await sampleModule()).sampleSession();
+  return replayExpected(session.main, Object.values(session.agents), options);
+}
+
+const ROWS = ['tokensUsd', 'time', 'humanLoad'], COLUMNS = ['without', 'with', 'saved'];
+
+/** compare()'s figure for one cell of #rows, or null. With no saving, the column of the side the log ran on holds the log's own (P :262). */
+function cellValue({ out, side }, row, col) {
+  if (col === 'saved') return out.saved?.[row] ?? null;
+  const own = (col === 'with') === (side === 'skill');
+  return out[col === 'with' ? 'withThem' : 'without']?.[row] ?? (own ? out.ran?.[row] : null) ?? null;
+}
+
+/** What the nine cells of #rows lack of compare()'s figures: the full number in data-value, the figure printed, "–" with none. */
+function wrongRows(seen, expected) {
+  const wrong = [];
+  for (const row of ROWS) {
+    for (const col of COLUMNS) {
+      const where = `#rows [data-row="${row}"][data-col="${col}"]`;
+      const found = seen.rows.filter((cell) => cell.row === row && cell.col === col);
+      if (found.length !== 1) { wrong.push(`${where}: ${found.length} elements, not 1`); continue; }
+      const [{ value: held, text }] = found, value = cellValue(expected, row, col);
+      if (value === null) {
+        if (held !== null || text !== '–') wrong.push(`${where}: data-value ${held}, "${text}", where compare() gives no figure`);
+        continue;
+      }
+      if (!near(held, value)) wrong.push(`${where}: data-value ${held}, compare() gives ${value}`);
+      if (!(row === 'tokensUsd' ? holdsMoney : holdsMinutes)(text, value)) wrong.push(`${where}: prints "${text}" for ${value}`);
+      if (col === 'saved' && !(value >= 0 ? /^[−-]/ : /^\+/).test(text)) wrong.push(`${where}: "${text}" for ${value}: P writes what comes off with "−", what is added with "+"`);
+    }
+  }
+  return wrong;
+}
+
+/** #kicker by case (page-names.md section 3). */
+const KICKERS = {
+  did: 'The skill saved this session', could: 'The skill could save this session', more: 'By the calculation the skill costs this session more:',
+  unpriced: 'A model of this session has no list price.', outside: 'This session is outside the jobs the page calculates.',
+};
+
+/** What #kicker and #hero lack: the saving on the bill, without a sign, or "–" and the reason. */
+function wrongHero(seen, { out, side }) {
+  const bill = out.saved?.bill ?? null;
+  const kicker = bill === null ? KICKERS[out.state] : bill < 0 ? KICKERS.more : side === 'skill' ? KICKERS.did : KICKERS.could;
+  if (!seen.hero) return ['no #hero'];
+  const { value, text } = seen.hero;
+  const wrong = seen.kicker === kicker ? [] : [`#kicker "${seen.kicker}", not "${kicker}"`];
+  if (bill === null) {
+    if (value !== null || text !== '–') wrong.push(`#hero: data-value ${value}, "${text}", where there is no saving on the bill`);
+  } else {
+    if (!near(value, bill)) wrong.push(`#hero: data-value ${value}, compare() saves ${bill} on the bill`);
+    if (!/^\$/.test(text) || !holdsMoney(text, bill)) wrong.push(`#hero prints "${text}", not $${Math.abs(bill).toFixed(2)} without a sign`);
+  }
+  return wrong;
+}
+
+/** What of #replay, #kicker, #hero, #rows and #r-bill is not what replayExpected() gives. */
 async function wrongReplay(browser, expected) {
   const seen = await readReplay(browser);
   const wrong = [];
-  if (seen.state !== 'ok') wrong.push(`#replay data-state="${seen.state}", not "ok"`);
-  if (seen.ran !== expected.side) wrong.push(`#replay data-ran="${seen.ran}", not "${expected.side}"`);
-  for (const [k, value] of Object.entries(expected.saved)) {
-    const found = seen.saved.filter((count) => count.k === k);
-    if (found.length !== 1) wrong.push(`#r-saved .count[data-saved="${k}"]: ${found.length} elements, not 1`);
-    else if (!near(found[0].value, value)) wrong.push(`saved ${k}: data-value ${found[0].value}, the two sides give ${value}`);
-  }
+  if (seen.state !== expected.out.state) wrong.push(`#replay data-state="${seen.state}", not "${expected.out.state}"`);
+  if (seen.side !== expected.side) wrong.push(`#replay data-side="${seen.side}", not "${expected.side}"`);
+  wrong.push(...wrongHero(seen, expected), ...wrongRows(seen, expected));
   for (const side of ['ran', 'other']) {
-    for (const [field, value] of Object.entries(expected[side])) {
-      const shown = billCell(seen, side, field);
+    for (const field of ['tokensUsd', 'time', 'humanLoad', 'rightAtCheckin', 'bill']) {
+      const shown = billCell(seen, side, field), value = expected.out[side][field];
       if (!near(shown, value)) wrong.push(`#r-bill [data-side="${side}"][data-field="${field}"]: data-value ${shown}, expected ${value}`);
     }
   }
   return wrong;
+}
+
+/** Shows #how, hidden as the page opens, by a click on its link. */
+async function openHow(browser) {
+  assert.deepEqual(await lacking(browser, ['a.how', '#how']), [], 'the link "How this is counted" and its panel');
+  const shown = () => inPage(browser, () => window.__visible(document.querySelector('#how')));
+  if (!await shown()) await inPage(browser, () => document.querySelector('a.how').click());
+  await eventually(async () => (await shown() ? [] : ['a click on a.how does not show #how']));
 }
 
 /** The counts of tokens a text prints: "61,000", "61k" and "0.061M" are each read as 61000. */
@@ -382,13 +474,14 @@ const countsIn = (text) => [...text.replace(/(\d),(?=\d{3})/g, '$1').matchAll(/(
 async function wrongLimit(browser, a) {
   const { hold } = await replayCore();
   const held = hold(a, 250_000);
+  await openHow(browser);
   const line = await inPage(browser, () => {
     const el = document.querySelector('#r-limit');
     if (!el) return null;
     const all = [el, ...el.querySelectorAll('*')];
     const attribute = (name) => all.map((one) => one.getAttribute(name)).filter((value) => value !== null);
     const texts = [];
-    for (const fold of document.querySelectorAll('#replay details')) {
+    for (const fold of document.querySelectorAll('#how details')) {
       for (const walk = document.createTreeWalker(fold, NodeFilter.SHOW_TEXT); walk.nextNode();) texts.push(walk.currentNode.textContent);
     }
     const state = document.querySelector('#replay')?.getAttribute('data-state') ?? null;
@@ -465,7 +558,7 @@ test('R1: no element of the page links to run/, and the page\'s folder holds no 
   assert.deepEqual([...links, ...(existsSync(join(SITE, 'run')) ? ['the folder run/ is there'] : [])], [], 'the second page, or a link to it, is there');
 });
 
-test('R2: the page is section#bill, then section#log with the player, and no section stands under section#log', { skip: SKIP }, async () => {
+test('R2: the page is section#bill, then section#log with the replay, and no section stands under section#log', { skip: SKIP }, async () => {
   const browser = await openPage();
   const seen = await inPage(browser, () => {
     const log = document.querySelector('section#log');
@@ -473,7 +566,7 @@ test('R2: the page is section#bill, then section#log with the player, and no sec
       main: [...document.querySelectorAll('main > section')].map((section) => section.id),
       under: [...document.querySelectorAll('section')].filter((section) => log && !log.contains(section)
         && log.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).map((section) => section.id || section.className),
-      lacks: ['#h-log', '.lead', '#log-folder', '#log-file', '#back', '#log-name[data-sample]', '#session-pick', '#sessions', '#log-error', '#missing', '#replay']
+      lacks: ['#h-log', '#open', '#way-line', '#folder', '#log-name[data-sample]', '#pick', '#sessions', '#log-error', '#replay']
         .filter((selector) => !log?.querySelector(selector)),
     };
   });
@@ -755,37 +848,156 @@ test('R16: the title, the description, the link\'s preview and #h-bill are there
   assert.deepEqual(await present(browser, ['#bill .lead']), [], 'the lead of the block');
 });
 
-// ---- R9: the replay ----
+// ---- R9, page-names 3: the replay's card ----
 
-const PARTS = ['#r-verdict', '#r-saved', '#r-limit', '#r-etc', '#play', '#playhead', '#ticker', '#r-how', 'details#r-log'];
-
-test('R9, page-names 3: #replay holds its parts in their order, with data-state and data-ran', { skip: SKIP }, async () => {
+test('page-names 3: h2#h-log asks in two lines with no lead, and the button #open, the line #way-line and the hidden #folder are the one way to give a session', { skip: SKIP }, async () => {
   const browser = await openPage();
-  const seen = await inPage(browser, (parts) => {
-    const replay = document.querySelector('#replay');
-    const found = parts.map((selector) => replay?.querySelector(selector) ?? null);
-    const rank = [0, 1, 2, 3, 4, 4, 4, 5, 6];   // #play, #playhead and #ticker are one group
-    const disordered = [];
-    found.forEach((el, i) => found.forEach((other, j) => {
-      if (el && other && rank[i] < rank[j] && !(el.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING)) disordered.push(`${parts[j]} stands before ${parts[i]}`);
-    }));
-    return { lacks: parts.filter((_, i) => !found[i]), disordered, state: replay?.getAttribute('data-state') ?? null, ran: replay?.getAttribute('data-ran') ?? null,
-      folded: replay?.querySelector('details#r-log')?.open ?? null };
-  }, PARTS);
-  assert.deepEqual(seen, { lacks: [], disordered: [], state: 'ok', ran: 'skill', folded: false }, 'on the sample, which ran with this skill');
+  assert.deepEqual(await lacking(browser, ['section#log h2#h-log', 'section#log button#open', 'section#log #way-line', 'section#log input#folder']), []);
+  const seen = await inPage(browser, () => {
+    const heading = document.querySelector('#h-log'), folder = document.querySelector('#folder');
+    const range = document.createRange();
+    range.selectNodeContents(heading);
+    return {
+      heading: heading.innerText.replace(/\s+/g, ' ').trim(),
+      lines: new Set([...range.getClientRects()].filter((box) => box.width > 1).map((box) => Math.round(box.top))).size,
+      open: document.querySelector('#open').textContent.trim(),
+      way: document.querySelector('#way-line').innerText.replace(/\s+/g, ' ').trim(),
+      folder: [folder.type, folder.hasAttribute('webkitdirectory'), window.__visible(folder)],
+      inputs: [...document.querySelectorAll('#log input[type="file"]')].map((input) => input.id),
+      lead: document.querySelectorAll('#log .lead').length,
+      error: document.querySelector('#log-error')?.getAttribute('role') ?? null,
+    };
+  });
+  assert.deepEqual(seen, {
+    heading: 'How much can you save if you use this skill?', lines: 2, open: 'Open my sessions',
+    way: 'Plays the largest session under %USERPROFILE%\\.claude\\projects. Your browser will call it an upload. The files stay on your computer.',
+    folder: ['file', true, false], inputs: ['folder'], lead: 0, error: 'alert',
+  });
 });
 
-test('R9, page-names #r-saved: on the sample it holds four visible counts, bill, tokens, his time and the time, in that order, with data-value, and the verdict, the limit\'s line and #r-etc stand', { skip: SKIP }, async () => {
+test('page-names 3 #open: its click copies the folder\'s path, begins #way-line "Path copied." with what to do in the dialog, by system, and opens the dialog of #folder', { skip: SKIP }, async () => {
   const browser = await openPage();
-  const { saved } = await readReplay(browser);
-  assert.deepEqual(saved.map((count) => count.k), ['bill', 'tokens', 'you', 'time'], 'the counts of #r-saved');
-  assert.deepEqual(saved.filter((count) => !count.visible || count.value === null || !Number.isFinite(Number(count.value))), [], 'counts with no figure to see');
-  const hidden = await inPage(browser, () => ['#r-verdict', '#r-etc'].filter((selector) => {
-    const el = document.querySelector(selector);
-    return !window.__visible(el) || !el.innerText.trim();
-  }));
-  assert.deepEqual(hidden, [], 'not visible, or empty');
-  assert.deepEqual(await wrongLimit(browser, await sampleRead()), [], 'the limit\'s line on the sample');
+  const { userAgent } = await browser.send('Browser.getVersion', {}, null);
+  const windows = '%USERPROFILE%\\.claude\\projects', unix = '~/.claude/projects';
+  const systems = [
+    ['Windows', userAgent, windows, 'paste it (Ctrl+V), press Enter, then confirm'],
+    ['macOS', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36', unix, 'press ⌘⇧G, paste it, press Enter, then confirm'],
+    ['Linux', 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36', unix, 'press Ctrl+L, paste it, press Enter, then confirm'],
+  ];
+  try {
+    for (const [name, agent, path, paste] of systems) {
+      await browser.send('Network.setUserAgentOverride', { userAgent: agent });
+      await openPage();
+      assert.deepEqual(await lacking(browser, ['button#open', '#way-line', 'input#folder']), []);
+      const at = await inPage(browser, () => {
+        window.__copied = [];
+        document.execCommand = (command) => { if (command === 'copy') window.__copied.push(document.activeElement?.value ?? String(getSelection())); return true; };
+        if (navigator.clipboard) navigator.clipboard.writeText = async (text) => { window.__copied.push(text); };
+        const button = document.querySelector('#open');
+        button.scrollIntoView({ block: 'center', behavior: 'instant' });
+        const box = button.getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2, way: document.querySelector('#way-line').innerText };
+      });
+      assert.ok(at.way.includes(path), `${name}: #way-line as the page opens does not give ${path}: "${at.way}"`);
+      await browser.send('Page.setInterceptFileChooserDialog', { enabled: true });
+      const chooser = browser.once('Page.fileChooserOpened', 5_000);
+      chooser.catch(() => {});
+      for (const type of ['mousePressed', 'mouseReleased']) await browser.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      const opened = await chooser.catch(() => assert.fail(`${name}: the click on #open opens no file dialog`));
+      const { root } = await browser.send('DOM.getDocument', { depth: 0 });
+      const { nodeId } = await browser.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#folder' });
+      assert.equal(opened.backendNodeId, (await browser.send('DOM.describeNode', { nodeId })).node.backendNodeId, `${name}: the dialog is not #folder's`);
+      const after = await inPage(browser, () => ({ copied: [...new Set(window.__copied)], way: document.querySelector('#way-line').innerText.replace(/\s+/g, ' ').trim() }));
+      assert.deepEqual(after.copied, [path], `${name}: what was copied`);
+      assert.ok(after.way.startsWith('Path copied.') && after.way.includes(`In the dialog: ${paste}.`) && after.way.endsWith('The files stay on your computer.'), `${name}: #way-line after the click: "${after.way}"`);
+    }
+  } finally {
+    await browser.send('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {});
+    await browser.send('Network.setUserAgentOverride', { userAgent }).catch(() => {});
+  }
+});
+
+test('page-names 3: the card holds its parts in P\'s order, the two figures side by side and the rows beside the graph at 1440 wide, at 390 the second figure under the first and the rows over the graph with nothing wider than the screen', { skip: SKIP }, async () => {
+  const PARTS = ['#log-name', '#kicker', '#hero', '#all', '#graph', '#plot', '#rows', 'a.how', '#play', '#playhead', '#readout', '#key'];
+  const browser = await openPage();
+  const read = () => inPage(browser, (parts) => {
+    const replay = document.querySelector('#replay');
+    const found = parts.map((selector) => replay?.querySelector(selector) ?? null);
+    const disordered = [];
+    found.forEach((el, i) => { const next = found[i + 1]; if (el && next && !el.contains(next) && !(el.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING)) disordered.push(`${parts[i + 1]} stands before ${parts[i]}`); });
+    const box = (selector) => { const b = document.querySelector(selector)?.getBoundingClientRect(); return b && { left: b.left, right: b.right, top: b.top, bottom: b.bottom }; };
+    return { lacks: parts.filter((_, i) => !found[i]), disordered, hero: box('#hero'), all: box('#all'), graph: box('#graph'), rows: box('#rows'), wide: document.documentElement.scrollWidth };
+  }, PARTS);
+  try {
+    const wide = await read();
+    assert.deepEqual([wide.lacks, wide.disordered], [[], []], 'the parts inside #replay and their order');
+    assert.ok(wide.hero.right <= wide.all.left + 1 && wide.all.top < wide.hero.bottom, `1440: #all is not at the right of #hero: ${JSON.stringify([wide.hero, wide.all])}`);
+    assert.ok(wide.graph.right <= wide.rows.left + 1 && wide.rows.top < wide.graph.bottom, `1440: #rows is not beside the graph: ${JSON.stringify([wide.graph, wide.rows])}`);
+    await browser.viewport(390, 844);
+    await openPage();
+    const narrow = await read();
+    assert.ok(narrow.hero.bottom <= narrow.all.top + 1, `390: #all is not under #hero: ${JSON.stringify([narrow.hero, narrow.all])}`);
+    assert.ok(narrow.rows.bottom <= narrow.graph.top + 1, `390: #rows is not over the graph, as P has it: ${JSON.stringify([narrow.graph, narrow.rows])}`);
+    assert.ok(narrow.wide <= 390, `390: the page is ${narrow.wide} px wide`);
+  } finally {
+    await browser.viewport(1440, 900);
+  }
+});
+
+test('page-names 3, "Inside #how": the link a.how, hidden #how and a second click; #how moves into view, stands under the play row and holds #r-how, #r-limit, #r-etc and details#r-log in their order', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#replay a.how', '#how']), []);
+  const read = () => inPage(browser, () => {
+    const link = document.querySelector('a.how'), how = document.querySelector('#how');
+    return { words: link.textContent.trim(), controls: link.getAttribute('aria-controls'), expanded: link.getAttribute('aria-expanded'), shown: window.__visible(how),
+      inView: how.innerText.trim() !== '' && window.__visible(how), top: how.getBoundingClientRect().top, under: how.getBoundingClientRect().top - document.querySelector('#playhead').getBoundingClientRect().bottom, height: innerHeight };
+  });
+  const closed = await read();
+  assert.deepEqual([closed.words, closed.controls, closed.expanded, closed.shown], ['How this is counted', 'how', 'false', false], 'as the page opens');
+  const click = () => inPage(browser, () => { document.querySelector('a.how').scrollIntoView({ block: 'end', behavior: 'instant' }); document.querySelector('a.how').click(); });
+  await click();
+  await eventually(async () => {
+    const open = await read();
+    const wrong = open.shown && open.expanded === 'true' ? [] : [`after a click: #how shown ${open.shown}, aria-expanded ${open.expanded}`];
+    if (open.shown && !(open.top > -5 && open.top < open.height - 100)) wrong.push(`the click did not move to #how: its top is at ${open.top} of ${open.height} px`);
+    if (open.shown && open.under < -1) wrong.push(`#how does not stand under the play row: ${open.under} px`);
+    return wrong;
+  });
+  const inside = await inPage(browser, () => {
+    const how = document.querySelector('#how');
+    const order = ['#r-how', '#r-limit', '#r-etc', 'details#r-log'].map((selector) => how.querySelector(selector));
+    return {
+      lacks: ['#r-how #r-how-text', '#r-how #r-there', '#r-how #r-how-link', '#r-limit', '#r-etc', 'details#r-log #r-bill', 'details#r-log #totals', 'details#r-log #r-log-note'].filter((selector) => !how.querySelector(selector)),
+      ordered: order.every((el, i) => el && (!i || order[i - 1].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      folded: how.querySelector('details#r-log')?.open ?? null,
+      there: window.__visible(document.querySelector('#r-there')),
+    };
+  });
+  assert.deepEqual(inside, { lacks: [], ordered: true, folded: false, there: false }, 'on the sample; #r-there is for a given log');
+  await click();
+  await eventually(async () => {
+    const again = await read();
+    return !again.shown && again.expanded === 'false' ? [] : [`after a second click: #how shown ${again.shown}, aria-expanded ${again.expanded}`];
+  });
+});
+
+test('page-names 3 #kicker, #hero: on the sample, which ran with the skill, the card says so and holds saved.bill of compare()', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  const expected = await sampleExpected();
+  assert.equal(expected.side, 'skill', 'control: the sample ran with this skill');
+  const seen = await readReplay(browser);
+  assert.deepEqual([seen.state, seen.side, ...wrongHero(seen, expected)], ['ok', 'skill']);
+});
+
+test('page-names 3 #rows: the head "This session", "Without", "With", "Saved", the rows "Tokens", "The job\'s time", "Your time", and each cell compare()\'s figure in data-value and in print', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['table#rows, #rows']), []);
+  const words = await inPage(browser, () => {
+    const text = (el) => el.textContent.replace(/\s+/g, ' ').trim().replaceAll('’', "'");
+    return [...document.querySelectorAll('#rows tr')].map((row) => (row.querySelector('[data-col]') ? [text(row.cells[0])] : [...row.cells].map(text)));
+  });
+  assert.deepEqual(words, [['This session', 'Without', 'With', 'Saved'], ['Tokens'], ['The job\'s time'], ['Your time']]);
+  assert.deepEqual(wrongRows(await readReplay(browser), await sampleExpected()), []);
 });
 
 test('R9, page-names 3: #r-bill holds the two sides and #totals the nine counts, each with data-value', { skip: SKIP }, async () => {
@@ -800,65 +1012,126 @@ test('R9, page-names 3: #r-bill holds the two sides and #totals the nine counts,
     }
   }
   const totals = await inPage(browser, (keys) => keys.filter((key) => {
-    const found = document.querySelectorAll(`details#r-log #totals [data-total="${key}"]`);
+    const found = document.querySelectorAll(`#how details#r-log #totals [data-total="${key}"]`);
     return found.length !== 1 || !Number.isFinite(Number(found[0].getAttribute('data-value') ?? 'none'));
   }), ['calls', 'sent', 'fresh', 'cacheWrite', 'cacheRead', 'output', 'compactions', 'agentCalls', 'cost']);
-  assert.deepEqual([...wrong, ...totals.map((key) => `#totals [data-total="${key}"] is not there once with a data-value`)], []);
+  assert.deepEqual([...wrong, ...totals.map((key) => `#totals [data-total="${key}"] is not there once with a data-value in #how`)], []);
 });
 
-test('R9: what #r-saved prints is the side without the designs less the side with them, as #r-bill has the two', { skip: SKIP }, async () => {
+test('R9, page-names 3: what #rows says is saved is its "Without" less its "With", and #hero is the bill of the side without the designs less that of the side with them, as #r-bill has the two', { skip: SKIP }, async () => {
   const browser = await openPage();
   const seen = await readReplay(browser);
-  assert.equal(seen.ran, 'skill', 'the sample ran with this skill');
+  assert.equal(seen.side, 'skill', 'the sample ran with this skill');
+  const cell = (row, col) => Number(seen.rows.find((one) => one.row === row && one.col === col)?.value ?? NaN);
   const wrong = [];
-  for (const [k, field] of [['bill', 'bill'], ['tokens', 'tokensUsd'], ['you', 'humanLoad'], ['time', 'time']]) {
-    const shown = seen.saved.find((count) => count.k === k)?.value ?? null;
-    const difference = Number(billCell(seen, 'other', field) ?? NaN) - Number(billCell(seen, 'ran', field) ?? NaN);
-    if (!near(shown, difference)) wrong.push(`saved ${k}: data-value ${shown}, #r-bill gives ${difference}`);
-  }
+  for (const row of ROWS) if (!near(cell(row, 'saved'), cell(row, 'without') - cell(row, 'with'))) wrong.push(`${row}: saved ${cell(row, 'saved')}, without less with is ${cell(row, 'without') - cell(row, 'with')}`);
+  const difference = Number(billCell(seen, 'other', 'bill') ?? NaN) - Number(billCell(seen, 'ran', 'bill') ?? NaN);
+  if (!near(seen.hero?.value, difference)) wrong.push(`#hero: data-value ${seen.hero?.value}, #r-bill gives ${difference}`);
   assert.deepEqual(wrong, []);
 });
 
 test('R9: the sample\'s figures are its own log on the side it ran on, and the function\'s ratio for the side without the designs', { skip: SKIP }, async () => {
   const browser = await openPage();
-  assert.deepEqual(await lacking(browser, ['#r-saved .count[data-saved]', 'details#r-log #r-bill [data-side]']), []);
-  const session = (await sampleModule()).sampleSession();
-  const expected = await replayExpected(session.main, Object.values(session.agents));
+  const expected = await sampleExpected();
   assert.equal(expected.side, 'skill', 'control: the sample ran with this skill');
   assert.deepEqual(await wrongReplay(browser, expected), []);
 });
 
 test('R9: the replay sets the five designs on, whatever the first block\'s switches say', { skip: SKIP }, async () => {
   const browser = await openPage();
-  assert.deepEqual(await lacking(browser, ['#designs input[data-design="planFiles"]', '#r-saved .count[data-saved]']), []);
+  assert.deepEqual(await lacking(browser, ['#designs input[data-design="planFiles"]', '#hero[data-value]', '#rows [data-row]']), []);
   const before = await readReplay(browser);
   for (const id of DESIGN_IDS) await setCheck(browser, `#designs input[data-design="${id}"]`, false);
   await sleep(500);
   assert.deepEqual(await readReplay(browser), before, '#replay moved with a switch of the first block');
 });
 
-test('R9: #playhead counts the minutes of the session\'s clock, and no figure of #r-saved moves as it moves, while #ticker does', { skip: SKIP }, async () => {
-  const browser = await openPage();
-  assert.deepEqual(await lacking(browser, ['#replay #playhead', '#replay #ticker', '#r-saved .count[data-saved]']), []);
-  const { analyse, workingMinutes } = await replayCore();
-  const session = (await sampleModule()).sampleSession();
-  const clock = workingMinutes(analyse(session.main, Object.values(session.agents)), 15);
-  const max = await inPage(browser, () => Number(document.querySelector('#playhead').max));
-  assert.ok(Math.abs(max - clock) <= 1, `#playhead max is ${max}, the session's clock ${clock} minutes`);
-  const figures = async () => (await readReplay(browser)).saved.map((count) => [count.k, count.value, count.text]);
-  const ticker = () => inPage(browser, () => document.querySelector('#ticker').innerText);
-  const seen = [];
-  for (const head of [0, Math.round(clock / 2), 'max']) {
-    await setRange(browser, '#playhead', head);
-    await sleep(300);
-    seen.push({ figures: await figures(), ticker: await ticker() });
-  }
-  assert.deepEqual(seen[0].figures, seen[2].figures, '#r-saved between the start and the end');
-  assert.deepEqual(seen[1].figures, seen[2].figures, '#r-saved between the middle and the end');
-  assert.equal(new Set(seen.map((at) => at.ticker)).size, 3, 'control: #ticker at the start, the middle and the end');
+/** What the card says of the playhead. */
+const readHead = (browser) => inPage(browser, () => {
+  const text = (selector) => document.querySelector(selector)?.textContent.replace(/\s+/g, ' ').trim() ?? null;
+  const range = document.querySelector('#playhead');
+  return { min: range?.min, max: range?.max, value: Number(range?.value), said: range?.getAttribute('aria-valuetext') ?? null, readout: text('#readout'),
+    usd: text('#k-usd'), agents: text('#k-agents'), typed: text('#k-typed'), ended: document.querySelector('#replay')?.getAttribute('data-ended') ?? null,
+    play: text('#play'), plot: text('#plot'), hero: [text('#hero'), document.querySelector('#hero')?.getAttribute('data-value') ?? null],
+    rows: [...document.querySelectorAll('#rows [data-row]')].map((el) => [el.textContent, el.getAttribute('data-value')]) };
 });
 
-/** What in #replay draws one thing per reply: a canvas, a long run of like elements, or one long drawn path. */
+test('page-names 3 #playhead: 0 to 1000 over the session\'s clock, with #readout, aria-valuetext, #k-usd, #k-agents and #k-typed counting up to the head, while #hero, the rows and the graph\'s figures stand still', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#replay #playhead', '#readout', '#k-usd', '#k-agents', '#k-typed']), []);
+  const { clock, a, cost } = await sampleExpected();
+  const typed = a.humanMessages, agents = Object.keys((await sampleModule()).sampleSession().agents).length;
+  assert.equal(typeof typed, 'number', 'control: analyse() counts the typed messages');
+  const at = [];
+  for (const head of [0, 500, 1000]) {
+    await setRange(browser, '#playhead', head);
+    await sleep(300);
+    at.push(await readHead(browser));
+  }
+  const [start, middle, end] = at;
+  assert.deepEqual([end.min, end.max], ['0', '1000']);
+  const wrong = [];
+  const near1 = (minutes, wanted) => minutes !== undefined && Math.abs(minutes - wanted) <= 1;
+  for (const [name, seen, share] of [['start', start, 0], ['middle', middle, 0.5]]) {
+    const [head, whole] = seen.readout.split(' of ');
+    if (!near1(minutesIn(head)[0], share * clock) || !near1(minutesIn(whole)[0], clock)) wrong.push(`${name}: #readout "${seen.readout}", with the head at ${(share * clock).toFixed(1)} of ${clock.toFixed(1)} min`);
+    if (seen.said !== seen.readout) wrong.push(`${name}: aria-valuetext "${seen.said}", #readout "${seen.readout}"`);
+  }
+  if (end.readout.includes(' of ') || !near1(minutesIn(end.readout)[0], clock)) wrong.push(`end: #readout "${end.readout}" is not the clock alone, ${clock.toFixed(1)} min`);
+  if (minutesIn(end.said).length !== 2 || !minutesIn(end.said).every((minutes) => near1(minutes, clock))) wrong.push(`end: aria-valuetext "${end.said}"`);
+  if (moneyIn(end.usd).length !== 1 || !holdsMoney(end.usd, cost)) wrong.push(`end: #k-usd "${end.usd}", the log's tokens cost ${cost}`);
+  const sofar = moneyIn(middle.usd);
+  if (!(sofar.length === 2 && sofar[0] > 0 && sofar[0] < sofar[1] && moneyIn(start.usd)[0] < sofar[0])) wrong.push(`#k-usd does not count up: "${start.usd}", "${middle.usd}", "${end.usd}"`);
+  for (const [name, key, whole] of [['#k-agents', 'agents', agents], ['#k-typed', 'typed', typed]]) {
+    const counts = at.map((seen) => (seen[key].match(/\d+/g) ?? []).map(Number));
+    if (counts[2].length !== 1 || counts[2][0] !== whole) wrong.push(`end: ${name} "${end[key]}", the sample has ${whole}`);
+    if (!(counts[0].length === 2 && counts[1].length === 2 && counts[0][1] === whole && counts[1][1] === whole && counts[0][0] <= counts[1][0] && counts[1][0] <= whole)) wrong.push(`${name} does not count up to ${whole}: "${start[key]}", "${middle[key]}"`);
+  }
+  assert.deepEqual(wrong, []);
+  assert.deepEqual([start.hero, start.rows, start.plot], [end.hero, end.rows, end.plot], '#hero, the rows and the graph\'s words between the start and the end');
+  assert.deepEqual([middle.hero, middle.rows, middle.plot], [end.hero, end.rows, end.plot], 'the same between the middle and the end');
+});
+
+test('page-names 3 #play: the sample plays by itself when the block comes into view and "Play" and "Pause" start and stop it; with motion reduced it stands at its end', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  const intoView = () => inPage(browser, () => document.querySelector('#replay').scrollIntoView({ block: 'center', behavior: 'instant' }));
+  const reduce = (value) => browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
+  try {
+    await reduce('reduce');
+    await openPage();
+    assert.deepEqual(await lacking(browser, ['#replay #play', '#replay #playhead']), []);
+    await intoView();
+    await sleep(700);
+    const still = await readHead(browser);
+    assert.deepEqual([still.ended, still.value, still.play], ['true', 1000, 'Play'], 'with motion reduced');
+    await reduce('no-preference');
+    await openPage();
+    await intoView();
+    await eventually(async () => {
+      const seen = await readHead(browser);
+      return seen.play === 'Pause' && seen.ended === 'false' ? [] : [`the sample does not play when it comes into view: ${JSON.stringify([seen.play, seen.ended, seen.value])}`];
+    }, 5_000);
+    await eventually(async () => {
+      const seen = await readHead(browser);
+      return seen.play === 'Play' && seen.ended === 'true' && seen.value === 1000 ? [] : [`the play does not end at the session's end: ${JSON.stringify([seen.play, seen.ended, seen.value])}`];
+    }, 30_000);
+    const click = () => inPage(browser, () => document.querySelector('#play').click());
+    await click();
+    await sleep(600);
+    const playing = await readHead(browser);
+    assert.deepEqual([playing.play, playing.ended], ['Pause', 'false'], 'after "Play" at the end it plays from the start');
+    await click();
+    const stopped = await readHead(browser);
+    await sleep(500);
+    const later = await readHead(browser);
+    assert.deepEqual([stopped.play, later.value], ['Play', stopped.value], 'after "Pause" the head stays');
+    assert.ok(stopped.value > 0 && stopped.value < 1000, `control: stopped on the way, at ${stopped.value}`);
+  } finally {
+    await reduce('no-preference');
+  }
+});
+
+/** What in #replay draws one thing per reply: a canvas, or a long run of like elements. The graph's one path is no such run. */
 const drawings = (browser) => inPage(browser, () => {
   const replay = document.querySelector('#replay');
   if (!replay) return ['no #replay'];
@@ -869,13 +1142,13 @@ const drawings = (browser) => inPage(browser, () => {
     const tags = {};
     for (const child of el.children) if (child.getClientRects().length) tags[child.tagName] = (tags[child.tagName] ?? 0) + 1;
     for (const [tag, count] of Object.entries(tags)) if (count >= 30) found.push(`${count} <${tag.toLowerCase()}> in ${el.id || el.className || el.tagName}`);
-    if ((el.getAttribute('d') ?? el.getAttribute('points') ?? '').match(/-?\d+(\.\d+)?/g)?.length >= 100) found.push(`a drawn line of many points (${el.tagName})`);
   }
   return found;
 });
 
-test('R9: #replay holds no canvas and no bar per reply, on the sample and on a dropped log of 60 replies', { skip: SKIP }, async (t) => {
+test('R9: #replay holds no canvas and no element per reply, on the sample and on a dropped log of 60 replies', { skip: SKIP }, async (t) => {
   const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#replay #plot']), []);
   assert.deepEqual(await drawings(browser), [], 'on the sample');
   const log = madeLog(t, { contexts: cycles(12, UNDER) });
   await giveLog(browser, log.path, log.replies);
@@ -884,16 +1157,26 @@ test('R9: #replay holds no canvas and no bar per reply, on the sample and on a d
   assert.deepEqual(await drawings(browser), [], 'on the dropped log');
 });
 
-test('R9, page-names 3: #chart, #tip, #agents, the counters, #hold, #log-badge, #receipt and the held figures are not on the page', { skip: SKIP }, async () => {
+test('page-names 3: what left the page is not on it: the old card, the old way in, the prototype\'s own box, and the hash\'s side and theme do nothing', { skip: SKIP }, async () => {
   const browser = await openPage();
-  assert.deepEqual(await lacking(browser, ['#replay #play']), [], 'control: the replay is there');
-  assert.deepEqual(await present(browser, ['#chart', '#tip', '#agents', 'ul.key', '.counters', '#c-sent', '#c-sent-label', '#c-again', '#c-context', '#c-cost', '#c-time',
-    '#hold', '#log-badge', '#replay canvas', '#receipt', '[data-held]', '#b-held-label', '#b-says', '#curve', '#limit']), [], 'on the page');
+  assert.deepEqual(await lacking(browser, ['#replay #play', '#hero']), [], 'control: the new card is there');
+  assert.deepEqual(await present(browser, ['aside.proto', '#flip', '#log .lead', '.phone', '.give', '#log-folder', '#log-file', '[for="log-file"]', '[for="log-folder"]',
+    '#back', '#session-pick', '#missing', '#r-verdict', '#r-saved', '.count', '#ticker', '#chart', '#agents', '.counters', '#c-sent', '#c-sent-label', '#c-again',
+    '#c-context', '#c-cost', '#c-time', '#hold', '#log-badge', '#replay canvas', '#receipt', '[data-held]', '#b-held-label', '#b-says', '#curve', '#limit']), [], 'on the page');
+  assert.deepEqual(await inPage(browser, () => [...document.querySelectorAll('#log .note')].map((el) => el.textContent.trim()).filter((text) => /\.claude|jsonl/i.test(text))), [], 'the note on where sessions lie');
+  const look = () => inPage(browser, () => [document.querySelector('#replay').getAttribute('data-side'), getComputedStyle(document.body).backgroundColor,
+    document.documentElement.getAttribute('data-theme')]);
+  const plain = await look();
+  assert.equal(plain[0], 'skill', 'control: the sample\'s side');
+  for (const hash of ['#side=noskill', '#log&side=noskill', '#theme=dark', '#log&theme=dark']) {
+    await openAt(browser, `${PAGE}${hash}`);
+    assert.deepEqual(await look(), plain, `with the hash ${hash}`);
+  }
 });
 
 test('R9: #r-how names the job\'s work and whether he was there, and links to the first block', { skip: SKIP }, async () => {
   const browser = await openPage();
-  assert.deepEqual(await lacking(browser, ['#r-how [data-job="work"]', '#r-how [data-job="there"]']), []);
+  assert.deepEqual(await lacking(browser, ['#how #r-how [data-job="work"]', '#how #r-how [data-job="there"]']), []);
   const links = await inPage(browser, () => [...document.querySelectorAll('#r-how a[href^="#"]')].filter((a) => {
     const id = a.getAttribute('href').slice(1);
     return id === '' || id === 'top' || Boolean(document.getElementById(id)?.closest('section#bill'));
@@ -929,7 +1212,7 @@ test('R9: a dropped log without the skill that ran past 250k is held at 250k bef
   assert.deepEqual(await wrongLimit(browser, a), [], 'the limit\'s line on a log past the limit');
 });
 
-test('R9, page-names #r-limit at 0: a dropped log that ran with the skill has data-ran="skill", its figures against no skill, and the limit\'s line with data-passed="0" when no log passed the limit', { skip: SKIP }, async (t) => {
+test('R9, page-names #r-limit at 0: a dropped log that ran with the skill has data-side="skill", its figures against no skill, and the limit\'s line with data-passed="0" when no log passed the limit', { skip: SKIP }, async (t) => {
   const log = plainLog(t, { type: 'agent-swarm:agent-swarm-helper', calls: 2 });
   const browser = await openWith(t, log);
   assert.deepEqual(await lacking(browser, SIDES), []);
@@ -941,8 +1224,8 @@ test('R9, page-names #r-limit at 0: a dropped log that ran with the skill has da
   assert.deepEqual(await wrongLimit(browser, a), [], 'the limit\'s line on a skill session under the limit');
 });
 
-test('R9: where the designs cost more than they save, as on a short session, the figure comes out under 0', { skip: SKIP }, async (t) => {
-  assert.deepEqual(await lacking(await openPage(), ['#r-saved .count[data-saved]', '#r-verdict']), []);
+test('R9, page-names 3: where the designs cost more than they save, as on a short session, #kicker says the skill costs more, #hero prints the amount with no sign over a data-value under 0', { skip: SKIP }, async (t) => {
+  assert.deepEqual(await lacking(await openPage(), ['#hero', '#kicker']), []);
   let log, expected;
   for (const stretches of [2, 3, 4, 5]) {   // 0.4M to 1.1M of content
     log = madeLog(t, { contexts: cycles(stretches, UNDER) });
@@ -952,52 +1235,138 @@ test('R9: where the designs cost more than they save, as on a short session, the
   assert.ok(expected.saved.bill < -0.01, 'control: the function gives a short session on which the designs cost more (calc-design.md section 5, 0.2M there)');
   const browser = await openWith(t, log);
   await eventually(() => wrongReplay(browser, expected));
-  assert.ok(await inPage(browser, () => window.__visible(document.querySelector('#r-verdict'))), 'no sentence in #r-verdict');
 });
 
-test('R9, page-names 3: a session too small for the function has data-state="outside", and its three counts carry no data-saved', { skip: SKIP }, async (t) => {
+test('R9, page-names 3: a session too small for the function has data-state="outside", #hero "–" with its reason, and in #rows the log\'s own tokens and time and no other figure', { skip: SKIP }, async (t) => {
   const log = madeLog(t, { contexts: [3_000, 5_000] });
   const browser = await openPage();
   await giveLog(browser, log.path, log.replies);
-  const { analyse } = await replayCore();
-  const a = analyse(log.form);
-  const minutes = (log.form.end - log.form.start) / 60_000;   // no pause in the made log
+  const expected = await replayExpected(log.form, [], { figures: false });
+  assert.deepEqual([expected.out.state, expected.side], ['outside', 'noskill'], 'control: the function has no figure for this job');
+  assert.deepEqual([cellValue(expected, 'tokensUsd', 'without'), cellValue(expected, 'time', 'without'), cellValue(expected, 'time', 'with')], [expected.cost, expected.clock, null], 'control: compare() gives the log\'s own side');
   await eventually(async () => {
     const seen = await readReplay(browser);
-    const wrong = [];
-    for (const [what, value] of [['minutes', minutes], ['dollars of tokens', a.totals.cost]]) {
-      if (!seen.saved.some((count) => near(count.value, value))) wrong.push(`no count of #r-saved holds the log's own ${what}, ${value}`);
-    }
-    if (seen.state !== 'outside') wrong.push(`#replay data-state="${seen.state}", not "outside"`);
-    if (seen.saved.length !== 3 || seen.saved.some((count) => count.k !== null || !count.visible)) wrong.push(`#r-saved: ${JSON.stringify(seen.saved)}`);
-    return wrong;
+    return [...(seen.state === 'outside' ? [] : [`#replay data-state="${seen.state}", not "outside"`]), ...wrongHero(seen, expected), ...wrongRows(seen, expected)];
   });
-  assert.ok(await inPage(browser, () => window.__visible(document.querySelector('#r-verdict'))), 'no sentence in #r-verdict');
 });
 
-test('R9, page-names #r-saved: a log with a model of no list price has its four counts, "no figure" for the bill and the tokens, his time and the time as figures, and no $0.00', { skip: SKIP }, async (t) => {
+test('R9, page-names 3: a log with a model of no list price has data-state="unpriced", #hero "–" with its reason, "–" for the tokens, figures for the job\'s time and his, no $0.00 and no limit\'s line; the graph draws no dollars', { skip: SKIP }, async (t) => {
   const log = plainLog(t, { model: 'claude-zeta-9-1' });
   const browser = await openPage();
   await giveLog(browser, log.path, log.replies);
+  const expected = await replayExpected(log.form, [], { figures: false });
+  assert.equal(expected.out.state, 'unpriced', 'control: compare() has no price');
+  assert.deepEqual(ROWS.map((row) => COLUMNS.map((col) => cellValue(expected, row, col) !== null)), [[false, false, false], [true, true, true], [true, true, true]], 'control: what compare() gives without a price');
   await eventually(async () => {
     const seen = await readReplay(browser);
-    const wrong = [];
-    if (seen.state !== 'unpriced') wrong.push(`#replay data-state="${seen.state}", not "unpriced"`);
-    const order = seen.saved.map((count) => count.k);
-    if (order.join() !== 'bill,tokens,you,time') wrong.push(`#r-saved counts [${order}], not [bill,tokens,you,time]`);
-    const at = (k) => seen.saved.find((count) => count.k === k);
-    for (const name of ['bill', 'tokens']) {
-      const count = at(name);
-      if (!count || count.value !== null || !/no figure/i.test(count.text)) wrong.push(`#r-saved ${name}: data-value ${count?.value}, "${count?.text}"`);
-    }
-    // the made log ran without the skill: the side without the designs is the log's own
-    const his = Number(billCell(seen, 'ran', 'humanLoad') ?? NaN) - Number(billCell(seen, 'other', 'humanLoad') ?? NaN);
-    if (!near(at('you')?.value, his)) wrong.push(`#r-saved you: data-value ${at('you')?.value}, #r-bill gives ${his}`);
-    if (!Number.isFinite(Number(at('time')?.value ?? 'none'))) wrong.push(`#r-saved time: data-value ${at('time')?.value}`);
-    return wrong;
+    return [...(seen.state === 'unpriced' ? [] : [`#replay data-state="${seen.state}", not "unpriced"`]), ...wrongHero(seen, expected), ...wrongRows(seen, expected)];
   });
-  assert.equal(await inPage(browser, () => window.__visible(document.querySelector('#r-limit'))), false, '#r-limit is visible');
   assert.doesNotMatch(await inPage(browser, () => document.querySelector('#replay').innerText), /\$\s?0\.00/, 'a sum of $0.00');
+  const graph = await inPage(browser, () => ({
+    words: [...document.querySelectorAll('#plot text')].map((el) => el.textContent.replace(/\s+/g, ' ').trim()).join(' | '), label: document.querySelector('#plot').getAttribute('aria-label') ?? '',
+    paths: [...document.querySelectorAll('#plot polyline, #plot polygon, #plot path')].filter((el) => ((el.getAttribute('points') ?? el.getAttribute('d') ?? '').match(/-?\d+(\.\d+)?/g)?.length ?? 0) >= 2 * 20).length,
+    lines: document.querySelectorAll('#plot line, #plot .typed').length, key: document.querySelector('#key')?.textContent.replace(/\s+/g, ' ').trim() ?? '',
+  }));
+  assert.ok(!graph.words.includes('$') && !graph.label.includes('$'), `dollars in the graph: "${graph.words}", aria-label "${graph.label}"`);
+  assert.equal(graph.paths, 0, 'a path of the session\'s replies is drawn with no dollars to draw it by');
+  assert.ok(holdsMinutes(graph.label, expected.clock), `aria-label "${graph.label}" does not give the clock, ${expected.clock} min`);
+  assert.ok(minutesIn(graph.words).length + (graph.words.match(/\d+\s*h\b/g)?.length ?? 0) > 0, `the graph draws no clock: "${graph.words}"`);
+  assert.ok(graph.lines >= expected.a.humanMessages, `the graph draws ${graph.lines} lines for ${expected.a.humanMessages} typed messages`);
+  assert.match(graph.key, /no list price/i, '#key does not say that the tokens have no list price');
+  await openHow(browser);
+  assert.equal(await inPage(browser, () => window.__visible(document.querySelector('#r-limit'))), false, '#r-limit is visible');
+});
+
+/** The graph: its words, its label and the number of points of its longest drawn line. */
+const readPlot = (browser) => inPage(browser, () => {
+  const plot = document.querySelector('#plot');
+  if (!plot) return null;
+  const points = [...plot.querySelectorAll('polyline, polygon, path')].map((el) => Math.floor(((el.getAttribute('points') ?? el.getAttribute('d') ?? '').match(/-?\d+(\.\d+)?/g)?.length ?? 0) / 2));
+  return { tag: plot.tagName.toLowerCase(), role: plot.getAttribute('role'), label: plot.getAttribute('aria-label') ?? '', points: Math.max(0, ...points),
+    words: [...plot.querySelectorAll('text')].map((el) => el.textContent.replace(/\s+/g, ' ').trim()).join(' | ') };
+});
+
+/** What the graph of a priced session lacks: the two sides' figures, the two gaps, the label. `other` is the side it did not run on. */
+function wrongPlot(plot, expected) {
+  if (!plot) return ['no #plot'];
+  const { out, side, cost, clock } = expected;
+  const wrong = plot.tag === 'svg' && plot.role === 'img' ? [] : [`#plot is a <${plot.tag}> with role ${plot.role}`];
+  const sides = out.state === 'ok' ? [[cost, clock], [out.other.tokensUsd, out.other.time]] : [[cost, clock]];
+  for (const [usd, minutes] of sides) {
+    for (const [where, text] of [['the aria-label', plot.label], ['the graph\'s words', plot.words]]) {
+      if (!holdsMoney(text, usd) || !holdsMinutes(text, minutes)) wrong.push(`${where} lacks a side's $${usd.toFixed(2)} and ${minutes.toFixed(1)} min: "${text}"`);
+    }
+  }
+  const named = side === 'skill' ? 'Without the skill' : 'With the skill';
+  if (out.state !== 'ok') {
+    if (/with(out)? the skill/i.test(`${plot.words} ${plot.label}`)) wrong.push(`a second side is drawn with data-state ${out.state}: "${plot.words}"`);
+    return wrong;
+  }
+  if (!plot.words.includes('This session') || !plot.words.includes(named)) wrong.push(`the boxes are not named "This session" and "${named}": "${plot.words}"`);
+  const without = side === 'skill' ? out.other : out.ran, withThem = side === 'skill' ? out.ran : out.other;
+  if (withThem.time <= without.time && withThem.tokensUsd <= without.tokensUsd) {   // one box within the other: the two gaps
+    const gaps = plot.words.split(' | ').filter((word) => /^[−-]/.test(word));
+    if (!gaps.some((word) => holdsMoney(word, out.saved.tokensUsd))) wrong.push(`no gap gives the saved tokens, $${out.saved.tokensUsd.toFixed(2)}: ${JSON.stringify(gaps)}`);
+    if (!gaps.some((word) => holdsMinutes(word, out.saved.time))) wrong.push(`no gap gives the saved time, ${out.saved.time.toFixed(1)} min: ${JSON.stringify(gaps)}`);
+  }
+  return wrong;
+}
+
+test('page-names 3 #plot: an svg with one point per reply, the box of each side with its figures and the two gaps, and an aria-label with the two sides\' figures, on the sample and on a log without the skill', { skip: SKIP }, async (t) => {
+  const browser = await openPage();
+  const sample = await sampleExpected();
+  const { out } = sample;
+  assert.ok(out.ran.time <= out.other.time && out.ran.tokensUsd <= out.other.tokensUsd, 'control: the sample\'s box lies within the other side\'s, so there are two gaps');
+  assert.deepEqual(wrongPlot(await readPlot(browser), sample), [], 'on the sample');
+  assert.match(await shownText(browser, '#key'), /without the skill, as calculated/i, '#key on the sample');
+  const log = madeLog(t, { contexts: cycles(4, UNDER) });        // 20 replies a minute apart: a point of its own for each
+  const expected = await replayExpected(log.form);
+  await giveLog(browser, log.path, log.replies);
+  const plot = await readPlot(browser);
+  assert.deepEqual(wrongPlot(plot, expected), [], 'on a dropped log without the skill');
+  assert.ok(plot.points >= log.replies && plot.points <= log.replies + 2, `the session's path has ${plot.points} points for ${log.replies} replies`);
+  const key = await shownText(browser, '#key');
+  assert.match(key, /with the skill, as calculated/i, '#key on a log without the skill');
+  assert.match(key, /past where the skill ends the job/i, '#key on a log without the skill whose job ends sooner with it');
+});
+
+test('page-names 3 #plot: across is the session\'s clock without its pauses of 15 minutes or more, and a session outside the calculation has its own box alone', { skip: SKIP }, async (t) => {
+  const browser = await openPage();
+  const paused = plainLog(t, { pause: 90 });
+  const expected = await replayExpected(paused.form);
+  assert.ok(expected.a.minutes - expected.clock >= 89, `control: the pause is off the clock: ${expected.a.minutes} min from first line to last, ${expected.clock} without it`);
+  await giveLog(browser, paused.path, paused.replies);
+  const plot = await readPlot(browser);
+  assert.deepEqual(wrongPlot(plot, expected), [], 'on the log with a pause');
+  assert.ok(!holdsMinutes(`${plot.label} ${plot.words}`, expected.a.minutes), `the graph gives the whole span with the pause, ${expected.a.minutes} min: "${plot.label}"`);
+  const name = (await shownSession(browser)).name;
+  assert.ok(holdsMinutes(name, expected.clock), `#log-name "${name}" does not give the clock without the pause, ${expected.clock} min`);
+  const small = madeLog(t, { contexts: [3_000, 5_000] });
+  await openPage();
+  await giveLog(browser, small.path, small.replies);
+  assert.deepEqual(wrongPlot(await readPlot(browser), await replayExpected(small.form, [], { figures: false })), [], 'on the session outside');
+});
+
+test('page-names 3 #tip: under the pointer the graph gives the minute and the dollars so far, and drops them when the pointer leaves', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#graph #plot', '#graph #tip']), []);
+  const { clock, cost } = await sampleExpected();
+  const shown = () => inPage(browser, () => window.__visible(document.querySelector('#tip')));
+  assert.equal(await shown(), false, '#tip before the pointer is on the graph');
+  const at = await inPage(browser, () => {
+    document.querySelector('#plot').scrollIntoView({ block: 'center', behavior: 'instant' });
+    const points = (el) => (el.getAttribute('points') ?? el.getAttribute('d') ?? '').match(/-?\d+(\.\d+)?/g)?.length ?? 0;
+    const path = [...document.querySelectorAll('#plot polyline, #plot path')].sort((a, b) => points(b) - points(a))[0];
+    const box = path.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  });
+  await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
+  await eventually(async () => (await shown() ? [] : ['#tip is not shown with the pointer on the session\'s path']), 3_000);
+  const tip = await shownText(browser, '#tip');
+  const [usd] = moneyIn(tip), [minutes] = minutesIn(tip);
+  assert.ok(minutes > 0 && minutes < clock && usd > 0 && usd <= cost + 0.005, `#tip "${tip}", halfway along a session of ${clock.toFixed(1)} min and $${cost.toFixed(2)}`);
+  await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+  await eventually(async () => (await shown() ? ['#tip stays with the pointer off the graph'] : []), 3_000);
 });
 
 // ---- R5 and page-names 3 (R6): the player and its sample ----
@@ -1016,16 +1385,9 @@ test('R5: the page as it opens and with the replay at its end shows no "made up"
   assert.deepEqual(await said(), [], 'with the replay at its end');
 });
 
-test('R5: a log a visitor gives to #log-file is played in place of the sample', { skip: SKIP }, async (t) => {
+test('R5: a log a visitor gives to #folder is played in place of the sample', { skip: SKIP }, async (t) => {
   const browser = await openPage();
   await dropLog(t, browser);
-});
-
-test('R5, page-names 3: #log-name shows the name that sampleSession() returns', { skip: SKIP }, async () => {
-  const { name } = (await sampleModule()).sampleSession();
-  const browser = await openPage();
-  const shown = await inPage(browser, () => document.querySelector('#log-name')?.textContent.replace(/\s+/g, ' ') ?? null);
-  assert.ok(shown?.includes(name), `#log-name says "${shown}", not "${name}"`);
 });
 
 test('R5, page-names 3: site/make-sample.mjs is there and states its seed at its top', () => {
@@ -1111,11 +1473,11 @@ test('R10 (bar B4): a dropped log leaves the browser by no request', { skip: SKI
   assert.ok(browser.requests.some((request) => request.url === PAGE), 'control: the browser\'s requests are recorded, the page\'s own among them');
   browser.requests.length = 0;
   // Waits for #log-name alone: nothing the cut took out, and no part of the replay that is built later.
-  await browser.setFiles('#log-file', [longLog(t)]);
+  await giveFolder(browser, longLog(t));
   await eventually(async () => {
     const seen = await inPage(browser, () => ({ sample: document.querySelector('#log-name')?.getAttribute('data-sample') ?? null,
       loading: document.body.hasAttribute('data-loading'), error: document.querySelector('#log-error')?.textContent.trim() ?? null }));
-    return seen.sample !== 'true' && !seen.loading && !seen.error ? [] : [`the log was not read: ${JSON.stringify(seen)}`];
+    return seen.sample === 'false' && !seen.loading && !seen.error ? [] : [`the log was not read: ${JSON.stringify(seen)}`];
   });
   await setRange(browser, '#playhead', 'max');
   await sleep(500);
@@ -1150,12 +1512,9 @@ test('R15: the page\'s text holds no "sets the 250k limit" and no "sets 280k"', 
 test('R9, page-names 3: #replay data-ended is "true" with the playhead at the session\'s end, else "false"', { skip: SKIP }, async () => {
   const browser = await openPage();
   assert.deepEqual(await lacking(browser, ['#replay #playhead']), []);
-  const { workingMinutes } = await replayCore();
-  const clock = workingMinutes(await sampleRead(), 15);
-  const max = await inPage(browser, () => Number(document.querySelector('#playhead').max));
-  assert.ok(Math.abs(max - clock) <= 1, `control: the playhead's end is the session's: max ${max}, the clock ${clock} minutes`);
+  assert.equal(await inPage(browser, () => document.querySelector('#playhead').max), '1000', 'control: the playhead runs to 1000');
   const ended = () => inPage(browser, () => document.querySelector('#replay').getAttribute('data-ended'));
-  for (const [head, wanted] of [[0, 'false'], [Math.round(clock / 2), 'false'], ['max', 'true'], [Math.floor(clock) - 1, 'false'], ['max', 'true'], [0, 'false']]) {
+  for (const [head, wanted] of [[0, 'false'], [500, 'false'], [1000, 'true'], [999, 'false'], [1000, 'true'], [0, 'false']]) {
     await setRange(browser, '#playhead', head);
     await eventually(async () => {
       const seen = await ended();
@@ -1308,8 +1667,8 @@ async function billedByTheLists(log, lists) {
   const without = await replayExpected(log.form, log.agents, { lists: {} });
   let shown;
   await eventually(async () => {
-    shown = (await readReplay(browser)).saved.find((count) => count.k === 'bill')?.value;
-    return shown ? [] : ['#r-saved holds no saved bill'];
+    shown = (await readReplay(browser)).hero?.value;
+    return shown ? [] : ['#hero holds no saving'];
   });
   assert.ok(!near(shown, without.saved.bill), `the page bills the job of the call without the lists: saved bill ${shown} USD`);
   const billed = await replayExpected(log.form, log.agents, { lists });
@@ -1399,6 +1758,7 @@ async function bothSides(t, check) {
 
 test('page-names #r-etc: it holds the share right of the two sides beside "without them" and "with them", no "as it ran", and no minutes of his', { skip: SKIP }, async (t) => {
   await bothSides(t, async (browser, { name, withThem, without }) => {
+    await openHow(browser);
     await eventually(async () => {
       const text = await shownText(browser, '#r-etc');
       const wrong = /as it ran/i.test(text) ? [`${name}: #r-etc holds "as it ran": "${text}"`] : [];
@@ -1410,27 +1770,6 @@ test('page-names #r-etc: it holds the share right of the two sides beside "witho
       const his = [without.humanLoad, withThem.humanLoad, without.humanLoad - withThem.humanLoad];
       const held = [...text.matchAll(DURATION)].filter((match) => his.some((minutes) => shows(match, minutes)));
       if (held.length) wrong.push(`${name}: #r-etc holds minutes of his (${held.map((match) => match[0]).join(', ')}): "${text}"`);
-      return wrong;
-    });
-  });
-});
-
-test('page-names, the replay\'s words: the bill\'s small line reads "without them" and "with them" and holds no "as it ran", which the lines of tokens and time keep', { skip: SKIP }, async (t) => {
-  await bothSides(t, async (browser, { name, withThem, without, cost }) => {
-    await eventually(async () => {
-      const bill = await shownText(browser, '#r-saved .count[data-saved="bill"]');
-      const wrong = /as it ran/i.test(bill) ? [`${name}: the bill's line holds "as it ran": "${bill}"`] : [];
-      for (const [side, one] of [['without them', without], ['with them', withThem]]) {
-        const sum = figureBeside(bill, side, DOLLARS);
-        if (!sum || Math.abs(Number(sum[1].replace(/,/g, '')) - one.bill) > Math.max(1, 0.01 * one.bill)) wrong.push(`${name}: the bill beside "${side}" is ${sum?.[0] ?? 'not there'}, not ${one.bill.toFixed(2)} USD: "${bill}"`);
-      }
-      for (const k of ['tokens', 'time']) {
-        const line = await shownText(browser, `#r-saved .count[data-saved="${k}"]`);
-        if (!/as it ran/i.test(line)) wrong.push(`${name}: the line of ${k} no longer says "as it ran": "${line}"`);
-      }
-      const tokens = await shownText(browser, '#r-saved .count[data-saved="tokens"]');
-      const own = figureBeside(tokens, 'as it ran', DOLLARS);
-      if (!own || Math.abs(Number(own[1].replace(/,/g, '')) - cost) > Math.max(1, 0.01 * cost)) wrong.push(`${name}: beside "as it ran" the line of tokens has ${own?.[0] ?? 'no sum'}, the log's own cost is ${cost.toFixed(2)} USD: "${tokens}"`);
       return wrong;
     });
   });
@@ -1454,16 +1793,16 @@ test('page-names, the replay\'s words: the folded table heads the log\'s side "W
 });
 
 /**
- * The line of #replay, outside its folded log, that names the session's agent calls, at the session's end, and #ticker's
- * count of agents there.
+ * The line of section#log, outside the folded log, that names the session's agent calls, at the session's end, and
+ * #k-agents' count of agents there.
  */
 async function callsLine(browser) {
   await setRange(browser, '#playhead', 'max');
-  const { lines, ticker } = await inPage(browser, () => {
-    const holders = [...document.querySelectorAll('#replay *')].filter((el) => !el.closest('#r-log') && [...el.childNodes].some((node) => node.nodeType === 3 && /agent calls?/i.test(node.textContent)));
-    return { lines: [...new Set(holders.map((el) => el.closest('p, li, div, summary, td') ?? el))].map((el) => el.textContent.replace(/\s+/g, ' ').trim()), ticker: document.querySelector('#ticker')?.textContent ?? '' };
+  const { lines, agents } = await inPage(browser, () => {
+    const holders = [...document.querySelectorAll('section#log *')].filter((el) => !el.closest('#r-log, script, style') && [...el.childNodes].some((node) => node.nodeType === 3 && /agent calls?/i.test(node.textContent)));
+    return { lines: [...new Set(holders.map((el) => el.closest('p, li, div, summary, td') ?? el))].map((el) => el.textContent.replace(/\s+/g, ' ').trim()), agents: document.querySelector('#k-agents')?.textContent ?? '' };
   });
-  return { text: lines.join(' '), agents: Number(/(\d+) agents?\b/i.exec(ticker)?.[1]) };
+  return { text: lines.join(' '), agents: Number(/(\d+) agents?\b/i.exec(agents)?.[1]) };
 }
 
 const COUNT_WORDS = ['no', 'one', 'two', 'three'];
@@ -1490,13 +1829,13 @@ async function openCalls(t, { agents = 2, refused = 0, logs }) {
   return browser;
 }
 
-test('page-names, the replay\'s words: where the agent calls named are more than #ticker\'s agents, the line says how many of them started an agent, in "started an agent", and holds no "left a log" (the sample\'s 2 of 3; a dropped log\'s 2 of 3 with 1 log given)', { skip: SKIP }, async (t) => {
+test('page-names, the replay\'s words: where the agent calls named are more than #k-agents\' count, the line says how many of them started an agent, in "started an agent", and holds no "left a log" (the sample\'s 2 of 3; a dropped log\'s 2 of 3 with 1 log given)', { skip: SKIP }, async (t) => {
   // 3 calls, of which 1 starts no agent: on the sample every agent's log is there, on the dropped log one of the two.
   for (const [name, open] of [['the sample', openPage], ['a dropped log', () => openCalls(t, { refused: 1, logs: 1 })]]) {
     const browser = await open();             // one browser serves the pages: open each when its turn comes
     await eventually(async () => {
       const { text, agents } = await callsLine(browser);
-      if (agents !== 2 || !/agent calls?/i.test(text)) return [`control: ${name}: #ticker counts ${agents} agents, and the line of the calls is "${text}"`];
+      if (agents !== 2 || !/agent calls?/i.test(text)) return [`control: ${name}: #k-agents counts ${agents} agents, and the line of the calls is "${text}"`];
       const wrong = countAt(text, 'started an agent', 3, false) === 2 ? [] : [`${name}: the line does not say that 2 of the 3 calls "started an agent": "${text}"`];
       if (/left a log/i.test(text)) wrong.push(`${name}: the line holds "left a log": "${text}"`);
       return wrong;
@@ -1511,6 +1850,7 @@ test('page-names, the replay\'s words: no sentence of #r-limit starts with a cou
   for (const [name, paths, replies] of [['one log', one.path, one.replies], ['two of three logs', some.paths, some.replies]]) {
     const browser = await openPage();
     await giveLog(browser, paths, replies);
+    await openHow(browser);
     await eventually(async () => {
       const text = await shownText(browser, '#r-limit');
       if (!/\blogs?\b/i.test(text)) return [`control: ${name}: #r-limit counts no log: "${text}"`];
@@ -1557,64 +1897,32 @@ test('page-names 2: the small line of the row "Right at a check-in" is "before y
   assert.equal(small, 'before you correct it');
 });
 
-// ---- page-names #r-saved: his time is the third of four counts (after the tests above, whose numbers stand) ----
+// ---- page-names #rows: his time (after the tests above) ----
 
-/** His minutes without the designs less with them, from what replayExpected() gives for the two sides. */
-const hisSaved = ({ side, ran, other }) => (side === 'skill' ? other.humanLoad - ran.humanLoad : ran.humanLoad - other.humanLoad);
-
-/** What the count of his time lacks of `minutes` in its data-value. */
-async function wrongYou(browser, minutes) {
-  const counts = (await readReplay(browser)).saved;
-  const found = counts.filter((count) => count.k === 'you');
-  if (found.length !== 1) return [`#r-saved has ${found.length} counts with data-saved="you", not 1: [${counts.map((count) => count.k)}]`];
-  return near(found[0].value, minutes) ? [] : [`the count of his time has data-value ${found[0].value}, the two sides give ${minutes}`];
-}
-
-test('page-names #r-saved, his time: the count "you" is his minutes without the designs less those with them, gives both sides as "without them" and "with them" with no "as it ran", and says whose time it is', { skip: SKIP }, async (t) => {
-  await bothSides(t, async (browser, { name, withThem, without }) => {
-    const saved = without.humanLoad - withThem.humanLoad;
-    const whose = name.startsWith('the sample') ? /\bauthor['’]s\b/i : /\byour\b/i;
-    await eventually(async () => {
-      const wrong = (await wrongYou(browser, saved)).map((what) => `${name}: ${what}`);
-      const count = (await readReplay(browser)).saved.find((one) => one.k === 'you');
-      if (!count) return wrong;
-      const { text, visible } = count;
-      if (!visible) wrong.push(`${name}: the count of his time is hidden`);
-      if (![...text.matchAll(DURATION)].some((match) => shows(match, saved))) wrong.push(`${name}: the count of his time does not print ${saved.toFixed(1)} min: "${text}"`);
-      for (const [side, one] of [['without them', without], ['with them', withThem]]) {
-        const beside = figureBeside(text, side, DURATION);
-        if (!beside || !shows(beside, one.humanLoad)) wrong.push(`${name}: his time beside "${side}" is ${beside?.[0] ?? 'not there'}, not ${one.humanLoad.toFixed(1)} min: "${text}"`);
-      }
-      if (/as it ran/i.test(text)) wrong.push(`${name}: the count of his time holds "as it ran": "${text}"`);
-      if (!whose.test(text)) wrong.push(`${name}: the count of his time does not say whose time it is (${whose}): "${text}"`);
-      return wrong;
-    });
-  });
-});
-
-test('page-names #r-saved, his time: on a short session where the designs take more of his time than they give back, the count "you" has its data-value under 0', { skip: SKIP }, async (t) => {
+test('page-names #rows, his time: on a short session where the designs take more of his time than they give back, "Your time" saved is under 0 in data-value and printed with "+"', { skip: SKIP }, async (t) => {
   const log = madeLog(t, { contexts: cycles(2, UNDER) });
-  const minutes = hisSaved(await replayExpected(log.form));
-  assert.ok(minutes < -0.5, `control: the function gives this session more of his time with the designs, ${minutes} min saved`);
+  const expected = await replayExpected(log.form);
+  assert.ok(expected.saved.humanLoad < -0.5, `control: the function gives this session more of his time with the designs, ${expected.saved.humanLoad} min saved`);
   const browser = await openWith(t, log);
-  await eventually(() => wrongYou(browser, minutes));
+  await eventually(async () => wrongRows(await readReplay(browser), expected));
 });
 
-test('page-names #r-saved, his time: the count "you" of a dropped log follows #r-there', { skip: SKIP }, async (t) => {
+test('page-names #rows, his time: "Your time" of a dropped log follows #r-there', { skip: SKIP }, async (t) => {
   const log = plainLog(t);
-  const there = hisSaved(await replayExpected(log.form)), away = hisSaved(await replayExpected(log.form, [], { there: false }));
-  assert.ok(Math.abs(there - away) > 0.5, `control: his time saved differs with him there (${there} min) and away (${away} min)`);
+  const there = await replayExpected(log.form), away = await replayExpected(log.form, [], { there: false });
+  assert.ok(Math.abs(there.saved.humanLoad - away.saved.humanLoad) > 0.5, `control: his time saved differs with him there (${there.saved.humanLoad} min) and away (${away.saved.humanLoad} min)`);
   const browser = await openWith(t, log);
-  await eventually(() => wrongYou(browser, there));
+  await eventually(async () => wrongRows(await readReplay(browser), there));
+  await openHow(browser);
   await setCheck(browser, '#r-how input#r-there', false);
-  await eventually(() => wrongYou(browser, away));
+  await eventually(async () => wrongRows(await readReplay(browser), away));
 });
 
 test('page-names, the replay\'s words: where the page was given the log of fewer agents than the calls started, the line of the calls says of how many, in "was given the log", and that the others\' tokens are "not counted"; with each agent\'s log it holds neither phrase', { skip: SKIP }, async (t) => {
   // [the case, how its page opens, the agents started, the logs of agents the page was given]
   const cases = [
     ['1 call of 3 starts none, 1 log of the 2 agents', () => openCalls(t, { refused: 1, logs: 1 }), 2, 1],
-    ['each of the 2 calls starts an agent, as many as #ticker counts, 1 log', () => openCalls(t, { logs: 1 }), 2, 1],
+    ['each of the 2 calls starts an agent, as many as #k-agents counts, 1 log', () => openCalls(t, { logs: 1 }), 2, 1],
     ['the main log alone: each of its 3 calls starts an agent, no agent\'s log', () => openCalls(t, { agents: 3, logs: 0 }), 3, 0],
     ['the sample: 1 call of 3 starts none, each agent\'s log there', openPage, 2, 2],
     ['each of the 2 calls starts an agent, both logs', () => openCalls(t, { logs: 2 }), 2, 2],
@@ -1623,7 +1931,7 @@ test('page-names, the replay\'s words: where the page was given the log of fewer
     const browser = await open();
     await eventually(async () => {
       const { text, agents } = await callsLine(browser);
-      if (agents !== started || !/agent calls?/i.test(text)) return [`control: ${name}: #ticker counts ${agents} agents, and the line of the calls is "${text}"`];
+      if (agents !== started || !/agent calls?/i.test(text)) return [`control: ${name}: #k-agents counts ${agents} agents, and the line of the calls is "${text}"`];
       const wrong = [];
       if (given < started) {
         if (countAt(text, 'was given the log', started, true) !== given) wrong.push(`${name}: the line does not say that the page "was given the log" of ${given}: "${text}"`);
@@ -1649,6 +1957,7 @@ async function logOnARun(t) {
 async function onHow(log, check) {
   const browser = await openPage();
   if (log) await giveLog(browser, log.path, log.replies);
+  await openHow(browser);
   await eventually(async () => check(await shownText(browser, '#r-how'), browser));
 }
 
@@ -1702,78 +2011,12 @@ test('page-names, how it is counted: the sentence on the side that did not run s
   }
 });
 
-/** A count's large figure and the two sides of its small line as printed, each a match of `pattern`: [figure, before the arrow, after it]. */
-function printed(text, pattern) {
-  const [left = '', right = ''] = text.split('→');
-  const before = [...left.matchAll(pattern)];
-  return [before[0], before.length > 1 ? before.at(-1) : undefined, [...right.matchAll(pattern)][0]];
-}
-const MONEY = /\$\s?(\d[\d,]*(?:\.\d+)?)/g;
-const usdOf = (match) => Number(match[1].replace(/,/g, '')), decimalsOf = (match) => (match[1].split('.')[1] ?? '').length;
-/** The minutes of a DURATION's match, and the minutes its last digit stands for. */
-const minutesOf = ([, hours, more, alone]) => (alone !== undefined ? Number(alone) : 60 * Number(hours) + Number(more ?? 0));
-const unitOf = ([, hours, more, alone]) => (alone !== undefined || more !== undefined ? 1 : 60 / 10 ** (hours.split('.')[1] ?? '').length);
-
-/** What the counts of #r-saved and the bill's row of #r-bill lack of one precision. */
-async function wrongPrecision(browser) {
-  const counts = (await readReplay(browser)).saved;
-  const wrong = [];
-  if (counts.map((count) => count.k).join() !== 'bill,tokens,you,time') return [`control: the counts of #r-saved are [${counts.map((count) => count.k)}]`];
-  for (const { k, text } of counts) {
-    const money = k === 'bill' || k === 'tokens';
-    const [figure, one, other] = printed(text, money ? MONEY : DURATION);
-    if (!figure || !one || !other) { wrong.push(`control: the figure and two sides of ${k} are not found in "${text}"`); continue; }
-    if (money && [one, other].some((side) => decimalsOf(side) !== decimalsOf(figure))) wrong.push(`${k}: the sides are not printed at the precision of ${figure[0]}: ${one[0]} and ${other[0]}`);
-    const [value, unit] = money ? [usdOf, 10 ** -decimalsOf(figure)] : [minutesOf, unitOf(figure)];
-    if (Math.abs(Math.abs(value(one) - value(other)) - value(figure)) > unit + 1e-9) wrong.push(`${k}: ${one[0]} and ${other[0]} differ by more or less than ${figure[0]}`);
-  }
-  const bill = await inPage(browser, () => [...document.querySelectorAll('details#r-log #r-bill [data-side][data-field="bill"]')].map((el) => el.textContent.trim()));
-  const sides = bill.map((text) => [...text.matchAll(MONEY)][0]);
-  if (sides.length !== 2 || sides.includes(undefined)) wrong.push(`control: the bill's row of #r-bill is ${JSON.stringify(bill)}`);
-  else if (decimalsOf(sides[0]) !== decimalsOf(sides[1])) wrong.push(`the bill's row of #r-bill prints its sides at two precisions: ${bill.join(' and ')}`);
-  return wrong;
-}
-
-test('page-names #r-saved: the two sides of a count\'s small line are printed at the precision of its large figure, so that they differ by that figure, and #r-bill prints the bill\'s two sides at one precision', { skip: SKIP }, async (t) => {
-  const overSide = madeLog(t, { contexts: cycles(48, UNDER) }), overSaving = madeLog(t, { contexts: cycles(96, UNDER) });
-  const [side, saving] = [await replayExpected(overSide.form), await replayExpected(overSaving.form)];
-  assert.ok(side.saved.bill < 100 && side.ran.bill >= 100 && side.other.bill < 100, `control: one side over 100 USD, the saving and the other side under: ${[side.saved.bill, side.ran.bill, side.other.bill]}`);
-  assert.ok(saving.saved.bill >= 100, `control: a saving on the bill of 100 USD or more: ${saving.saved.bill}`);
-  for (const [name, log] of [['the sample', null], ['a dropped log without the skill, one side over 100 USD', overSide], ['a dropped log with over 100 USD saved', overSaving]]) {
-    const browser = await openPage();
-    if (log) await giveLog(browser, log.path, log.replies);
-    await eventually(async () => (await wrongPrecision(browser)).map((what) => `${name}: ${what}`));
-  }
-});
-
-test('page-names #r-saved, the line of time: where the log has pauses of 15 minutes or more it says they are left out "on both sides" and names the whole span from its first line to its last; with no pause it has no word on pauses', { skip: SKIP }, async (t) => {
-  const { analyse, workingMinutes } = await replayCore();
-  const session = (await sampleModule()).sampleSession();
-  const paused = plainLog(t, { pause: 90 }), plain = plainLog(t);
-  const cases = [['the sample', null, analyse(session.main, Object.values(session.agents)), true],
-    ['a dropped log with a pause of 90 minutes', paused, analyse(paused.form), true], ['a dropped log with no pause', plain, analyse(plain.form), false]];
-  for (const [name, log, a, pauses] of cases) {
-    assert.equal(a.minutes - workingMinutes(a, 15) >= 15, pauses, `control: ${name}: ${a.minutes} minutes from first line to last, ${workingMinutes(a, 15)} without the pauses`);
-    const browser = await openPage();
-    if (log) await giveLog(browser, log.path, log.replies);
-    await eventually(async () => {
-      const line = await shownText(browser, '#r-saved .count[data-saved="time"]');
-      if (!line.includes('→')) return [`control: ${name}: the line of time has no two sides: "${line}"`];
-      if (!pauses) return /pause|on both sides/i.test(line) ? [`${name}: the line of time speaks of pauses: "${line}"`] : [];
-      const wrong = /\bon both sides\b/i.test(line) ? [] : [`${name}: the line of time does not say "on both sides": "${line}"`];
-      if (!/\bfirst line\b[^.;]*\blast\b/i.test(line)) wrong.push(`${name}: the line of time does not name the span from its first line to its last: "${line}"`);
-      if (![...line.matchAll(DURATION)].some((match) => shows(match, a.minutes))) wrong.push(`${name}: the line of time does not give the whole span, ${a.minutes} min: "${line}"`);
-      return wrong;
-    });
-  }
-});
-
 /** The two sentences of page-names.md:53 on a job under ("below") or over ("above") the rows of `who`, there or away. */
 async function markSentences(mark, who, there) {
   const works = Object.values((await calc()).R_JOBS).filter((job) => job.there === there).map((job) => job.work);
   const [size, ran, scaled] = mark === 'below' ? [Math.min(...works), 'from', 'down'] : [Math.max(...works), 'up to', 'up'];
   return `This job is ${mark === 'below' ? 'smaller' : 'larger'} than the jobs the calculation ran with ${who} ${there ? 'there' : 'away'} (${ran} ${size}M). `
-    + `Each large figure above rests in part on the ${size}M job's figures, scaled ${scaled} to this job's size, and in part on figures worked out at this job's size.`;
+    + `Each of this session's savings above rests in part on the ${size}M job's figures, scaled ${scaled} to this job's size, and in part on figures worked out at this job's size.`;
 }
 const holdsText = (shown, wanted) => shown.replaceAll('’', "'").includes(wanted);
 
@@ -1786,6 +2029,7 @@ async function holdsMark(t, contexts, mark) {
   }
   const browser = await openPage();
   await giveLog(browser, log.path, log.replies);
+  await openHow(browser);
   for (const there of [true, false]) {
     await setCheck(browser, '#r-how input#r-there', there);
     const wanted = await markSentences(mark, 'you', there);
@@ -1796,10 +2040,10 @@ async function holdsMark(t, contexts, mark) {
   }
 }
 
-test('page-names, how it is counted: a job over the calculation\'s rows is said to be larger than the jobs it ran, up to the largest of that kind (5M with you there, 16M away), whose figures each large figure rests on in part, scaled up', { skip: SKIP },
+test('page-names, how it is counted: a job over the calculation\'s rows is said to be larger than the jobs it ran, up to the largest of that kind (5M with you there, 16M away), whose figures each saving rests on in part, scaled up', { skip: SKIP },
   (t) => holdsMark(t, cycles(260, UNDER), 'above'));
 
-test('page-names, how it is counted: a dropped log\'s job under the calculation\'s rows is said to be smaller than the jobs it ran, from the smallest of that kind (1M with you there, 5M away), whose figures each large figure rests on in part, scaled down', { skip: SKIP },
+test('page-names, how it is counted: a dropped log\'s job under the calculation\'s rows is said to be smaller than the jobs it ran, from the smallest of that kind (1M with you there, 5M away), whose figures each saving rests on in part, scaled down', { skip: SKIP },
   (t) => holdsMark(t, cycles(3, UNDER), 'below'));
 
 test('page-names, how it is counted: #r-how holds no "extend the", no "figure of a run" and no "take the largest job\'s", on a job under the rows, over them, between them, on one of the runs and too small for a figure', { skip: SKIP }, async (t) => {
@@ -2151,4 +2395,397 @@ test('page-names 2: at 1440x900 as the page opens, the left column\'s last box, 
   const said = `the left column ends at ${block.bottom} px, #copy-link at ${copy.bottom} px`;
   t.diagnostic(said);
   assert.ok(Math.abs(block.bottom - copy.bottom) <= 60, said);
+});
+
+// ---- page-names 3: the session's line, the ways in, the folder's sessions together, the one pay and the page's hooks ----
+
+test('page-names 3 #log-name: the sample\'s line is "A real session" with its clock, its replies and its agents, and no part of the page prints sample.mjs\'s name', { skip: SKIP }, async () => {
+  const { clock, a } = await sampleExpected();
+  const session = (await sampleModule()).sampleSession();
+  const agents = Object.keys(session.agents).length;
+  const browser = await openPage();
+  const line = await shownText(browser, '#log-name');
+  assert.ok(line.startsWith('A real session · ') && holdsMinutes(line, clock), `the line is "${line}", for a clock of ${clock.toFixed(1)} min`);
+  assert.deepEqual(line.split(' · ').slice(2), [`${a.totals.calls} replies`, `${agents} agents`], `the line is "${line}"`);
+  const text = await pageText(browser);
+  assert.deepEqual([/seeded draw/i.test(text), text.includes(session.name)], [false, false], 'sample.mjs\'s name on the page');
+});
+
+test('page-names 3 #log-name: a given session\'s line begins "Your" and gives its clock, its replies and its agents, and while it is read it says how much is read', { skip: SKIP }, async (t) => {
+  const log = madeSessions(t, { main: grown([4_000, 16_000], 2_000, 399), agents: Array(2).fill(grown([12_000, 0], 35_000, 4)) });
+  const expected = await replayExpected(log.form, log.agents, { figures: false });
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#log-name', 'input#folder']), []);
+  await inPage(browser, () => {
+    window.__lines = [];
+    const line = document.querySelector('#log-name');
+    new MutationObserver(() => window.__lines.push(line.textContent.replace(/\s+/g, ' ').trim())).observe(line, { subtree: true, childList: true, characterData: true });
+  });
+  await giveLog(browser, log.paths, log.replies);
+  const line = await shownText(browser, '#log-name');
+  assert.ok(line.startsWith('Your ') && holdsMinutes(line, expected.clock), `the line is "${line}", for a clock of ${expected.clock.toFixed(1)} min`);
+  assert.deepEqual(line.split(' · ').slice(-2), [`${log.replies} replies`, '2 agents'], `the line is "${line}"`);
+  const seen = await inPage(browser, () => window.__lines);
+  assert.ok(seen.some((words) => /^Reading .+ of .+/.test(words)), `no line said how much is read: ${JSON.stringify(seen.slice(0, 4))}`);
+});
+
+/** A session's id that is its own: eight of one digit and so on. */
+const idOf = (n) => `${String(n % 10).repeat(8)}-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+/**
+ * A folder of four sessions, the largest first: one without the skill, one that ran with it, one without it that passed
+ * 250k, and one too small for a figure. Each was last written at noon of its own day.
+ */
+function fourSessions(t) {
+  const made = [
+    ['03-05', { contexts: cycles(24, UNDER) }],
+    ['02-01', { contexts: cycles(12, UNDER), type: 'agent-swarm:agent-swarm-helper', calls: 2 }],
+    ['02-10', { contexts: cycles(6, OVER) }],
+    ['02-20', { contexts: [3_000, 5_000] }],
+  ];
+  return made.map(([day, more], n) => ({ id: idOf(n + 1), ...madeLog(t, { id: idOf(n + 1), used: new Date(`2026-${day}T12:00:00Z`), ...more }) }));
+}
+
+/** The four sessions' results at a pay, and the second figure's sums as P :583-599 makes them. */
+async function together(sessions, pay = 40) {
+  const each = [];
+  for (const one of sessions) each.push(await replayExpected(one.form, [], { pay, figures: false }));
+  const counted = each.filter((x) => x.out.state === 'ok' && x.saved.bill !== null);
+  const could = counted.filter((x) => x.side === 'noskill'), did = counted.filter((x) => x.side === 'skill');
+  const sum = (list, field) => list.reduce((total, x) => total + x.saved[field], 0);
+  return { each, could, did, out: each.length - counted.length, figure: sum(could, 'bill'), usd: sum(could, 'tokensUsd'), time: sum(could, 'time'), his: sum(could, 'humanLoad'), ran: sum(did, 'bill') };
+}
+
+const readAll = (browser) => inPage(browser, () => {
+  const text = (selector) => document.querySelector(selector)?.textContent.replace(/\s+/g, ' ').trim() ?? null;
+  const go = document.querySelector('#sum-go');
+  return { state: document.querySelector('#all')?.getAttribute('data-state') ?? null, hero: text('#all-hero'),
+    value: document.querySelector('#all-hero')?.getAttribute('data-value') ?? null, kicker: text('#all-kicker'), line: text('#all-line'),
+    sentence: window.__visible(document.querySelector('#all-p')), go: go && window.__visible(go) ? go.textContent.trim() : null,
+    pick: window.__visible(document.querySelector('#pick')),
+    options: [...document.querySelectorAll('#sessions option')].map((o) => ({ id: o.getAttribute('data-id'), side: o.getAttribute('data-side'), state: o.getAttribute('data-state'), bill: o.getAttribute('data-bill'), text: o.textContent.replace(/\s+/g, ' ').trim() })) };
+});
+
+/** Gives a folder's files and waits until the second figure has read them: #all data-state done. */
+async function giveSessions(browser, sessions) {
+  await giveFolder(browser, sessions.map((one) => one.path));
+  await eventually(async () => {
+    const seen = await readAll(browser);
+    return seen.state === 'done' ? [] : [`#all data-state="${seen.state}", not "done": ${seen.line}`];
+  }, 30_000);
+}
+
+test('page-names 3 #all: a dash with data-state="none" before a folder; a folder\'s sessions then count up, "reading" to "done", into the savings of those that ran without the skill, with a line on the days, on those that ran with it and on those not counted', { skip: SKIP }, async (t) => {
+  const sessions = fourSessions(t);
+  const expected = await together(sessions);
+  assert.deepEqual(expected.each.map((x) => [x.out.state, x.side]), [['ok', 'noskill'], ['ok', 'skill'], ['ok', 'noskill'], ['outside', 'noskill']], 'control: the four made sessions');
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#all', '#all-kicker', '#all-hero', '#all-p', '#all-line', '#sum-go']), []);
+  const before = await readAll(browser);
+  assert.deepEqual([before.state, before.hero, before.value, before.kicker, before.sentence, before.go, before.pick], ['none', '–', null, 'Your sessions together', false, null, false], 'before a folder is open');
+  await inPage(browser, () => {
+    window.__states = [];
+    const all = document.querySelector('#all');
+    new MutationObserver(() => window.__states.push(all.getAttribute('data-state'))).observe(all, { attributes: true, attributeFilter: ['data-state'] });
+  });
+  await giveSessions(browser, sessions);
+  const seen = await readAll(browser);
+  assert.deepEqual([...new Set(await inPage(browser, () => window.__states))], ['reading', 'done'], 'the states of #all');
+  assert.ok(near(seen.value, expected.figure), `#all-hero data-value ${seen.value}, the two without the skill save ${expected.figure}`);
+  assert.ok(holdsMoney(seen.hero, expected.figure), `#all-hero prints "${seen.hero}" for ${expected.figure}`);
+  assert.equal(seen.kicker, expected.figure < 0 ? 'By the calculation the skill costs 2 of your 4 sessions more:' : 'In 2 of your 4 sessions the skill could save');
+  assert.ok(seen.sentence && seen.go === null, `the line stands and #sum-go is gone when done: ${seen.sentence}, "${seen.go}"`);
+  const line = seen.line.replaceAll('’', "'");
+  assert.ok(line.includes('2026-02-01 to 2026-03-05'), `the line does not name the days: "${line}"`);
+  assert.ok(/1 session ran with it/.test(line) && holdsMoney(line, expected.ran), `the line on the session that ran with the skill, $${expected.ran.toFixed(2)}: "${line}"`);
+  assert.match(line, /1 session not counted/, 'the line on the session outside');
+  assert.ok(holdsMoney(line, expected.usd) && holdsMinutes(line, expected.time) && holdsMinutes(line, expected.his),
+    `the line's sums of those without the skill: tokens $${expected.usd.toFixed(2)}, time ${expected.time.toFixed(1)} min, his ${expected.his.toFixed(1)} min: "${line}"`);
+});
+
+test('page-names 3 #pick, #sessions: hidden for one session; for a folder, its sessions largest first with data-id, data-side, data-state and data-bill, the largest one shown and played, and a picked one shown in its place', { skip: SKIP }, async (t) => {
+  const sessions = fourSessions(t);
+  const expected = await together(sessions);
+  const browser = await openPage();
+  await giveLog(browser, sessions[2].path, sessions[2].replies);
+  assert.equal((await readAll(browser)).pick, false, '#pick with one session');
+  await openPage();
+  await inPage(browser, () => {
+    const button = document.querySelector('#play');
+    new MutationObserver(() => { window.__played ||= button.textContent.trim() === 'Pause'; }).observe(button, { subtree: true, childList: true, characterData: true });
+  });
+  await giveSessions(browser, [sessions[2], sessions[0], sessions[3], sessions[1]]);
+  await showsLog(browser, sessions[0].replies);
+  const seen = await readAll(browser);
+  assert.equal(seen.pick, true, '#pick with four sessions');
+  assert.equal(await inPage(browser, () => window.__played === true), true, 'the largest session does not play when it is shown');
+  assert.deepEqual(seen.options.map((o) => [o.id, o.side, o.state]), sessions.map((one, n) => [one.id, expected.each[n].side, expected.each[n].out.state]), 'the options');
+  seen.options.forEach((option, n) => {
+    const bill = expected.each[n].saved?.bill ?? null;
+    if (bill === null) assert.equal(option.bill, '', `data-bill of option ${n}, a session with no saving`);
+    else assert.ok(/^-?\d+(\.\d{1,2})?$/.test(option.bill) && Math.abs(Number(option.bill) - bill) <= 0.005 + 1e-9, `data-bill of option ${n} is "${option.bill}", the saving is ${bill}`);
+  });
+  await eventually(() => wrongReplay(browser, expected.each[0]));
+  await inPage(browser, () => {
+    const pick = document.querySelector('#sessions');
+    pick.value = pick.options[1].value;
+    pick.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await showsLog(browser, sessions[1].replies);
+  await eventually(() => wrongReplay(browser, expected.each[1]));
+});
+
+test('page-names 3 #sessions: of a folder of 201 sessions it holds the 200 largest', { skip: SKIP }, async (t) => {
+  const sessions = Array.from({ length: 201 }, (_, n) => ({ id: idOf(n + 1), ...madeLog(t, { id: idOf(n + 1), contexts: n === 77 ? [30_000] : [30_000, 90_000] }) }));
+  const browser = await openPage();
+  await giveFolder(browser, sessions.map((one) => one.path));
+  await eventually(async () => {
+    const ids = (await readAll(browser)).options.map((o) => o.id);
+    return ids.length === 200 && !ids.includes(sessions[77].id) ? [] : [`#sessions has ${ids.length} options, the smallest among them: ${ids.includes(sessions[77].id)}`];
+  }, 30_000);
+});
+
+test('page-names 3 #sum-go: "Stop" while the page reads, which stops the second figure with data-state="stopped", and "Go on", which reads the rest', { skip: SKIP }, async (t) => {
+  const sessions = fourSessions(t);
+  const expected = await together(sessions);
+  assert.ok(Math.abs(expected.figure - expected.each[0].saved.bill) > 0.01, 'control: the third session moves the figure');
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#all', '#sum-go']), []);
+  await inPage(browser, () => {
+    const all = document.querySelector('#all');
+    window.__stop = new MutationObserver(() => {
+      const go = document.querySelector('#sum-go');
+      if (all.getAttribute('data-state') === 'reading' && window.__visible(go) && go.textContent.trim() === 'Stop') { window.__stop.disconnect(); window.__clicked = true; go.click(); }
+    });
+    window.__stop.observe(all, { attributes: true, childList: true, characterData: true, subtree: true });
+  });
+  await giveFolder(browser, sessions.map((one) => one.path));
+  await eventually(async () => {
+    const seen = await readAll(browser);
+    return seen.state === 'stopped' && seen.go === 'Go on' ? [] : [`after "Stop" (clicked: ${await inPage(browser, () => window.__clicked === true)}): data-state="${seen.state}", #sum-go "${seen.go}"`];
+  });
+  const stopped = await readAll(browser);
+  assert.ok(stopped.options.some((o) => !o.state), `each of the sessions is read after "Stop": ${JSON.stringify(stopped.options.map((o) => o.state))}`);
+  assert.ok(!near(stopped.value, expected.figure), `the stopped figure is the whole folder's, ${stopped.value}`);
+  await inPage(browser, () => document.querySelector('#sum-go').click());
+  await eventually(async () => {
+    const seen = await readAll(browser);
+    return seen.state === 'done' && near(seen.value, expected.figure) && seen.go === null ? [] : [`after "Go on": data-state="${seen.state}", #all-hero ${seen.value}, wanted ${expected.figure}`];
+  });
+});
+
+test('page-names 3 #log-pay: the card\'s pay, 10 to 200 in steps of 1, is the first block\'s: each follows the other, a change draws both blocks and the second figure with no file read again, and a value outside changes nothing and gives way on leaving', { skip: SKIP }, async (t) => {
+  const sessions = fourSessions(t);
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#log-pay', '#pay']), []);
+  const field = () => inPage(browser, () => {
+    const card = document.querySelector('#log-pay');
+    return { type: card.type, min: card.min, max: card.max, step: card.step, card: card.value, first: document.querySelector('#pay').value,
+      inside: Boolean(card.closest('#replay')), bill: document.querySelector('#slip [data-setup="skill"][data-field="bill"]')?.getAttribute('data-value') ?? null };
+  });
+  const opened = await field();
+  assert.deepEqual([opened.type, opened.min, opened.max, opened.step, opened.card, opened.first, opened.inside], ['number', '10', '200', '1', '40', '40', true]);
+  await giveSessions(browser, sessions);
+  await showsLog(browser, sessions[0].replies);
+  await inPage(browser, () => {
+    window.__reads = 0;
+    for (const name of ['stream', 'text', 'arrayBuffer']) {
+      const read = Blob.prototype[name];
+      Blob.prototype[name] = function (...args) { window.__reads += 1; return read.apply(this, args); };
+    }
+    for (const name of ['readAsText', 'readAsArrayBuffer']) {
+      const read = FileReader.prototype[name];
+      FileReader.prototype[name] = function (...args) { window.__reads += 1; return read.apply(this, args); };
+    }
+  });
+  const atPay = async (pay, who) => {
+    const expected = await together(sessions, pay), rows = await rowsAt({ pay });
+    await eventually(async () => {
+      const [seen, all, replay] = [await field(), await readAll(browser), await wrongReplay(browser, expected.each[0])];
+      const wrong = [...replay];
+      if (seen.card !== String(pay) || seen.first !== String(pay)) wrong.push(`${who}: #log-pay ${seen.card}, #pay ${seen.first}, not ${pay}`);
+      if (!near(seen.bill, rows.skill.bill)) wrong.push(`${who}: the first block's bill of this skill is ${seen.bill}, at pay ${pay} it is ${rows.skill.bill}`);
+      if (!near(all.value, expected.figure)) wrong.push(`${who}: #all-hero ${all.value}, at pay ${pay} it is ${expected.figure}`);
+      return wrong;
+    });
+  };
+  await setRange(browser, '#log-pay', 100);
+  await atPay(100, 'after #log-pay');
+  await setRange(browser, '#pay', 60);
+  await atPay(60, 'after #pay');
+  assert.equal(await inPage(browser, () => window.__reads), 0, 'a file was read again for a change of the pay');
+  for (const outside of ['5', '500']) {
+    await inPage(browser, () => { const card = document.querySelector('#log-pay'); card.focus(); card.select(); });
+    await browser.send('Input.insertText', { text: outside });
+    await sleep(300);
+    const typed = await field(), all = await readAll(browser);
+    assert.deepEqual([typed.card, typed.first], [outside, '60'], `with ${outside} in the field`);
+    assert.ok(near(typed.bill, (await rowsAt({ pay: 60 })).skill.bill) && near(all.value, (await together(sessions, 60)).figure), `a figure moved with ${outside} in the field`);
+    await browser.press('Tab');
+    await atPay(60, `on leaving the field with ${outside}`);
+  }
+});
+
+/** Fires a drag of made files over the page, and with `drop` the drop. */
+const drag = (browser, files, drop) => inPage(browser, (files, drop) => {
+  const data = new DataTransfer();
+  for (const [name, text] of files) data.items.add(new File([text], name));
+  for (const type of drop ? ['drop'] : ['dragenter', 'dragover']) document.body.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }));
+}, files, drop);
+
+test('page-names 3, a drop: files dropped on the page are taken as #folder\'s are, sessions grouped and the largest shown, with #drop shown while they hang over the page', { skip: SKIP }, async (t) => {
+  const sessions = fourSessions(t).slice(0, 2);
+  const files = sessions.map((one) => [`${one.id}.jsonl`, readFileSync(one.path, 'utf8')]).reverse();   // the smaller first
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#drop', 'input#folder']), []);
+  const shown = () => inPage(browser, () => window.__visible(document.querySelector('#drop')));
+  assert.equal(await shown(), false, '#drop before a drag');
+  await drag(browser, files, false);
+  await eventually(async () => (await shown() ? [] : ['#drop is not shown while files hang over the page']), 3_000);
+  await drag(browser, files, true);
+  await showsLog(browser, sessions[0].replies);
+  assert.equal(await shown(), false, '#drop after the drop');
+  await eventually(async () => {
+    const seen = await readAll(browser);
+    return seen.pick && seen.options.map((o) => o.id).join() === sessions.map((one) => one.id).join() && seen.state === 'done' ? [] : [`#sessions after the drop: ${JSON.stringify([seen.pick, seen.options.map((o) => o.id), seen.state])}`];
+  });
+});
+
+const NO_SESSION = 'There is no session in that folder. Sessions are the .jsonl files under .claude/projects.';
+const errorSays = (browser, words) => eventually(async () => {
+  const text = await shownText(browser, '#log-error');
+  return words.test(text) ? [] : [`#log-error says "${text}", not ${words}`];
+});
+
+/** A session's file whose log holds a typed message and no reply of a model. */
+function silentLog(t) {
+  const one = madeLog(t, { id: idOf(9), contexts: [3_000] });
+  writeFileSync(one.path, `${readFileSync(one.path, 'utf8').split('\n').filter((line) => line && !line.includes('"type":"assistant"')).join('\n')}\n`);
+  return { id: idOf(9), ...one };
+}
+
+test('page-names 3 #log-error: role="alert", with P\'s sentences for a folder with no session and for a session with no reply of a model', { skip: SKIP }, async (t) => {
+  const [full] = fourSessions(t), silent = silentLog(t);
+  const note = join(dirname(full.path), 'notes.txt');
+  writeFileSync(note, 'no session\n');
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#log-error[role="alert"]', 'input#folder']), []);
+  assert.equal(await shownText(browser, '#log-error'), '', '#log-error as the page opens');
+  await giveFolder(browser, [note]);
+  await errorSays(browser, new RegExp(NO_SESSION.replace(/[.]/g, '\\.')));
+  await openPage();
+  await giveSessions(browser, [full, silent]);
+  await showsLog(browser, full.replies);
+  assert.equal(await shownText(browser, '#log-error'), '', '#log-error with a session that reads');
+  await inPage(browser, () => {
+    const pick = document.querySelector('#sessions');
+    pick.value = pick.options[1].value;
+    pick.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await errorSays(browser, /No reply of a model stands in this session\./);
+});
+
+test('page-names 3 #log-error: a session the browser cannot read is said so, marked data-state="unread", and the largest one that reads is shown', { skip: SKIP }, async (t) => {
+  const sessions = fourSessions(t).slice(0, 3);
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#log-error', 'input#folder']), []);
+  // The largest session's file fails to read, as a browser fails a log that changed after the pick.
+  await inPage(browser, (name) => {
+    const fail = () => { throw new DOMException('network error', 'NotReadableError'); };
+    for (const method of ['stream', 'text', 'arrayBuffer', 'slice']) {
+      const real = Blob.prototype[method];
+      File.prototype[method] = function (...args) { return this.name === name ? fail() : real.apply(this, args); };
+    }
+    for (const method of ['readAsText', 'readAsArrayBuffer']) {
+      const real = FileReader.prototype[method];
+      FileReader.prototype[method] = function (blob, ...args) { return blob.name === name ? fail() : real.call(this, blob, ...args); };
+    }
+  }, `${sessions[0].id}.jsonl`);
+  await giveFolder(browser, sessions.map((one) => one.path));
+  await showsLog(browser, sessions[1].replies);
+  await errorSays(browser, /could not be read/i);
+  await eventually(async () => {
+    const seen = await readAll(browser);
+    return seen.state === 'done' && seen.options[0]?.state === 'unread' ? [] : [`#all data-state="${seen.state}", the largest session's option data-state="${seen.options[0]?.state}", not "unread"`];
+  });
+});
+
+test('page-names 3 #log-error: an error of the page\'s own script is not written into it', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  assert.deepEqual(await lacking(browser, ['#log-error', '#open']), [], 'control: the new way in is there');
+  await inPage(browser, () => {
+    setTimeout(() => { throw new Error('made by the test'); }, 0);
+    setTimeout(() => { Promise.reject(new Error('made by the test')); }, 0);
+  });
+  await sleep(500);
+  assert.equal(await shownText(browser, '#log-error'), '');
+  assert.ok(browser.errors.some((error) => error.includes('made by the test')), 'control: the error was raised in the page');
+});
+
+/** A copy of the page's folder whose index.html loads a sessions.js, in the place of its comment `sessions`, that sets SwarmSessions. */
+function pageWith(t, sessions) {
+  const folder = mkdtempSync(join(tmpdir(), 'site-spec-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  cpSync(SITE, folder, { recursive: true, filter: (path) => path !== join(SITE, 'tests') });
+  const index = readFileSync(join(folder, 'index.html'), 'utf8');
+  assert.equal(index.split('<!-- sessions -->').length, 2, 'index.html holds the comment "sessions" once');
+  writeFileSync(join(folder, 'index.html'), index.replace('<!-- sessions -->', '<script src="sessions.js"></script>'));
+  writeFileSync(join(folder, 'sessions.js'), `SwarmSessions = ${JSON.stringify(sessions)};\n`);
+  return pathToFileURL(join(folder, 'index.html')).href;
+}
+
+/** Two made sessions as sessions.js holds them, each log through bare(). The first has two agents. */
+async function twoHooked(t) {
+  const { bare } = await replayCore();
+  const first = madeSessions(t, { main: grown([4_000, 16_000], 40_000, 9), agents: [grown([12_000, 0], 35_000, 4), grown([12_000, 0], 40_000, 29)] });
+  const second = madeLog(t, { contexts: cycles(6, OVER) });
+  return [{ name: 'The first made session', main: bare(first.form), agents: first.agents.map((form) => bare(form)) },
+    { name: 'The second made session', main: bare(second.form), agents: [] }];
+}
+
+test('page-names 3, the hooks: with a sessions.js that sets SwarmSessions the page opens with the first of them, not its sample, and #sessions lists them by name, #pick hidden for one', { skip: SKIP }, async (t) => {
+  const [first, second] = await twoHooked(t);
+  const expected = [await replayExpected(first.main, first.agents, { figures: false }), await replayExpected(second.main, [], { figures: false })];
+  const browser = await openPage();
+  await openAt(browser, pageWith(t, [first, second]));
+  const seen = await shownSession(browser), all = await readAll(browser);
+  assert.ok(seen.sample === 'false' && seen.name.includes(first.name), `#log-name data-sample=${seen.sample}: "${seen.name}"`);
+  assert.equal(all.pick, true, '#pick with two sessions');
+  assert.deepEqual(all.options.map((o) => [first.name, second.name].find((name) => o.text.includes(name)) ?? o.text), [first.name, second.name], 'the options of #sessions');
+  await eventually(async () => wrongHero(await readReplay(browser), expected[0]));
+  await inPage(browser, () => {
+    const pick = document.querySelector('#sessions');
+    pick.value = pick.options[1].value;
+    pick.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await eventually(async () => {
+    const name = (await shownSession(browser)).name;
+    return [...(name.includes(second.name) ? [] : [`#log-name after the pick: "${name}"`]), ...wrongHero(await readReplay(browser), expected[1])];
+  });
+  await openAt(browser, pageWith(t, [second]));
+  assert.equal((await readAll(browser)).pick, false, '#pick with one session');
+});
+
+test('page-names 3, the hooks: the hash #log&agent=1 opens with the second agent of the first session, as a session by itself, named after it', { skip: SKIP }, async (t) => {
+  const [first, second] = await twoHooked(t);
+  const agent = first.agents[1];
+  const expected = await replayExpected(agent, [], { figures: false });
+  const browser = await openPage();
+  await openAt(browser, `${pageWith(t, [first, second])}#log&agent=1`);
+  const name = (await shownSession(browser)).name;
+  assert.ok(name.startsWith(`${first.name}: one of its agents, by itself`), `#log-name: "${name}"`);
+  assert.ok(name.split(' · ').includes(`${agent.calls.length} replies`), `#log-name does not give the agent's ${agent.calls.length} replies: "${name}"`);
+  await eventually(async () => wrongHero(await readReplay(browser), expected));
+});
+
+test('page-names 3, the hooks: the hash #log&frame=<0 to 1> holds the card still at that share of the session\'s clock, and it does not play by itself', { skip: SKIP }, async () => {
+  const browser = await openPage();
+  for (const [frame, head, ended] of [['0.5', 500, 'false'], ['0', 0, 'false'], ['1', 1000, 'true']]) {
+    await openAt(browser, `${PAGE}#log&frame=${frame}`);
+    assert.deepEqual(await lacking(browser, ['#replay #playhead', '#play']), []);
+    await inPage(browser, () => document.querySelector('#replay').scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await sleep(900);
+    const seen = await readHead(browser);
+    assert.deepEqual([seen.value, seen.ended, seen.play], [head, ended, 'Play'], `#log&frame=${frame}`);
+  }
 });
