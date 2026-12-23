@@ -17,12 +17,12 @@ The equation in USD: your pay 40 USD an hour, a token 0.690 USD per million.
 
 2. A job of 5M tokens of work, with you there, under four setups
                          No skill   Light skill   Heavy skill   This skill
-   Tokens, USD             372.14        372.14        339.82       209.81
-   The job takes           31.2 h        29.6 h         5.5 h        8.0 h
-   Your time              704 min       611 min       183 min      245 min
-   Your time, USD          469.52        407.56        121.94       163.07
-   The bill, USD           841.66        779.69        461.76       372.88
-   Right at a check-in     87.00%        93.50%        99.96%       99.96%
+   Tokens, USD             398.65        384.94        341.66       212.14
+   The job takes           32.9 h        30.4 h         5.5 h        8.1 h
+   Your time              832 min       713 min       185 min      249 min
+   Your time, USD          554.94        475.16        123.62       165.90
+   The bill, USD           953.59        860.09        465.28       378.04
+   Right at a check-in     87.00%        93.50%        99.00%       98.00%
    The USD here stand at the ledger's own prices; --price and --switch move parts 1 and 3.
 
 3. When a question to you pays
@@ -99,7 +99,7 @@ A number stands here with its reason: what it is made of, or why it has its size
 |---|---|---|
 | A switch of context of the human | 7.5 minutes | A switch has two parts: getting into the job, which is reading what the session wrote while you were away and recalling where the job stands, and getting back into the work you left. The author puts his own at 5 to 10 minutes in one place and at about 20 in his notes. The script takes the middle of the lower one, so that the table leans less on this value; at 40 to 100 USD an hour the three answers below are the same with 20. `--switch` sets yours in parts 1 and 3; part 2 does not take it. An answer you give while you are there costs no switch, and one that interrupts you costs a whole one. |
 | An hour of the human's waiting | a quarter of the pay | While a build runs the human does other work, at a loss. Part 3 counts it; the bill of part 2 leaves your waiting out. |
-| What a compaction keeps of a session's content | 85% in the chat, 99.9% with plan files | 85% is the author's assumption on the content of a session. The next summary is written from the last one, so in the chat the loss adds up: 52.2% is left after 4 compactions and 3.9% after 20. What is published for real sessions is another share: of the constraints the users gave before a compaction, 81% were kept (arXiv 2610.31778, section 4.2). With the plan and the spec kept up during the work, the session after a compaction reads them again. 99.9% comes from one event of a loss in the logs, marked there as not sure, read back through the same rule: a guess. None of the jobs counted here ran without plan files. |
+| What a compaction keeps of a session's content | 85% in the chat, 95.5% with this skill's plan files, 97.4% with the heavy skill's | 85% is the author's assumption on the content of a session. The next summary is written from the last one, so in the chat the loss adds up: 52.2% is left after 4 compactions and 3.9% after 20. What is published for real sessions is another share: of the constraints the users gave before a compaction, 81% were kept (arXiv 2610.31778, section 4.2). With the plan and the spec kept up during the work, the session after a compaction reads them again. The two values with plan files are set so that "Right at a check-in" comes out at the author's own figures for a job of 5M tokens of work with you there: 98% with this skill, 99% with the heavy skill. One event of a loss in the logs, marked there as not sure, would give 99.9%. None of the jobs counted here ran without plan files. |
 
 **The ledger**
 
@@ -128,6 +128,7 @@ The ledger's own cells stand in shared.md. Below is what calc-core.mjs exports: 
 | Heavy skill: add clockOff, once a job | 17.5 | 17.5 | 17.5 | 17.5 | columns.md:147 (guess) |
 | Heavy skill: add his | 0 | 0 | -7.74 | -12.9 | columns.md:147 (guess) |
 | Heavy skill: add his, once a job | 43.5 | 43.5 | 43.5 | 43.5 | columns.md:147 (guess) |
+| Heavy skill: set f | 0.9737 | 0.9737 | 0.9737 | 0.9737 | SPEC-16.md:25 (guess) |
 | Heavy skill: set waits, once a job | 60.5 | 60.5 | 0 | 0 | columns.md:117 (guess) |
 | Heavy skill: set waits | 0 | 0 | 46 | 91.29 | columns.md:117 (guess) |
 | Heavy skill: set shared, once a job | 1 | 1 | 1 | 1 | columns.md:147 (guess) |
@@ -147,9 +148,9 @@ Switch a design of this skill off and run it again: `--off` takes its number or 
 node calculate.mjs --pay 40 --off 5
 ```
 
-- **Against no skill:** at the four jobs the ledger is counted at (1M and 5M of work with you there, 5M and 16M with you away), no skill takes more USD of tokens and more of your time than this skill, so no pay turns their order there. At 5M with you there and 40 USD an hour the bills are 841.66 and 372.88 USD, of which your time is 469.52 and 163.07.
-- **A small job:** at 40 USD an hour with you there, no skill has the lower bill at 0.2M and 0.25M of work, and with you away at none of the sizes that `node calculate.mjs --by work --away` prints.
-- **Design 5, the plan files:** with it off, at 5M with you there, this skill's bill goes from 372.88 to 493.06 USD, and its share right at a check-in from 99.96% to 51.28%. That is under no skill's 87.00%: no skill's job is slower, so it gets more of your looks per compaction.
+- **Against no skill:** at the four jobs the ledger is counted at (1M and 5M of work with you there, 5M and 16M with you away), no skill takes more USD of tokens and more of your time than this skill, so no pay turns their order there. At 5M with you there and 40 USD an hour the bills are 953.59 and 378.04 USD, of which your time is 554.94 and 165.90.
+- **A small job:** at 40 USD an hour with you there, no skill has the lower bill at 0.2M of work, and with you away at none of the sizes that `node calculate.mjs --by work --away` prints.
+- **Design 5, the plan files:** with it off, at 5M with you there, this skill's bill goes from 378.04 to 535.59 USD, and its share right at a check-in from 98.00% to 51.28%. That is under no skill's 87.00%: no skill's job is slower, so it gets more of your looks per compaction.
 - **Against a light or a heavy skill:** their columns are guesses, so an order that rests on them is a guess.
 - **Your pay:** `node calculate.mjs --by pay` prints the bills from 30 to 100 USD an hour.
 
@@ -166,4 +167,4 @@ The readers counted what a log shows: a detail settled inside a script, and name
 - The price of a token is the list price. On a subscription plan what runs out is the plan's limit.
 - A cache that ran out during a pause: the history is then stored again at the price of new text. The prices per model, which parts 1 and 3 use, hold the pauses of the three jobs. Part 2 counts it for a later run of a piece, not in a job that one session does, and does not count a session's history written again after a pause of yours.
 - The hours the job takes are printed and are not priced; the bill prices your own minutes.
-- Some parts have no figure here, or a thin one. What plan files keep through a compaction rests on one event of the logs, marked there as not sure; the logs hold no job without them. Design 3 keeps a shortened copy of your rules out of the summary; the logs hold no count of the faults such a copy makes, and switching design 3 off leaves "Right at a check-in" at 99.96% at 5M with you there. Design 2 also gives a session the context and warnings it needs when it needs them, and no log says what it would have done without. The Haiku check of design 4 is not built, so no figure holds a stop of it. Later work built on a wrong result, and a choice that pieces share, have no term of their own in the ledger, and the main session's own bill is in it only in part.
+- Some parts have no figure here, or a thin one. What plan files keep through a compaction is set from the author's own figures for "Right at a check-in", 98% with this skill and 99% with the heavy skill; the one event of the logs, marked there as not sure, gives more, and the logs hold no job without plan files. Design 3 keeps a shortened copy of your rules out of the summary; the logs hold no count of the faults such a copy makes, and at 5M with you there "Right at a check-in" does not fall when design 3 is switched off: 98.09% against 98.00%. Design 2 also gives a session the context and warnings it needs when it needs them, and no log says what it would have done without. The Haiku check of design 4 is not built, so no figure holds a stop of it. Later work built on a wrong result, and a choice that pieces share, have no term of their own in the ledger, and the main session's own bill is in it only in part.

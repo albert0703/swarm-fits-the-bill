@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import {
   DATA, GUESS, MODEL_PRICE, QUESTIONS, SETUP_IDS, SETUP_NAMES, DESIGNS, DESIGN_IDS, REDO_SIZE, REDONE, REVIEW_SIZE, RUN, WORK_TOKENS,
-  R_JOBS, RFIG, RANGE, ONE_SESSION_SIZES, COLUMNS, F_PLAN, PICKS, bill, bills, termOf, hourOf, modelPrice, questionsOf,
+  R_JOBS, RFIG, RANGE, ONE_SESSION_SIZES, COLUMNS, F_PLAN, F_LOGS, PICKS, bill, bills, termOf, hourOf, modelPrice, questionsOf,
 } from './calc-core.mjs';
 
 // The words beside the numbers: what `--numbers` prints. A row is its number, its value as printed, its reason.
@@ -63,8 +63,8 @@ const GUESS_ROWS = [
     why: () => 'A switch has two parts: getting into the job, which is reading what the session wrote while you were away and recalling where the job stands, and getting back into the work you left. The author puts his own at 5 to 10 minutes in one place and at about 20 in his notes. The script takes the middle of the lower one, so that the table leans less on this value; at 40 to 100 USD an hour the three answers below are the same with 20. `--switch` sets yours in parts 1 and 3; part 2 does not take it. An answer you give while you are there costs no switch, and one that interrupts you costs a whole one.' },
   { number: `An hour of the human's waiting`, value: () => 'a quarter of the pay',
     why: () => `While a build runs the human does other work, at a loss. Part 3 counts it; the bill of part 2 leaves your waiting out.` },
-  { number: 'What a compaction keeps of a session\'s content', value: () => `${pct(GUESS.KEEP)} in the chat, ${pct(F_PLAN)} with plan files`,
-    why: () => `${pct(GUESS.KEEP)} is the author's assumption on the content of a session. The next summary is written from the last one, so in the chat the loss adds up: ${pct(GUESS.KEEP ** 4)} is left after 4 compactions and ${pct(GUESS.KEEP ** 20)} after 20. What is published for real sessions is another share: of the constraints the users gave before a compaction, 81% were kept (arXiv 2610.31778, section 4.2). With the plan and the spec kept up during the work, the session after a compaction reads them again. ${pct(F_PLAN)} comes from one event of a loss in the logs, marked there as not sure, read back through the same rule: a guess. None of the jobs counted here ran without plan files.` },
+  { number: 'What a compaction keeps of a session\'s content', value: () => `${pct(GUESS.KEEP)} in the chat, ${pct(F_PLAN)} with this skill's plan files, ${pct(COLUMNS.heavy.set.f.at[1])} with the heavy skill's`,
+    why: () => `${pct(GUESS.KEEP)} is the author's assumption on the content of a session. The next summary is written from the last one, so in the chat the loss adds up: ${pct(GUESS.KEEP ** 4)} is left after 4 compactions and ${pct(GUESS.KEEP ** 20)} after 20. What is published for real sessions is another share: of the constraints the users gave before a compaction, 81% were kept (arXiv 2610.31778, section 4.2). With the plan and the spec kept up during the work, the session after a compaction reads them again. The two values with plan files are set so that "Right at a check-in" comes out at the author's own figures for a job of 5M tokens of work with you there: 98% with this skill, 99% with the heavy skill. One event of a loss in the logs, marked there as not sure, would give ${pct(F_LOGS)}. None of the jobs counted here ran without plan files.` },
 ];
 
 // The third table of `--numbers`: what calc-core.mjs exports of the ledger behind part 2, a row per cell, with the line it is taken from.
@@ -83,7 +83,8 @@ function ledgerRows() {
   for (const id of SETUP_IDS) {
     for (const part of ['add', 'set']) {
       for (const [name, cells] of Object.entries(COLUMNS[id][part] ?? {})) {
-        for (const c of [cells].flat()) rows.push([`${SETUP_NAMES[id]}: ${part} ${name}${c.fixed ? ', once a job' : ''}`, ...c.at.map(num2), `${c.src} (${c.kind})`]);
+        const shown = name === 'f' ? num4 : num2; // the share right at a check-in turns on the third and fourth decimal of f
+        for (const c of [cells].flat()) rows.push([`${SETUP_NAMES[id]}: ${part} ${name}${c.fixed ? ', once a job' : ''}`, ...c.at.map(shown), `${c.src} (${c.kind})`]);
       }
     }
     for (const [name, c] of Object.entries(COLUMNS[id].claims ?? {})) if (c.at) rows.push([`${SETUP_NAMES[id]}: ${name}`, ...c.at.map(num2), `${c.src} (${c.kind})`]);
@@ -135,6 +136,7 @@ function ratio(r) { return Number.isFinite(r) ? `x${r.toFixed(2)}` : '-'; }
 
 // Up to two decimals, no trailing zero: 0.1, 7.5, 0.19, 4.
 function num2(x) { return String(+x.toFixed(2)); }
+function num4(x) { return String(+x.toFixed(4)); }
 // A number the user typed, as it came: 40, 45.5.
 function plain(x) { return Number.isInteger(x) ? String(x) : String(+x.toPrecision(6)); }
 
