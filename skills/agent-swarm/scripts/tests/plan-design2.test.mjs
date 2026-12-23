@@ -453,6 +453,13 @@ test('R2 catch: the reviewer exemption is the subagent_type `agent-swarm:agent-s
   held('agent-swarm: reviewerx\n');
 });
 
+// Whether the file system of the temp folder takes two letter cases of a name as one file: Windows and a Mac's default do, Linux
+// does not. There a file review-step-8A.md is not the review-step-8a.md the hook names, and the step stays held.
+const ONE_CASE = (() => {
+  const dir = mkdtempSync(join(realpathSync.native(tmpdir()), 'case-'));
+  try { return existsSync(join(dirname(dir), basename(dir).toUpperCase())); } finally { rmSync(dir, { recursive: true, force: true }); }
+})();
+
 test('R2 catch: a review file review-step-8a.md with text lifts it; an empty one, or another step\'s, does not; ids compare lower case', () => {
   const planText = pieces('8a', ['impl', 'review']);
   const dec = (name, text) => runCase({ files: { 'PLAN.md': planText, ...(name ? { [name]: text } : {}) } }).decision;
@@ -460,7 +467,7 @@ test('R2 catch: a review file review-step-8a.md with text lifts it; an empty one
   assert.equal(dec('review-step-8a.md', ''), 'R2');
   assert.equal(dec('review-step-8a.md', ' \n\t\r\n '), 'R2');
   assert.equal(dec('review-step-8.md', 'x'), 'R2');
-  assert.equal(dec('review-step-8A.md', 'x'), 'pass');
+  assert.equal(dec('review-step-8A.md', 'x'), ONE_CASE ? 'pass' : 'R2');
   for (const n of ['r2b', 'r2p']) caseOk(byId(n));
 });
 

@@ -15,6 +15,7 @@
 // starts) and T49 (powershell.exe that fails or hangs) set no PLAN_FILE_CLOCK. T28, T29 and T30 give powershell.exe WINDOWS_MS (PLAN_FILE_CLOCK_MS)
 // in place of the 3 seconds of a session, which it can pass while the suite's other processes run; T49 holds the 3 seconds.
 // Skipped off Windows, each with its reason: T28, T41 and T49 (Windows's clock), T40b and T65b (a folder that a process holds).
+// T51's second case, the run's cwd in another letter case, runs where the file system takes two letter cases of a name as one folder.
 // Changed for the spec file per step (the install spec of the plan hooks): the scripts make
 // PLAN.md alone, a spec file SPEC-<id>.md is written by the session, and line 1 of hook A names the spec files that stand.
 // Changed for the rule of spec M1 (no plan hook reads `<cwd>\plan\hooks-on`): the folders the
@@ -1359,7 +1360,9 @@ test('T51: clean up, the record\'s cwd written with forward slashes and in anoth
   run(HOOK_A, ups(SID, w), w);
   assert.ok(!existsSync(planDir(w, id8)), 'the folder is removed: the record in the other form');
   assert.deepEqual(records(w, OTHER).map((r) => r.event), ['made', 'cleaned']);
-  // (b) the cwd of the run in the other form
+  // (b) the cwd of the run in the other form. Where the file system keeps two letter cases of a name apart (Linux), that cwd names
+  // another folder, one that does not exist, so the case is run where the two are one folder (Windows, a Mac's default).
+  if (!existsSync(join(w.root, 'WORK'))) return;
   const w2 = mkWork();
   const id82 = seedPlan(w2, OTHER, { ageHours: 25 });
   run(HOOK_A, ups(SID, w2, { cwd: flip(w2.cwd) }), w2);
