@@ -917,7 +917,8 @@ test('page-names 3 #open: its click copies the folder\'s path, begins #way-line 
   }
 });
 
-test('page-names 3: the card holds its parts in P\'s order, the two figures side by side and the rows beside the graph at 1440 wide, at 390 the second figure under the first and the rows over the graph with nothing wider than the screen', { skip: SKIP }, async () => {
+test('page-names 3: the card holds its parts in P\'s order, the two figures side by side and the rows beside the graph at 1440 wide, at 390 the second figure under the first and the rows over the graph with nothing wider than the screen', { skip: SKIP }, async (t) => {
+  const sessions = fourSessions(t);
   const PARTS = ['#log-name', '#kicker', '#hero', '#all', '#graph', '#plot', '#rows', 'a.how', '#play', '#playhead', '#readout', '#key'];
   const browser = await openPage();
   const read = () => inPage(browser, (parts) => {
@@ -929,12 +930,14 @@ test('page-names 3: the card holds its parts in P\'s order, the two figures side
     return { lacks: parts.filter((_, i) => !found[i]), disordered, hero: box('#hero'), all: box('#all'), graph: box('#graph'), rows: box('#rows'), wide: document.documentElement.scrollWidth };
   }, PARTS);
   try {
+    await giveSessions(browser, sessions);      // #all is hidden until a folder's sessions are there
     const wide = await read();
     assert.deepEqual([wide.lacks, wide.disordered], [[], []], 'the parts inside #replay and their order');
     assert.ok(wide.hero.right <= wide.all.left + 1 && wide.all.top < wide.hero.bottom, `1440: #all is not at the right of #hero: ${JSON.stringify([wide.hero, wide.all])}`);
     assert.ok(wide.graph.right <= wide.rows.left + 1 && wide.rows.top < wide.graph.bottom, `1440: #rows is not beside the graph: ${JSON.stringify([wide.graph, wide.rows])}`);
     await browser.viewport(390, 844);
     await openPage();
+    await giveSessions(browser, sessions);
     const narrow = await read();
     assert.ok(narrow.hero.bottom <= narrow.all.top + 1, `390: #all is not under #hero: ${JSON.stringify([narrow.hero, narrow.all])}`);
     assert.ok(narrow.rows.bottom <= narrow.graph.top + 1, `390: #rows is not over the graph, as P has it: ${JSON.stringify([narrow.graph, narrow.rows])}`);
@@ -1867,28 +1870,31 @@ const openText = (browser) => inPage(browser, () => {
   return `${document.body.innerText}\n${given.join('\n')}`.replace(/\s+/g, ' ');
 });
 
-test('page-names, the page\'s words for the share right: no text the page shows holds "what you asked for", with design 5 on and switched off', { skip: SKIP }, async () => {
+test('page-names, the page\'s words for the share right: no text the page shows, #how shown, holds "what you asked for", with design 5 on and switched off', { skip: SKIP }, async () => {
   const browser = await openPage();
   for (const on of [true, false]) {
     await setCheck(browser, '[data-design="planFiles"]', on);
+    await openHow(browser);
     const text = await openText(browser);
-    assert.ok(/check-in/i.test(text) && /compaction/i.test(text), 'control: the words on the share are in the text read');
+    const how = await inPage(browser, () => document.querySelector('#how').innerText.replace(/\s+/g, ' ').trim());
+    assert.ok(/check-in/i.test(how) && text.includes(how) && /before you correct it/i.test(text), `control: the row's small line on the share and the panel #how are in the text read: "${how.slice(0, 120)}"`);
     assert.deepEqual(text.match(/.{0,80}what you asked for.{0,40}/gi) ?? [], [], `with design 5 ${on ? 'on' : 'off'}`);
   }
 });
 
-test('page-names, the page\'s words for the share right: the foot\'s paragraph on the share holds the function\'s 85% (GUESS.KEEP) as an "assumption", its 30 minutes (PICKS.interval), "summary" and a sentence on a plan file after a compaction', { skip: SKIP }, async () => {
-  const { GUESS, PICKS } = await calc();
-  const kept = `${+(100 * GUESS.KEEP).toFixed(4)}%`, look = `${PICKS.interval} minutes`;      // the two typed by hand in the foot
+/** Words of the two paragraphs the footer held, one piece or more per sentence. */
+const FOOT_WORDS = ['List prices', 'A Claude plan bills in another way', 'web searches cost extra', 'A check-in is a look', 'content is right at that look',
+  'The content is what the session holds of the work', 'A compaction loses part of it', 'written in one pass', '162 compactions', 'With nobody looking',
+  'The next summary is written from the last one', 'not a measured rate', 'What a plan file holds is read again', 'once in 30 minutes', 'Work that is wrong for another reason', 'in the bill as tokens'];
+const footWordsIn = (text) => FOOT_WORDS.filter((words) => text.toLowerCase().includes(words.toLowerCase()));
+
+test('page-names, the page\'s words for the share right: the page holds no footer, and no text of its two paragraphs stands in another place, with the folds opened and #how shown', { skip: SKIP }, async () => {
   const browser = await openPage();
-  const paragraphs = await inPage(browser, () => [...document.querySelectorAll('footer p')].filter((p) => window.__visible(p)).map((p) => p.innerText.replace(/\s+/g, ' ').trim()));
-  const share = paragraphs.filter((text) => /check-in|share/i.test(text));
-  assert.ok(share.length, `no paragraph of the foot speaks of the share: ${JSON.stringify(paragraphs)}`);
-  const lacks = (text) => [
-    ...[kept, 'assumption', look, 'summary'].filter((words) => !new RegExp(`(?<![\\d.])${words.replaceAll('.', '\\.')}`, 'i').test(text)),
-    ...(text.split(/(?<=[.!?])\s+/).some((sentence) => /\bplan\b/i.test(sentence) && /compaction/i.test(sentence)) ? [] : ['a sentence on a plan file and a compaction']),
-  ];
-  assert.ok(share.some((text) => !lacks(text).length), `the foot's paragraph on the share lacks ${JSON.stringify(share.map(lacks))}: ${JSON.stringify(share)}`);
+  await openHow(browser);
+  const text = await openText(browser);
+  assert.deepEqual([await present(browser, ['footer']), footWordsIn(text)], [[], []], '[the footer elements, the words of its paragraphs that the page shows]');
+  await inPage(browser, (words) => document.querySelector('#how').append(Object.assign(document.createElement('p'), { textContent: words })), FOOT_WORDS.join('. '));
+  assert.deepEqual(footWordsIn(await openText(browser)), FOOT_WORDS, 'control: the same lookup finds those words when #how holds them');
 });
 
 test('page-names 2: the small line of the row "Right at a check-in" is "before you correct it"', { skip: SKIP }, async () => {
@@ -2458,6 +2464,10 @@ async function together(sessions, pay = 40) {
   return { each, could, did, out: each.length - counted.length, figure: sum(could, 'bill'), usd: sum(could, 'tokensUsd'), time: sum(could, 'time'), his: sum(could, 'humanLoad'), ran: sum(did, 'bill') };
 }
 
+/** Whether #all has the attribute hidden, and which of it and its parts is in view. */
+const allBox = (browser) => inPage(browser, () => ({ hidden: document.querySelector('#all').hasAttribute('hidden'),
+  seen: ['#all', '#all-kicker', '#all-hero', '#all-p', '#all-line'].filter((selector) => window.__visible(document.querySelector(selector))) }));
+
 const readAll = (browser) => inPage(browser, () => {
   const text = (selector) => document.querySelector(selector)?.textContent.replace(/\s+/g, ' ').trim() ?? null;
   const go = document.querySelector('#sum-go');
@@ -2484,15 +2494,19 @@ test('page-names 3 #all: a dash with data-state="none" before a folder; a folder
   const browser = await openPage();
   assert.deepEqual(await lacking(browser, ['#all', '#all-kicker', '#all-hero', '#all-p', '#all-line', '#sum-go']), []);
   const before = await readAll(browser);
-  assert.deepEqual([before.state, before.hero, before.value, before.kicker, before.sentence, before.go, before.pick], ['none', '–', null, 'Your sessions together', false, null, false], 'before a folder is open');
+  assert.deepEqual([before.state, before.hero, before.value, before.sentence, before.go, before.pick], ['none', '–', null, false, null, false], 'before a folder is open');
+  assert.deepEqual(await allBox(browser), { hidden: true, seen: [] }, 'at "none" #all has hidden, and its kicker, its dash and its line are not in view');
   await inPage(browser, () => {
     window.__states = [];
     const all = document.querySelector('#all');
-    new MutationObserver(() => window.__states.push(all.getAttribute('data-state'))).observe(all, { attributes: true, attributeFilter: ['data-state'] });
+    new MutationObserver(() => window.__states.push([all.getAttribute('data-state'), all.hasAttribute('hidden'), window.__visible(all)])).observe(all, { attributes: true, attributeFilter: ['data-state'] });
   });
   await giveSessions(browser, sessions);
   const seen = await readAll(browser);
-  assert.deepEqual([...new Set(await inPage(browser, () => window.__states))], ['reading', 'done'], 'the states of #all');
+  const states = await inPage(browser, () => window.__states);
+  assert.deepEqual([...new Set(states.map(([state]) => state))], ['reading', 'done'], 'the states of #all');
+  assert.deepEqual(states.filter(([, hidden, shown]) => hidden || !shown), [], 'from "reading" on #all is shown: [data-state, hidden, in view] at each change');
+  assert.deepEqual(await allBox(browser), { hidden: false, seen: ['#all', '#all-kicker', '#all-hero', '#all-p', '#all-line'] }, 'when done');
   assert.ok(near(seen.value, expected.figure), `#all-hero data-value ${seen.value}, the two without the skill save ${expected.figure}`);
   assert.ok(holdsMoney(seen.hero, expected.figure), `#all-hero prints "${seen.hero}" for ${expected.figure}`);
   assert.equal(seen.kicker, expected.figure < 0 ? 'By the calculation the skill costs 2 of your 4 sessions more:' : 'In 2 of your 4 sessions the skill could save');
@@ -2566,7 +2580,8 @@ test('page-names 3 #sum-go: "Stop" while the page reads, which stops the second 
     const seen = await readAll(browser);
     return seen.state === 'stopped' && seen.go === 'Go on' ? [] : [`after "Stop" (clicked: ${await inPage(browser, () => window.__clicked === true)}): data-state="${seen.state}", #sum-go "${seen.go}"`];
   });
-  const stopped = await readAll(browser);
+  const stopped = await readAll(browser), box = await allBox(browser);
+  assert.ok(!box.hidden && box.seen.includes('#all'), `#all at "stopped" is not shown: ${JSON.stringify(box)}`);
   assert.ok(stopped.options.some((o) => !o.state), `each of the sessions is read after "Stop": ${JSON.stringify(stopped.options.map((o) => o.state))}`);
   assert.ok(!near(stopped.value, expected.figure), `the stopped figure is the whole folder's, ${stopped.value}`);
   await inPage(browser, () => document.querySelector('#sum-go').click());
@@ -2811,6 +2826,8 @@ test('page-names 3 #log-error, #all: of a folder none of whose sessions the brow
     if (seen.hero !== '–' || seen.value !== null) wrong.push(`#all-hero "${seen.hero}", data-value ${seen.value}`);
     if (seen.state === 'reading') wrong.push(`#all data-state="reading" with nothing left to read: "${seen.line}"`);
     if (!/2 sessions not read/.test(seen.line)) wrong.push(`the line does not say that 2 sessions were not read: "${seen.line}"`);
+    const box = await allBox(browser), none = seen.state === 'none';
+    if (box.hidden !== none || box.seen.includes('#all-line') === none) wrong.push(`#all at data-state="${seen.state}", with no figure: ${JSON.stringify(box)}`);
     return wrong;
   });
 });
