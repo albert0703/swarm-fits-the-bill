@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <title>What agent-swarm saves on a Claude Code job: bill, tokens, time</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Set your pay and a job, switch agent-swarm’s five designs, and read the bill of four ways to do the job. Then see one real session played back and what the designs save on it, or drop in your own log: it stays in your browser.">
-<!-- connect-src 'none': the browser refuses a request from this page. A log you open has no way out through it. -->
+<meta name="description" content="Set your pay and a job, switch agent-swarm’s five designs, and read the bill of four ways to do the job. Then see one real session played back and what the designs save on it.">
+<!-- connect-src 'none': the browser refuses a request from this page. Sessions handed to it have no way out through it. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file: data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <meta property="og:title" content="What agent-swarm saves on a Claude Code job">
 <meta property="og:description" content="One job’s bill four ways: no skill, a light skill, a heavy skill and agent-swarm. Set your pay, and see what its designs save on a real session.">
@@ -77,19 +77,15 @@
   <div class="wrap">
     <h2 id="h-log">How much can you save<br>if you use this skill?</h2>
 
-    <div class="way">
-      <button id="open" class="primary" type="button">Open my sessions</button>
-      <p id="way-line"></p>
-      <input id="folder" type="file" webkitdirectory multiple hidden>
-    </div>
+    <p id="way-line">Your own sessions: <a href="https://github.com/albert0703/affordable-agent-swarm#install">install the plugin</a>, then type <code>/agent-swarm:replay</code> in Claude Code.</p>
     <p id="log-error" role="alert"></p>
 
     <div class="paper card" id="replay" data-ended="true">
       <div class="bar">
         <span id="log-name"></span>
-        <label id="pick" hidden><span class="sr">Another session of the folder</span><select id="sessions"></select></label>
+        <label id="pick" hidden><span class="sr">Another of your sessions</span><select id="sessions"></select></label>
       </div>
-      <!-- The two figures: the session on the graph, and the folder's sessions together. The second is a dash until a folder is open. -->
+      <!-- The two figures: the session on the graph, and the handed sessions together. The second is hidden with none handed. -->
       <div class="heroes">
         <div>
           <p class="kicker" id="kicker"></p>
@@ -99,7 +95,7 @@
         <div id="all" data-state="none" hidden>
           <p class="kicker" id="all-kicker">Your sessions together</p>
           <p class="hero none" id="all-hero">–</p>
-          <p class="all-line" id="all-p" hidden><span id="all-line"></span> <button id="sum-go" type="button" hidden>Stop</button></p>
+          <p class="all-line" id="all-p" hidden><span id="all-line"></span></p>
         </div>
       </div>
       <div class="grid">
@@ -137,7 +133,6 @@
 </section>
 </main>
 
-<div id="drop" hidden><p class="sign">Drop the session</p></div>
 <script src="site.js"></script>
 <!-- sessions -->
 <script src="page.js"></script>

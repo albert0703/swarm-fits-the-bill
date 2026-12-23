@@ -15,10 +15,8 @@
   --hist-cold: #6d776f;    /* history that had to be stored again */
   --new: #ec3f16;          /* what a reply added; the one loud colour */
   --new-ink: #bf2c08;      /* the same as text */
-  --new-deep: #d93510;     /* the same under small white text: 4.7 to 1 */
   --you: #2f6fdb;          /* the human's time */
   --good: #006c10;
-  --on-new: #ffffff;
   --shadow: 0 1px 0 rgba(21, 25, 22, .08), 0 18px 40px -24px rgba(21, 25, 22, .45);
   --sign: "DIN Condensed", "Bahnschrift", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
   --text: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -29,14 +27,14 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
     --counter: #0f1210; --counter-2: #151916; --paper: #1a1f1b; --ink: #eaf0e7; --ink-2: #9ba69c; --rule: #303731; --rule-2: #4d574e;
-    --hist: #929d93; --hist-off: #2b322c; --hist-cold: #56615a; --new: #f5602e; --new-ink: #ff8a5f; --new-deep: #f5602e; --you: #5b93f0; --good: #53c556; --on-new: #140a06;
+    --hist: #929d93; --hist-off: #2b322c; --hist-cold: #56615a; --new: #f5602e; --new-ink: #ff8a5f; --you: #5b93f0; --good: #53c556;
     --shadow: 0 0 0 1px rgba(255, 255, 255, .06);
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
   --counter: #0f1210; --counter-2: #151916; --paper: #1a1f1b; --ink: #eaf0e7; --ink-2: #9ba69c; --rule: #303731; --rule-2: #4d574e;
-  --hist: #929d93; --hist-off: #2b322c; --hist-cold: #56615a; --new: #f5602e; --new-ink: #ff8a5f; --new-deep: #f5602e; --you: #5b93f0; --good: #53c556; --on-new: #140a06;
+  --hist: #929d93; --hist-off: #2b322c; --hist-cold: #56615a; --new: #f5602e; --new-ink: #ff8a5f; --you: #5b93f0; --good: #53c556;
   --shadow: 0 0 0 1px rgba(255, 255, 255, .06);
 }
 
@@ -76,8 +74,6 @@ h3 { font-size: 27px; line-height: 1.08; }
 /* Controls */
 button, .button { font: 600 15px/1.2 var(--text); color: var(--ink); background: var(--paper); border: 1px solid var(--rule-2); border-radius: 4px; padding: 11px 17px; cursor: pointer; text-decoration: none; display: inline-block; }
 button:hover, .button:hover { border-color: var(--ink); color: var(--ink); }
-.primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
-.primary:hover { background: var(--new-deep); border-color: var(--new-deep); color: var(--on-new); }
 button:disabled { opacity: .5; cursor: default; }
 input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 32px; margin: 0; background: none; cursor: pointer; }
 input[type="range"]::-webkit-slider-runnable-track { height: 4px; background: var(--ink); border-radius: 2px; }

@@ -226,7 +226,7 @@ const LIMIT = 250000, PAUSE = 15, SAME_USD = 0.005;
 // plays by itself, as with motion reduced.
 const frame = hash?.has('frame') ? Number(hash.get('frame')) : null, quiet = still || frame !== null;
 let H = null, G = null;                                  // H: the session on the page; G: the graph's scales as last drawn
-let head = 0, playing = 0, turn = 0;                     // head: a minute of its clock; turn: the latest session asked for
+let head = 0, playing = 0;                               // head: a minute of its clock
 
 // What the page prints of a log: its job for the calculation, the two sides and what stands between them. The one place
 // the page makes them. a: analyse() of the log. set: whether the person was there, when the visitor has said it; else
@@ -632,7 +632,7 @@ function setHead(minute) {
 }
 
 // Puts a session on the page, at its end; false when the log holds no reply, and the page then keeps the one it has.
-// x: the session as the folder gave it.
+// x: the handed session; none for the sample.
 function show(session, agents, name, sample, x) {
   const a = S.analyse(session, agents);
   if (!a.main.length) { $('log-error').textContent = 'No reply of a model stands in this session.'; return false; }
@@ -681,10 +681,10 @@ $('plot').addEventListener('pointermove', (e) => {
 $('plot').addEventListener('pointerleave', () => { if (H) $('hover').setAttribute('visibility', 'hidden'); $('tip').hidden = true; });
 
 // The page has one pay, #pay of the first block, and the card's #log-pay follows it and sets it. A change of either draws
-// both blocks, and the folder's figure with no file read again.
+// both blocks, and the second figure with no session analysed again.
 function payMoved() {
   if (H) draw();
-  if (sessions.length) { sessions.forEach((x, i) => { if (x.a !== undefined) judge(x, i); }); tell(); }
+  if (sessions.length) { sessions.forEach((x) => { if (x.a !== undefined) judge(x); }); tell(); }
 }
 $('log-pay').value = $('pay').value;
 $('pay').addEventListener('input', () => { $('log-pay').value = $('pay').value; payMoved(); });
@@ -696,8 +696,8 @@ $('log-pay').addEventListener('input', (e) => {
 $('log-pay').addEventListener('blur', () => { $('log-pay').value = $('pay').value; });
 $('r-there').addEventListener('change', (e) => {
   H.there = e.target.checked;
-  // Said of a folder's session, it holds for that session's row and for the sum too.
-  if (H.x) { H.x.there = H.there; judge(H.x, sessions.indexOf(H.x)); tell(); }
+  // Said of a handed session, it holds for that session's row and for the sum too.
+  if (H.x) { H.x.there = H.there; judge(H.x); tell(); }
   draw();
 });
 
@@ -709,163 +709,39 @@ document.querySelector('#replay a.how').addEventListener('click', (e) => {
   if (opens) how.scrollIntoView({ block: 'nearest' });
 });
 
-// ---- Files ----
-
-// Reads a log a piece at a time and lets the page draw in between.
-async function read(file, targets, on) {
-  const reader = S.createReader({ targets }), stream = file.stream().pipeThrough(new TextDecoderStream()).getReader();
-  let rest = [], since = performance.now();
-  for (;;) {
-    const { done, value } = await stream.read();
-    if (done) break;
-    on(value.length);
-    let from = 0, nl;
-    while ((nl = value.indexOf('\n', from)) >= 0) {
-      const part = value.slice(from, nl);
-      if (rest.length) { rest.push(part); reader.push(rest.join('')); rest = []; } else if (part) reader.push(part);
-      from = nl + 1;
-      if (performance.now() - since > 30) { await new Promise((go) => { setTimeout(go); }); since = performance.now(); }
-    }
-    if (from < value.length) rest.push(value.slice(from));
-  }
-  if (rest.length) reader.push(rest.join(''));
-  return reader.done();
-}
-
-// Files as sessions: a main log <id>.jsonl, and its agents' logs, which name their session by their folder or by sessionId.
-async function group(files) {
-  const by = new Map(), of = (id) => { if (!by.has(id)) by.set(id, { id, main: null, agents: [] }); return by.get(id); };
-  for (const { file, path } of files) {
-    const base = path.split(/[\\/]/).pop();
-    if (!base.endsWith('.jsonl') || !file.size) continue;
-    const folder = /([^\\/]+)[\\/]subagents[\\/]/.exec(path)?.[1];
-    if (folder) of(folder).agents.push(file);
-    else if (/^agent-/.test(base)) of(/"sessionId":"([^"]+)"/.exec(await file.slice(0, 200000).text())?.[1] ?? 'unknown').agents.push(file);
-    else of(base.slice(0, -6)).main = file;
-  }
-  for (const s of by.values()) {
-    if (!s.main) s.main = s.agents.sort((a, b) => b.size - a.size).shift();
-    s.size = s.main.size + s.agents.reduce((n, f) => n + f.size, 0);
-  }
-  return [...by.values()].sort((a, b) => b.size - a.size);
-}
+// ---- The sessions handed to the page ----
+// The command /agent-swarm:replay writes sessions.js into its own copy of the site and puts its script tag in the place of
+// the comment "sessions" in index.html: SwarmSessions = [{ name, main, agents, day, bytes }], largest first, main and
+// each of agents through Swarm.bare(). day and bytes may be absent. With no such file the page shows its sample.
+// x.a: the session's analysis, undefined until it is counted, null with no reply of a model. x.R: its result at the pay
+// on the page. x.told: its own figure in words.
+const sessions = [...globalThis.SwarmSessions ?? []].map((s) => ({ name: s.name, main: s.main, agents: s.agents ?? [], day: s.day, bytes: s.bytes }));
 
 const mb = (n) => (n < 1e5 ? `${Math.ceil(n / 1e3)} KB` : n < 1e7 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round(n / 1e6).toLocaleString('en-US')} MB`);
-const date = (ms) => new Date(ms).toLocaleDateString('en-CA');
-const day = (x) => date(x.main.lastModified);
-// A session's row in the select: its day, its size, its agents; once the sum has read it, its own figure (x.told).
-const rowText = (x, i) => `${i ? '' : 'Largest: '}${day(x)}, ${mb(x.size)}, ${many(x.agents.length, 'agent')}${x.told ? ` · ${x.told}` : ''}`;
-let sessions = [], sumRun = 0, stopped = false;            // the folder's sessions, largest first
-const sum = { bytes: 0, total: 0, span: '' };              // the sum's progress and the days it covers
+// A session's row in the select: its day, its size, its agents and, once counted, its own figure. With no day or size in
+// the file, its name alone.
+const rowText = (x) => (x.day && x.bytes !== undefined
+  ? `${x === sessions[0] ? 'Largest: ' : ''}${x.day}, ${mb(x.bytes)}, ${many(x.agents.length, 'agent')}${x.told ? ` · ${x.told}` : ''}` : x.name);
 
-// Reads a session of the folder: its log, then its agents' logs.
-async function load(x, on) {
-  const main = await read(x.main, true, on), agents = [];
-  for (const f of x.agents) { const a = await read(f, false, on); if (a.calls.length) agents.push(a); }
-  return { main, agents };
-}
-// A browser reads a picked file as it was at the pick, and refuses it once it has changed on disk. The log of a session
-// that is still running changes, so its read can fail. Such a session is marked not read (x.err), and a new pick of the
-// folder gives the browser the files as they are then.
-const UNREAD = 'A log still being written fails this way.', AGAIN = '“Open my sessions” again reads the folder as it is then.';
-const nth = (i) => (i === 0 ? 'largest' : i === 1 ? '2nd largest' : i === 2 ? '3rd largest' : `${i + 1}th largest`);
-const toError = () => $('log-error').scrollIntoView({ block: 'center' });
-// Shows a session of the folder. auto: the page's own pick after a folder is opened, with its place by size; null: the
-// visitor's pick. Returns whether it is on the page, or null when another session was asked for meanwhile.
-async function open(x, auto) {
-  const mine = ++turn;
-  document.body.dataset.loading = 'true'; $('log-error').textContent = ''; stop();
-  let got = 0, told = 0, done = false;
-  const on = (n) => { got += n; if (performance.now() - told > 120) { told = performance.now(); $('log-name').textContent = `Reading ${mb(got)} of ${mb(x.size)}`; } };
-  try {
-    let logs = null;
-    try { logs = await load(x, on); } catch (e) {
-      if (x.a === undefined) { x.a = null; x.err = String(e?.message ?? e); judge(x, sessions.indexOf(x)); }
-      if (mine === turn) $('log-error').textContent = `The browser could not read this session. ${UNREAD} ${AGAIN}`;
-    }
-    if (logs && mine === turn) {
-      done = show(logs.main, logs.agents, `${auto === null ? 'Your session' : `Your ${nth(auto)} session`} · ${day(x)} · ${mb(x.size)}`, false, x);
-      if (x.a === undefined) { x.a = done ? H.a : null; judge(x, sessions.indexOf(x)); }   // kept for the sum, which then does not read this session again
-      if (done && !quiet) { head = 0; play(); }
-    }
-  } finally { if (mine === turn) { delete document.body.dataset.loading; $('log-name').textContent = nameLine(); } }
-  return mine === turn ? done : null;
-}
-async function take(files) {
-  if (!files.length) return;
-  document.body.dataset.loading = 'true';
-  const found = await group(files);
-  if (!found.length) { delete document.body.dataset.loading; $('log-error').textContent = 'There is no session in that folder. Sessions are the .jsonl files under .claude/projects.'; toError(); return; }
-  sessions = found;
-  const mine = ++sumRun;                                     // a sum still reading the folder before this one ends here
-  const pick = $('sessions');
-  $('pick').hidden = sessions.length < 2;
-  pick.replaceChildren(...sessions.slice(0, 200).map((x, i) => el('option', { value: i, 'data-id': x.id }, rowText(x, i))));
-  pick.onchange = () => open(sessions[Number(pick.value)], null);
-  // What the second figure covers: the days the folder's sessions were last written on.
-  const used = sessions.map((x) => x.main.lastModified);
-  sum.total = sessions.reduce((n, x) => n + x.size, 0); sum.bytes = 0; sum.span = `${date(Math.min(...used))} to ${date(Math.max(...used))}`;
-  $('all').dataset.state = 'reading'; $('all').hidden = false; $('sum-go').hidden = true; tell();
-  $('log').scrollIntoView();
-  // The largest session the browser reads and that holds a reply is played: else the next by size is tried.
-  let n = 0, got = false;
-  while (n < sessions.length && (got = await open(sessions[n], n)) === false) n++;
-  if (mine !== sumRun) return;                               // another folder was opened meanwhile
-  if (got) {                                                 // not so when the visitor picked a session meanwhile
-    pick.value = String(n);
-    const lost = sessions.slice(0, n).filter((x) => x.err).length;
-    if (lost) $('log-error').textContent = `${lost === 1 ? 'A larger session' : `${lost} larger sessions`} could not be read. ${UNREAD}`;
-  }
-  sumUp();                                                   // that session plays; the others are read meanwhile
-  if (got === false) {
-    if (sessions.some((x) => x.err)) $('log-error').textContent = `The browser could not read a session of that folder. ${UNREAD} ${AGAIN}`;
-    toError();
-  }
-}
-
-// The way in: the click copies the folder's path, then opens the browser's folder dialog.
-const os = /Windows/.test(navigator.userAgent) ? 'win' : /Mac/.test(navigator.userAgent) ? 'mac' : 'other';
-const folderPath = os === 'win' ? '%USERPROFILE%\\.claude\\projects' : '~/.claude/projects';
-const paste = { win: 'paste it (Ctrl+V), press Enter, then confirm', mac: 'press ⌘⇧G, paste it, press Enter, then confirm', other: 'press Ctrl+L, paste it, press Enter, then confirm' }[os];
-const stays = 'Your browser will call it an upload. The files stay on your computer.';
-function wayLine(copied) {
-  $('way-line').replaceChildren(...(copied ? [el('b', {}, 'Path copied.'), ` In the dialog: ${paste}. ${stays}`]
-    : ['Plays the largest session under ', el('code', {}, folderPath), `. ${stays}`]));
-}
-wayLine(false);
-function copyPath() {
-  const t = el('textarea', { class: 'sr' });
-  t.value = folderPath; document.body.append(t); t.select();
-  let done = false;
-  try { done = document.execCommand('copy'); } catch { /* the dialog still opens */ }
-  t.remove();
-  if (!done) navigator.clipboard?.writeText(folderPath).catch(() => {});
-}
-$('open').addEventListener('click', () => { copyPath(); wayLine(true); $('folder').click(); });
-$('folder').addEventListener('change', (e) => { const f = [...e.target.files].map((file) => ({ file, path: file.webkitRelativePath || file.name })); e.target.value = ''; take(f); });
-
-// ---- The second figure: the folder's sessions together ----
-// It starts by itself once the largest session is on the page, reads the sessions largest first, and counts up as it
-// reads. A session read once keeps its analysis (x.a: undefined while unread, null with no reply of a model), so a change
-// of the pay counts again without a read; x.R is the session's result at the pay on the page.
+// ---- The second figure: the handed sessions together ----
+// The page counts them with no click, largest first, and lets the browser draw in between.
 const counted = (R) => R !== null && R.state === 'ok' && R.saved.bill !== null;
 // A session's result at the pay on the page, and its own figure at its row of the select.
-function judge(x, i) {
+function judge(x) {
   const R = x.R = x.a ? replayOf(x.a, Number($('pay').value), x.there) : null, ok = counted(R);
-  x.told = x.err ? 'not read' : !ok ? 'not counted' : R.saved.bill < 0 ? `${cardUsd(R.saved.bill)} more with the skill` : `${R.side === 'noskill' ? 'could save' : 'saved'} ${cardUsd(R.saved.bill)}`;
-  const o = $('sessions').options[i];
-  if (o) { o.textContent = rowText(x, i); o.dataset.side = R?.side ?? ''; o.dataset.state = x.err ? 'unread' : R?.state ?? 'none'; o.dataset.bill = ok ? R.saved.bill.toFixed(2) : ''; }
+  x.told = !ok ? 'not counted' : R.saved.bill < 0 ? `${cardUsd(R.saved.bill)} more with the skill` : `${R.side === 'noskill' ? 'could save' : 'saved'} ${cardUsd(R.saved.bill)}`;
+  const o = x.option;
+  if (o) { o.textContent = rowText(x); o.dataset.side = R?.side ?? ''; o.dataset.state = R?.state ?? 'none'; o.dataset.bill = ok ? R.saved.bill.toFixed(2) : ''; }
 }
-// The figure and its line, from the sessions read so far.
+// The figure and its line, from the sessions counted so far.
 function tell() {
   const could = { n: 0, bill: 0, usd: 0, time: 0, his: 0 }, did = { n: 0, bill: 0 };
-  let seen = 0, out = 0, unread = 0;
+  let seen = 0, out = 0;
   for (const x of sessions) {
     if (x.a === undefined) continue;
     seen++;
     const R = x.R ?? null;
-    if (x.err) unread++;
-    else if (counted(R) && R.side === 'noskill') { could.n++; could.bill += R.saved.bill; could.usd += R.saved.tokensUsd; could.time += R.saved.time; could.his += R.saved.humanLoad ?? 0; }
+    if (counted(R) && R.side === 'noskill') { could.n++; could.bill += R.saved.bill; could.usd += R.saved.tokensUsd; could.time += R.saved.time; could.his += R.saved.humanLoad ?? 0; }
     else if (counted(R)) { did.n++; did.bill += R.saved.bill; }
     else out++;
   }
@@ -876,82 +752,55 @@ function tell() {
   const all = $('all-hero');
   if (figure === null) { delete all.dataset.value; all.textContent = '–'; } else put(all, figure, cardUsd(figure));
   all.classList.toggle('none', figure === null);
-  $('all-line').textContent = (seen < sessions.length ? `Reading: ${seen} of ${N}, ${mb(sum.bytes)} of ${mb(sum.total)}. ` : '') + `Last used ${sum.span}.`
-    + (could.n ? ` They ran without the skill: tokens ${off(could.usd, cardUsd)}, the job's time ${off(could.time, dur)}, your time ${off(could.his, dur)}.` : '')
-    + (did.n && could.n ? ` ${many(did.n, 'session')} ran with it and saved ${cardUsd(did.bill)}.` : did.n ? ' They ran with the skill.' : '')
-    + (out ? ` ${many(out, 'session')} not counted: outside the jobs the page calculates, or with no list price.` : '')
-    + (unread ? ` ${many(unread, 'session')} not read: ${AGAIN}` : '');
+  const days = sessions.map((x) => x.day).filter(Boolean).sort();
+  $('all-line').textContent = [
+    seen < sessions.length ? `Reading: ${seen} of ${N}.` : '',
+    days.length ? `Last used ${days[0]} to ${days.at(-1)}.` : '',
+    could.n ? `They ran without the skill: tokens ${off(could.usd, cardUsd)}, the job's time ${off(could.time, dur)}, your time ${off(could.his, dur)}.` : '',
+    did.n && could.n ? `${many(did.n, 'session')} ran with it and saved ${cardUsd(did.bill)}.` : did.n ? 'They ran with the skill.' : '',
+    out ? `${many(out, 'session')} not counted: outside the jobs the page calculates, or with no list price.` : '',
+  ].filter(Boolean).join(' ');
   $('all-p').hidden = false;
 }
-async function sumUp() {
-  const mine = ++sumRun;
-  stopped = false;
-  $('all').dataset.state = 'reading'; $('sum-go').hidden = false; $('sum-go').textContent = 'Stop';
-  // The bytes of the sessions read so far; a session the visitor opened from the select meanwhile is among them.
-  const done = () => sessions.reduce((n, x) => n + (x.a === undefined ? 0 : x.size), 0);
-  let told = 0;
-  sum.bytes = done();
-  for (const [i, x] of sessions.entries()) {
-    if (stopped) break;
-    if (x.a === undefined) {
-      let part = 0, a = null;
-      const before = done();
-      try {
-        const { main, agents } = await load(x, (n) => { part += n; if (mine !== sumRun) return; sum.bytes = before + Math.min(part, x.size); if (performance.now() - told > 200) { told = performance.now(); tell(); } });
-        a = S.analyse(main, agents);
-        if (!a.main.length) a = null;
-      } catch (e) { a = null; if (x.a === undefined) x.err = String(e?.message ?? e); }
-      if (mine !== sumRun) return;                           // another folder was opened meanwhile
-      if (x.a === undefined) x.a = a;
+async function countAll() {
+  $('all').dataset.state = 'reading'; $('all').hidden = false; tell();
+  let since = -Infinity;                                     // the browser draws before the first is counted
+  for (const x of sessions) {
+    if (performance.now() - since > 30) { tell(); await new Promise((go) => { setTimeout(go); }); since = performance.now(); }
+    if (x.a === undefined) {                                 // not so for the session on the page
+      // A session the page cannot analyse is not counted, and the others still are.
+      try { const a = S.analyse(x.main, x.agents); x.a = a.main.length ? a : null; } catch (e) { console.warn(e); x.a = null; }
     }
-    sum.bytes = done(); judge(x, i); tell();
+    judge(x);
   }
-  const whole = sessions.every((x) => x.a !== undefined);
-  $('all').dataset.state = whole ? 'done' : 'stopped';
-  $('sum-go').hidden = whole; $('sum-go').textContent = 'Go on';
-  tell();
+  $('all').dataset.state = 'done'; tell();
 }
-$('sum-go').addEventListener('click', () => { if ($('all').dataset.state === 'reading') stopped = true; else sumUp(); });
 
-async function inside(entry, path = '') {
-  if (entry.isFile) return [{ path: path + entry.name, file: await new Promise((ok, no) => { entry.file(ok, no); }) }];
-  const dir = entry.createReader(), out = [];
-  for (;;) {
-    const list = await new Promise((ok, no) => { dir.readEntries(ok, no); });
-    if (!list.length) return out;
-    for (const e of list) out.push(...await inside(e, `${path}${entry.name}/`));
-  }
-}
-let over = 0;
-const withFiles = (e) => e.dataTransfer?.types.includes('Files');
-addEventListener('dragenter', (e) => { if (withFiles(e)) { over++; $('drop').hidden = false; } });
-addEventListener('dragleave', (e) => { if (withFiles(e) && --over <= 0) { over = 0; $('drop').hidden = true; } });
-addEventListener('dragover', (e) => { if (withFiles(e)) e.preventDefault(); });
-addEventListener('drop', async (e) => {
-  if (!withFiles(e)) return;
-  e.preventDefault(); over = 0; $('drop').hidden = true;
-  const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean), plain = [...e.dataTransfer.files];
-  // The folders' reading is for a drop that holds a folder: a page opened from disk may not read through it, and reads
-  // dropped files all the same.
-  take(entries.some((x) => x.isDirectory) ? (await Promise.all(entries.map((x) => inside(x)))).flat() : plain.map((file) => ({ file, path: file.name })));
-});
-
+// ---- The session on the page ----
 function sample() {
   const s = S.sampleSession();
   show(s.main, s.agents, 'A real session', true);
 }
-// A command can hand sessions over: it copies site/ to a folder of its own, writes sessions.js there, which sets
-// SwarmSessions = [{ name, main, agents }] (each session through Swarm.bare()), and puts its script tag in the place of
-// the comment "sessions" in index.html. The page then opens with the first of them; with #log&agent=<n> it opens with the
-// agent at place n (from 0) of the first one's list.
-const given = [...globalThis.SwarmSessions ?? []], one = hash?.has('agent') ? given[0]?.agents?.[Number(hash.get('agent'))] : null;
-if (one) given.unshift({ name: `${given[0].name}: one of its agents, by itself`, main: one, agents: [] });
-function hand(s) { turn++; show(s.main, s.agents ?? [], s.name, false); }
-if (given.length) {
-  $('pick').hidden = given.length < 2;
-  $('sessions').replaceChildren(...given.map((s, i) => el('option', { value: i }, s.name)));
-  $('sessions').onchange = (e) => hand(given[Number(e.target.value)]);
-  hand(given[0]);
+// Puts a handed session on the page and plays it from its start; false when it holds no reply of a model.
+function open(x) {
+  if (!show(x.main, x.agents, x.name, false, x)) return false;
+  if (x.a === undefined) x.a = H.a;                          // kept for the count, which does not analyse it again
+  if (!quiet) { head = 0; play(); }
+  return true;
+}
+// With #log&agent=<n> the page opens with the agent at place n (from 0) of the first one's agents, as a session by
+// itself; it is a part of the first one, and is not counted a second time.
+const one = hash?.has('agent') ? sessions[0]?.agents[Number(hash.get('agent'))] : null;
+const choices = [...(one ? [{ name: `${sessions[0].name}: one of its agents, by itself`, main: one, agents: [] }] : []), ...sessions.slice(0, 200)];
+if (choices.length) {
+  $('way-line').hidden = true;
+  $('pick').hidden = choices.length < 2;
+  $('sessions').replaceChildren(...choices.map((x, i) => (x.option = el('option', { value: i, 'data-id': i }, rowText(x)))));
+  $('sessions').onchange = (e) => open(choices[Number(e.target.value)]);
+  // The first that holds a reply opens. With none, the page shows its sample beside the sentence on the last one tried.
+  const first = choices.findIndex((x) => open(x));
+  if (first < 0) { const why = $('log-error').textContent; sample(); $('log-error').textContent = why; }
+  else $('sessions').value = String(first);
   if (!location.hash) $('log').scrollIntoView();
 } else sample();
 if (frame !== null && H) { $('replay').classList.add('frozen'); setHead(frame * H.clock); }
@@ -964,5 +813,6 @@ if (!quiet && 'IntersectionObserver' in globalThis) {
   }, { threshold: 0.5 });
   seen.observe($('graph'));
 }
+if (sessions.length) countAll();
 document.body.dataset.ready = 'true';
 })();
