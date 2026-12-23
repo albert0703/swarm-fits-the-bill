@@ -2769,3 +2769,49 @@ test('page-names 3 #all-line: handed sessions over 50M of work are told as "2 se
   assert.ok(line.includes('2 sessions are too large to count.'), `#all-line: "${line}"`);
   assert.doesNotMatch(line, /too small|list price|\b0 sessions|not counted|outside the jobs/, `#all-line: "${line}"`);
 });
+
+// ---- two cases a user's own sessions bring to the page (R9, page-names 3) ----
+
+test('page-names 3 #kicker, #hero, #rows: a handed session that saves under 0 on the bill is said to cost more, #hero with no sign over a data-value under 0, and the two sides in #rows and #r-bill are compare()\'s', { skip: SKIP }, async (t) => {
+  const log = madeLog(t, { contexts: cycles(2, UNDER) });
+  const expected = await replayExpected(log.form);
+  assert.deepEqual([expected.out.state, expected.side], ['ok', 'noskill'], 'control: the made session');
+  assert.ok(expected.saved.bill < -0.005, `control: the made session costs more with the skill: ${expected.saved.bill}`);
+  const browser = await openPage();
+  await giveLog(t, browser, log);
+  await eventually(() => wrongReplay(browser, expected));
+  await openHow(browser);
+  const printed = await inPage(browser, () => ['#kicker', '#hero', ...[...document.querySelectorAll('#rows [data-row][data-col]')].map((el) => `#rows [data-row="${el.dataset.row}"][data-col="${el.dataset.col}"]`),
+    '#r-bill [data-side="ran"][data-field="bill"]', '#r-bill [data-side="other"][data-field="bill"]'].map((selector) => `${selector.replace(/data-/g, '')} "${document.querySelector(selector)?.textContent.replace(/\s+/g, ' ').trim()}"`));
+  t.diagnostic(`printed for a saving of ${expected.saved.bill} on the bill: ${printed.join('; ')}`);
+});
+
+test('page-names 3: of handed sessions, one of a model with no list price has data-state="unpriced" and no data-bill, the sum says it has no list price, and picked, it shows the reason, "–" for #hero and the tokens, figures for the job\'s time and his, and no #r-limit', { skip: SKIP }, async (t) => {
+  const priced = { ...fourSessions(t)[0], name: 'Made session 1' };
+  const unpriced = { ...plainLog(t, { model: 'claude-zeta-9-1' }), name: 'Made session 2', day: '2026-02-01', bytes: 1_000 };
+  const expected = [await replayExpected(priced.form), await replayExpected(unpriced.form, [], { figures: false })];
+  assert.equal(expected[1].out.state, 'unpriced', 'control: compare() has no price');
+  const browser = await openPage();
+  await giveSessions(t, browser, [priced, unpriced]);
+  await showsLog(browser, priced.replies);
+  await openHow(browser);
+  const limit = () => inPage(browser, () => window.__visible(document.querySelector('#r-limit')));
+  await eventually(async () => (await limit() ? [] : ['control: #r-limit is not shown for the session with a price']));
+  const all = await readAll(browser);
+  assert.deepEqual([all.options[1]?.state, all.options[1]?.bill], ['unpriced', ''], 'the option of the session with no price: data-state, data-bill');
+  assert.ok(near(all.value, expected[0].saved.bill), `#all-hero data-value ${all.value}, the one session with a price saves ${expected[0].saved.bill}`);
+  assert.match(all.line, /(?<![\d,])1 session has no list price\./, '#all-line');
+  assert.doesNotMatch(all.line, /too small|too large|not counted/, '#all-line');
+  await inPage(browser, () => {
+    const pick = document.querySelector('#sessions');
+    pick.value = pick.options[1].value;
+    pick.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await showsLog(browser, unpriced.replies);
+  await eventually(async () => {
+    const seen = await readReplay(browser);
+    return [...(seen.state === 'unpriced' ? [] : [`#replay data-state="${seen.state}", not "unpriced"`]), ...wrongHero(seen, expected[1]), ...wrongRows(seen, expected[1]),
+      ...(await limit() ? ['#r-limit is shown for a session with no price'] : [])];
+  });
+  assert.doesNotMatch(await inPage(browser, () => document.querySelector('#replay').innerText), /\$\s?0\.00/, 'a sum of $0.00');
+});
