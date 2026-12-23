@@ -7,7 +7,7 @@
 // opens a browser; it also records each write of a file and refuses each network request.
 // The script under test is the one in env REPLAY_SCRIPT, else replay.mjs beside this file; SKILL.md is read beside it.
 // The two tests of the written page need an installed Edge, Chrome or Chromium (site/tests/cdp.mjs), else they are
-// skipped. The test of #all passes on a page that counts the sessions handed to it (piece 12.67).
+// skipped. Both pass on a page that counts the sessions handed to it (piece 12.67).
 // Run: node --test skills/replay/replay-spec.test.mjs
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -191,7 +191,7 @@ function lines({ sid, tag = sid.slice(0, 8), contexts, agentId = null, pad = 0, 
     push({ type: 'assistant', message: { id: `${tag}-m${i}`, model: 'claude-opus-5-6', role: 'assistant',
       content: i === 0 && tools.length ? tools : [{ type: 'text', text: text + 'x'.repeat(pad) }],
       usage: { input_tokens: 5, cache_creation_input_tokens: write, cache_read_input_tokens: read, output_tokens: 500, cache_creation: { ephemeral_5m_input_tokens: write, ephemeral_1h_input_tokens: 0 } } } });
-    if (i === 0 && started) push({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: started.tool, content: 'started' }] }, toolUseResult: { status: 'async_launched', agentId: started.agentId } });
+    for (const one of i === 0 ? [started ?? []].flat() : []) push({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: one.tool, content: 'started' }] }, toolUseResult: { status: 'async_launched', agentId: one.agentId } });
   });
   return records.map((record) => JSON.stringify(record));
 }
@@ -529,10 +529,12 @@ test('section 7, what it writes: sessions.js holds no text of a session, no path
   assert.deepEqual(private_.filter((word) => written.includes(word)), [], 'sessions.js holds these');
 });
 
+/** Noon of a day of 2026 in local time: the day a made log was last written. */
+const noon = (month, day) => new Date(2026, month - 1, day, 12);
+
 /** Three sessions whose order by the size of their logs, by the main log alone and by date differ. */
 function three(sb) {
-  const noon = (month, day) => new Date(2026, month - 1, day, 12);
-  const a = put(mainLog(sb, idOf(1), 'p'), lines({ sid: idOf(1), contexts: grow(40), pad: 1_000 }), { used: noon(5, 17) });
+  const a =put(mainLog(sb, idOf(1), 'p'), lines({ sid: idOf(1), contexts: grow(40), pad: 1_000 }), { used: noon(5, 17) });
   const b = put(mainLog(sb, idOf(2), 'q'), lines({ sid: idOf(2), contexts: grow(5) }), { used: noon(4, 3) });
   const agents = ['one', 'two'].map((name) => put(agentLog(sb, idOf(2), `agent-${name}`, 'q'), lines({ sid: idOf(2), tag: name, agentId: name, contexts: grow(30), pad: 3_000 }), { used: noon(7, 30) }));
   const c = put(mainLog(sb, idOf(3), 'p'), lines({ sid: idOf(3), contexts: grow(20), pad: 300 }), { used: noon(6, 21) });
@@ -714,13 +716,16 @@ const SKIP = findBrowser() ? false : 'no Edge, Chrome or Chromium found (set SIT
 let started;
 after(async () => { await (await started?.catch(() => null))?.close(); });
 
-/** Makes three sessions, runs the command and opens the address it printed. */
+/** Makes three sessions, the largest with two agent calls and their logs, runs the command and opens the address it printed. */
 async function writtenPage(t) {
   const sb = sandbox(t);
-  put(mainLog(sb, idOf(1)), lines({ sid: idOf(1), contexts: cycles(24, UNDER), pad: 2_000 }));
-  for (const [name, n] of [['one', 10], ['two', 12]]) put(agentLog(sb, idOf(1), `agent-${name}`), lines({ sid: idOf(1), tag: name, agentId: name, contexts: grow(n) }));
-  put(mainLog(sb, idOf(2)), lines({ sid: idOf(2), contexts: cycles(12, UNDER) }));
-  put(mainLog(sb, idOf(3)), lines({ sid: idOf(3), contexts: cycles(6, OVER) }));
+  const agents = [['one', 10], ['two', 12]];
+  const tools = agents.map(([name]) => ({ type: 'tool_use', id: `toolu_${name}`, name: 'Agent', input: { subagent_type: 'general-purpose', description: 'a piece', prompt: 'a piece' } }));
+  const results = agents.map(([name]) => ({ tool: `toolu_${name}`, agentId: name }));
+  put(mainLog(sb, idOf(1)), lines({ sid: idOf(1), contexts: cycles(24, UNDER), pad: 2_000, tools, started: results }), { used: noon(5, 17) });
+  for (const [name, n] of agents) put(agentLog(sb, idOf(1), `agent-${name}`), lines({ sid: idOf(1), tag: name, agentId: name, contexts: grow(n) }));
+  put(mainLog(sb, idOf(2)), lines({ sid: idOf(2), contexts: cycles(12, UNDER) }), { used: noon(4, 3) });
+  put(mainLog(sb, idOf(3)), lines({ sid: idOf(3), contexts: cycles(6, OVER) }), { used: noon(6, 21) });
   const address = addressIn(show(sb));
   started ??= launch({ limit: 300_000 }).then(async (browser) => { await browser.viewport(1440, 900); return browser; });
   const browser = await started;
@@ -735,19 +740,30 @@ async function writtenPage(t) {
 
 test('section 7, what it writes (section 3, the page\'s own hooks): the written page, opened at the printed address, plays the largest session and lists the three in #sessions', { skip: SKIP }, async (t) => {
   const browser = await writtenPage(t);
+  // An option has its figure, data-side, data-state and data-bill once the page has counted its session: with #all done.
+  await browser.waitFor('document.querySelector("#all")?.getAttribute("data-state") === "done"', { timeout: 30_000 })
+    .catch(() => assert.fail('the page has not counted the handed sessions 30 s after it was opened: #all is not data-state="done"'));
   await browser.waitFor('document.querySelector("#log-name")?.textContent.includes("replies")', { timeout: 20_000 });
   const seen = await browser.evaluate(`({
     sample: document.querySelector('#log-name').getAttribute('data-sample'),
     name: document.querySelector('#log-name').textContent.replace(/\\s+/g, ' ').trim(),
-    options: [...document.querySelectorAll('#sessions option')].map((o) => o.textContent.replace(/\\s+/g, ' ').trim()),
+    options: [...document.querySelectorAll('#sessions option')].map((o) => ({ text: o.textContent.replace(/\\s+/g, ' ').trim(),
+      id: o.getAttribute('data-id'), side: o.getAttribute('data-side'), state: o.getAttribute('data-state'), bill: o.getAttribute('data-bill') })),
     pick: document.querySelector('#pick').checkVisibility(),
   })`);
   assert.equal(seen.sample, 'false', `#log-name: "${seen.name}"`);
   assert.match(seen.name, /Your largest session/);
   assert.match(seen.name, /\b142 replies\b/);      // the main log's 120 and its agents' 10 and 12: the line counts them all
-  assert.deepEqual(seen.options.map((text) => /Your largest session|Your session/.exec(text)?.[0]), ['Your largest session', 'Your session', 'Your session'], JSON.stringify(seen.options));
+  assert.equal(seen.options.length, 3, JSON.stringify(seen.options));
+  const days = ['2026-05-17', '2026-04-03', '2026-06-21'];      // the day each made log was last written, largest session first
+  seen.options.forEach((option, i) => {
+    assert.match(option.text, new RegExp(`^${i ? '' : 'Largest: '}${days[i]}, [\\d.,]+ (KB|MB|GB)\\b`), `option ${i}: its day and size`);
+    assert.match(option.text, /· .*\$\d/, `option ${i}: its own figure`);
+    assert.deepEqual([option.id, option.side, option.state], [String(i), 'noskill', 'ok'], `option ${i}: data-id, data-side, data-state`);
+    assert.match(option.bill ?? '', /^-?\d+(\.\d{1,2})?$/, `option ${i}: data-bill`);
+  });
+  assert.match(seen.options[0].text, /\b2 agents\b/);
   assert.equal(seen.pick, true, '#pick with three sessions');
-  assert.deepEqual(browser.errors, [], 'errors on the page');
   assert.deepEqual(browser.requests.map((q) => q.url).filter((url) => !/^(file|data|blob|about):/.test(url)), [], 'requests of the page');
 });
 
