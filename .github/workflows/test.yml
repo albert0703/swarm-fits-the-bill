@@ -18,9 +18,12 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
         node: [22, 24, 26]
+    env:
+      # The tests of site/tests that drive a browser skip when this path is not there (site/tests/cdp.mjs, findBrowser).
+      SITE_BROWSER: no-browser-in-this-run
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
-      - run: node --test "skills/**/*.test.mjs"
+      - run: node --test "*.test.mjs" "site/tests/*.test.mjs" "skills/**/*.test.mjs"
