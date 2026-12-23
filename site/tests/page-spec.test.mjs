@@ -2425,7 +2425,7 @@ function fourSessions(t) {
 /** The four sessions' results at a pay, and the second figure's sums as P :583-599 makes them. */
 async function together(sessions, pay = 40) {
   const each = [];
-  for (const one of sessions) each.push(await replayExpected(one.form, [], { pay, figures: false }));
+  for (const one of sessions) each.push(await replayExpected(one.form, one.agents ?? [], { pay, figures: false }));
   const counted = each.filter((x) => x.out.state === 'ok' && x.saved.bill !== null);
   const could = counted.filter((x) => x.side === 'noskill'), did = counted.filter((x) => x.side === 'skill');
   const sum = (list, field) => list.reduce((total, x) => total + x.saved[field], 0);
@@ -2490,7 +2490,7 @@ test('page-names 3 #all: hidden with nothing in view at "none"; handed sessions 
   const line = seen.line.replaceAll('’', "'");
   assert.ok(line.includes('2026-02-01 to 2026-03-05'), `the line does not name the days: "${line}"`);
   assert.ok(/1 session ran with it/.test(line) && holdsMoney(line, expected.ran), `the line on the session that ran with the skill, $${expected.ran.toFixed(2)}: "${line}"`);
-  assert.match(line, /(?<![\d,])1 session \S+ too small to count\./, 'the line on the session outside');
+  assert.ok(line.includes('1 session is too small to count.'), `the line on the session outside: "${line}"`);
   assert.ok(holdsMoney(line, expected.usd) && holdsMinutes(line, expected.time) && holdsMinutes(line, expected.his),
     `the line's sums of those without the skill: tokens $${expected.usd.toFixed(2)}, time ${expected.time.toFixed(1)} min, his ${expected.his.toFixed(1)} min: "${line}"`);
 });
@@ -2507,6 +2507,7 @@ test('page-names 3 #all: of handed sessions none of which has a figure it is sho
 
 test('page-names 3 #pick, #sessions: the handed sessions in their order, with data-id (the place from 0), data-side, data-state and data-bill, the first one shown and played, and a picked one shown in its place', { skip: SKIP }, async (t) => {
   const sessions = fourSessions(t);
+  sessions[2].agents = madeSessions(t, { main: [[1_000, 2_000]], agents: [grown([12_000, 0], 35_000, 4), grown([12_000, 0], 40_000, 3)] }).agents;
   const expected = await together(sessions);
   const browser = await openPage();
   await giveSessions(t, browser, sessions, WATCH);
@@ -2519,6 +2520,15 @@ test('page-names 3 #pick, #sessions: the handed sessions in their order, with da
     const bill = expected.each[n].saved?.bill ?? null;
     if (bill === null) assert.equal(option.bill, '', `data-bill of option ${n}, a session with no saving`);
     else assert.ok(/^-?\d+(\.\d{1,2})?$/.test(option.bill) && Math.abs(Number(option.bill) - bill) <= 0.005 + 1e-9, `data-bill of option ${n} is "${option.bill}", the saving is ${bill}`);
+  });
+  const of = ['Largest: 2026-03-05, 4.0 MB, 0 agents', '2026-02-01, 3.0 MB, 0 agents', '2026-02-10, 2.0 MB, 2 agents', '2026-02-20, 1.0 MB, 0 agents'];
+  assert.deepEqual(seen.options.map((o, n) => o.text.slice(0, of[n].length)), of, 'the day, the size and the agents of each option');
+  seen.options.forEach((option, n) => {
+    const bill = expected.each[n].saved?.bill ?? null;
+    if (bill === null) return;
+    assert.ok(bill > 0, `control: session ${n + 1} saves on the bill: ${bill}`);
+    const figure = option.text.slice(of[n].length);
+    assert.ok(new RegExp(`^ · ${expected.each[n].side === 'skill' ? 'saved' : 'could save'} \\$[\\d,.]+$`).test(figure) && holdsMoney(figure, bill), `option ${n} ends "${figure}", it saves ${bill}`);
   });
   await eventually(() => wrongReplay(browser, expected.each[0]));
   await inPage(browser, () => {
@@ -2541,16 +2551,17 @@ test('page-names 3, the hooks: of 201 handed sessions #sessions holds the 200 la
   }, 30_000);
 });
 
-test('page-names 3, the hooks: with no day and no bytes the page shows a handed session by its name alone, with no date, no size and no "undefined", "NaN" or "Invalid Date"', { skip: SKIP }, async (t) => {
-  const sessions = fourSessions(t).slice(0, 2).map((one, n) => ({ ...one, name: `Made session ${n + 1}`, day: undefined, bytes: undefined }));
+test('page-names 3, #pick and the hooks: a handed session with no day or no bytes shows its name in their place, with no date, no size and no "undefined", "NaN" or "Invalid Date"', { skip: SKIP }, async (t) => {
+  const lacks = [{ day: undefined, bytes: undefined }, { day: undefined, bytes: undefined }, { bytes: undefined }, { day: undefined }];     // the last two lack one of the two
+  const sessions = fourSessions(t).map((one, n) => ({ ...one, name: `Made session ${n + 1}`, ...lacks[n] }));
   const browser = await openPage();
   await giveSessions(t, browser, sessions);
   await showsLog(browser, sessions[0].replies);
   const seen = await readAll(browser), name = (await shownSession(browser)).name;
-  assert.ok(name.includes(sessions[0].name) && seen.options.every((o, n) => o.text.includes(sessions[n].name)) && seen.options.length === 2,
+  assert.ok(name.includes(sessions[0].name) && seen.options.every((o, n) => o.text.includes(sessions[n].name)) && seen.options.length === 4,
     `control: the names are in the words read: "${name}", ${JSON.stringify(seen.options.map((o) => o.text))}`);
-  const wrong = [name, ...seen.options.map((o) => o.text), seen.line].filter((words) => /undefined|NaN|Invalid Date|\bnull\b|\d{4}-\d\d-\d\d|(?<![\d.])0(\.0+)? ?[kMG]?B\b/.test(words));
-  assert.deepEqual(wrong, [], 'in #log-name, the options and #all-line');
+  const wrong = [name, ...seen.options.map((o) => o.text)].filter((words) => /undefined|NaN|Invalid Date|\bnull\b|\d{4}-\d\d-\d\d|\d ?[kKMG]B\b/.test(words));
+  assert.deepEqual([wrong, /undefined|NaN|Invalid Date|\bnull\b/.test(seen.line)], [[], false], `[the names with a date, a size or a word of no value; one of those words in #all-line "${seen.line}"]`);
 });
 
 test('page-names 3 #log-pay: the card\'s pay, 10 to 200 in steps of 1, is the first block\'s: each follows the other, a change draws both blocks and the second figure, and a value outside changes nothing and gives way on leaving', { skip: SKIP }, async (t) => {
@@ -2762,12 +2773,14 @@ test('page-names 3 #all-line: the handed sessions with no figure are told by cau
   assert.doesNotMatch(line, /too large|\b0 sessions|not counted|outside the jobs/, `#all-line: "${line}"`);
 });
 
-test('page-names 3 #all-line: handed sessions over 50M of work are told as "2 sessions are too large to count.", with no sentence on the other causes', { skip: SKIP }, async (t) => {
+test('page-names 3 #all-line: handed sessions over 50M of work are told as "2 sessions are too large to count.", and one as "1 session is too large to count.", with no sentence on the other causes', { skip: SKIP }, async (t) => {
   const big = [2, 3].map((n) => ({ id: idOf(n), ...madeLog(t, { id: idOf(n), contexts: cycles(400, OVER) }) }));
   const { each, line } = await allLine(t, [fourSessions(t)[0], ...big], ['ok', 'outside', 'outside']);
   assert.ok(each[1].work > 50 && each[2].work > 50, `control: over 50M of work: ${each[1].work}M, ${each[2].work}M`);
   assert.ok(line.includes('2 sessions are too large to count.'), `#all-line: "${line}"`);
   assert.doesNotMatch(line, /too small|list price|\b0 sessions|not counted|outside the jobs/, `#all-line: "${line}"`);
+  const one = await allLine(t, [fourSessions(t)[0], big[0]], ['ok', 'outside']);
+  assert.ok(one.line.includes('1 session is too large to count.'), `#all-line with one: "${one.line}"`);
 });
 
 // ---- two cases a user's own sessions bring to the page (R9, page-names 3) ----
@@ -2814,4 +2827,113 @@ test('page-names 3: of handed sessions, one of a model with no list price has da
       ...(await limit() ? ['#r-limit is shown for a session with no price'] : [])];
   });
   assert.doesNotMatch(await inPage(browser, () => document.querySelector('#replay').innerText), /\$\s?0\.00/, 'a sum of $0.00');
+});
+
+// ---- a handed session the page cannot count (page-names 3, the rows of #log-error and #all) ----
+
+const CANNOT = 'This session cannot be counted.';
+/** What #all-line may not hold for a session with no reply or one the page cannot count, and what no figure prints. */
+const NO_SENTENCE = /too small|too large|list price|not counted|cannot be counted|NaN|Infinity|undefined/;
+
+/** The made sessions of piece 12.71 (plan\\e75e4dc2\\src\\12.71\\), as SwarmSessions holds one: their numbers do not fit together. */
+const reply = (t, more) => ({ t, model: 'opus-5-6', context: 2000000, fresh: 10, cacheWrite: 0, cacheRead: 0, output: 1, cacheWrite1h: 0, ...more });
+const uncounted = (name, main) => ({ name, main: { ...main, compactions: [], agentCalls: [], humanMessages: [] }, agents: [] });
+const MADE = [
+  ['a reply whose context is under its cacheRead',
+    uncounted('Made: a context under its cacheRead', { start: 1000, end: 2000, calls: [reply(1000, { context: 10 }), reply(2000, { context: 10, fresh: 0, cacheRead: 1000 })] })],
+  ['times that are no numbers',
+    uncounted('Made: times that are no numbers', { start: 'x', end: 'y', calls: [reply('x'), reply('y', { context: 4000000, fresh: 0, cacheRead: 2000000 })] })],
+  ['an output with no finite sum',
+    uncounted('Made: an output with no sum', { start: 1000, end: 2000, calls: [reply(1000, { output: 1e308 }), reply(2000, { context: 4000000, fresh: 0, cacheRead: 2000000, output: 1e308 })] })],
+];
+
+/** A browser of its own on a page, ended after 30 s: a made session can hang its tab, which the other tests do not share. */
+async function ownPage(t, url) {
+  const browser = await launch({ limit: 30_000 });
+  t.after(() => browser.close());
+  await browser.viewport(1440, 900);
+  await browser.beforeScripts(`window.__visible = ${isVisible};`);
+  await openAt(browser, url);
+  return browser;
+}
+
+/** The made session at `place` among two that have a figure, as sessions.js holds them, and what the page owes the two. */
+async function around(t, made, place) {
+  const { bare } = await replayCore();
+  const [a, , b] = fourSessions(t);
+  const list = [a, b].map((one, n) => ({ name: `Made good session ${n + 1}`, main: bare(one.form), agents: [], day: one.day, bytes: one.bytes }));
+  list.splice(place, 0, made);
+  const both = await together([a, b]);
+  assert.equal(both.could.length, 2, 'control: the two others have a figure');
+  return { a, b, list, expected: [await replayExpected(a.form), await replayExpected(b.form)], figure: both.figure };
+}
+
+/** What the page lacks of: the two others counted to "done", no figure and no sentence for the third, at `place`. */
+async function wrongSum(browser, figure, place) {
+  const seen = await readAll(browser);
+  const wrong = [];
+  if (seen.state !== 'done') wrong.push(`#all data-state="${seen.state}", not "done": "${seen.line}"`);
+  if (!near(seen.value, figure) || !holdsMoney(seen.hero ?? '', figure)) wrong.push(`#all-hero "${seen.hero}", data-value ${seen.value}, the two others save ${figure}`);
+  if (NO_SENTENCE.test(seen.line)) wrong.push(`#all-line: "${seen.line}"`);
+  if (seen.options.length !== 3 || ![null, ''].includes(seen.options[place]?.bill)) wrong.push(`${seen.options.length} options, the third's data-bill "${seen.options[place]?.bill}"`);
+  return wrong;
+}
+
+const pickAt = (browser, place) => inPage(browser, (place) => {
+  const pick = document.querySelector('#sessions');
+  pick.value = pick.options[place].value;
+  pick.dispatchEvent(new Event('change', { bubbles: true }));
+}, place);
+
+for (const [what, made] of MADE) {
+  test(`page-names 3 #log-error, #all: a handed session with ${what}, first of three: the second opens in its place, and the count goes past it to "done"`, { skip: SKIP }, async (t) => {
+    const { a, list, expected, figure } = await around(t, made, 0);
+    const browser = await ownPage(t, pageWith(t, list));
+    await showsLog(browser, a.replies);
+    await eventually(async () => [...await wrongReplay(browser, expected[0]), ...await wrongSum(browser, figure, 0)]);
+    const error = await shownText(browser, '#log-error');
+    assert.ok(['', CANNOT].includes(error), `#log-error: "${error}"`);
+  });
+
+  test(`page-names 3 #log-error: a handed session with ${what}, picked in #sessions: the page keeps the session it has and says "This session cannot be counted.", and the next pick shows that one`, { skip: SKIP }, async (t) => {
+    const { a, b, list, expected, figure } = await around(t, made, 1);
+    const browser = await ownPage(t, pageWith(t, list));
+    await showsLog(browser, a.replies);
+    await eventually(() => wrongSum(browser, figure, 1));
+    const name = (await shownSession(browser)).name;
+    await pickAt(browser, 1);
+    await errorSays(browser, /^This session cannot be counted\.$/);
+    await sleep(500);
+    const kept = await shownSession(browser);
+    assert.deepEqual([kept.sample, kept.name, kept.calls], ['false', name, String(a.replies)], '[data-sample, #log-name, the replies] after the pick');
+    assert.deepEqual([...await wrongReplay(browser, expected[0]), ...wrongPlot(await readPlot(browser), expected[0])], [], 'the session the page had');
+    await pickAt(browser, 2);
+    await showsLog(browser, b.replies);
+    await eventually(() => wrongReplay(browser, expected[1]));
+  });
+
+  test(`page-names 3 #log-error, #all: a handed session with ${what}, alone: the page shows its sample and says "This session cannot be counted."`, { skip: SKIP }, async (t) => {
+    const sample = await sampleExpected();
+    const browser = await ownPage(t, pageWith(t, [made]));
+    await eventually(async () => {
+      const seen = await shownSession(browser), all = await readAll(browser);
+      const wrong = await wrongReplay(browser, sample);
+      if (seen.sample !== 'true' || !seen.name.startsWith('A real session')) wrong.push(`#log-name data-sample=${seen.sample}: "${seen.name}"`);
+      if (seen.error !== CANNOT) wrong.push(`#log-error: "${seen.error}"`);
+      if (all.state !== 'done' || all.value !== null) wrong.push(`#all data-state="${all.state}", data-value ${all.value}`);
+      return wrong;
+    });
+    assert.deepEqual(await inPage(browser, () => document.body.innerText.match(/.{0,40}(NaN|Infinity).{0,40}/g) ?? []), [], 'in view');
+  });
+}
+
+test('page-names 3 #all: a handed session with no reply of a model has no figure and no sentence in #all-line, and the count goes past it to "done"', { skip: SKIP }, async (t) => {
+  const [a, other, b] = fourSessions(t), silent = { ...other, form: { ...other.form, calls: [] } };
+  const both = await together([a, b]);
+  const browser = await openPage();
+  await handPage(t, browser, [a, silent, b]);
+  await eventually(() => wrongSum(browser, both.figure, 1));
+  await openPage();
+  await giveSessions(t, browser, [a, fourSessions(t)[3], b]);
+  assert.match((await readAll(browser)).line, NO_SENTENCE, 'control: the same lookup finds the sentence of a third session that is too small to count');
 });
