@@ -178,8 +178,8 @@ function partsOf(options) {
       title: 'When a session uses the skill',
       file: CLAUDE_MD,
       notes: [],
-      keep: rules === 'none' ? 'left as it is, as you asked'
-        : (rulesBase.includes('agent-swarm:agent-swarm') ? 'your CLAUDE.md names the skill already, so it stays as it is'
+      keep: rulesBase.includes('agent-swarm:agent-swarm') ? 'your CLAUDE.md names the skill already, so it stays as it is'
+        : (rules === 'none' ? 'left as it is, as you asked'
           : (withRules(rulesBase, rules) === textOf(read(CLAUDE_MD)) ? `the lines are in place already${rules === 'full' ? ', with the author\'s general working rules' : ''}` : undefined)),
       what: hadFull && rules === 'short' ? `the author's general working rules go out, and the ${lines} lines that tell a session when to load it stay. Your own text stays.`
         : `${lines} lines go to its end, between two marks. They tell a session when to load it${rules === 'full' ? ', and hold its author\'s general working rules' : ' (--rules full adds its author\'s general working rules)'}. Your own text stays.`,
@@ -350,7 +350,11 @@ function main() {
   if (options.mode === 'show') return ['agent-swarm setup, what it would change:', '', ...show(parts, false)];
   const lines = show(parts, true);
   apply(parts);
-  return ['agent-swarm setup, done:', '', ...lines, '', ...checkInstall(), '', 'Start a new Claude Code session: the lines in CLAUDE.md are read at its start. Then give it a job of an hour or more of work. A small question is answered as before, with no swarm.'];
+  // A run that changed no file wrote no line for a session to read at its start, so it sends the user to no new session.
+  const last = parts.some((p) => p.keep === undefined)
+    ? 'Start a new Claude Code session: the lines in CLAUDE.md are read at its start. Then give it a job of an hour or more of work. A small question is answered as before, with no swarm.'
+    : 'This run changed no file. Give a session a job of an hour or more of work. A small question is answered as before, with no swarm.';
+  return ['agent-swarm setup, done:', '', ...lines, '', ...checkInstall(), '', last];
 }
 
 try {

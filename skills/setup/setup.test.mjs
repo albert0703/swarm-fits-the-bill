@@ -154,6 +154,33 @@ test('a user whose CLAUDE.md names the skill in their own words is told so at th
   assert.doesNotMatch(ok(other, '--undo'), /still names/);
 });
 
+test('a CLAUDE.md that names the skill in the user\'s own lines gets no line with either answer on the rules, and SKILL.md has an act for it', () => {
+  const skill = readFileSync(join(HERE, 'SKILL.md'), 'utf8');
+  const dir = home({ '.claude/CLAUDE.md': 'Load agent-swarm:agent-swarm first.\n', '.claude/settings.json': '{ "autoCompactWindow": "auto" }' });
+  const before = tree(dir);
+  // the two phrases SKILL.md tells the case by are the ones the show prints for it
+  const [named, nothing] = ['names the skill already', 'So there is nothing to change'];
+  for (const phrase of [named, nothing]) assert.ok(skill.includes(phrase), `SKILL.md does not hold: ${phrase}`);
+  for (const rules of [[], ['--rules', 'short'], ['--rules', 'full'], ['--rules', 'none']]) {
+    const shown = ok(dir, ...rules);
+    assert.ok(shown.includes(named) && shown.includes(nothing), `${rules.join(' ')}: ${shown}`);
+    assert.match(ok(dir, '--compact', '250k', ...rules), /by setting its window to 250k[\s\S]*names the skill already/); // a size is still a change
+    ok(dir, '--apply', ...rules);
+    assert.deepEqual(tree(dir), before, `--apply ${rules.join(' ')} wrote a file`);
+  }
+  // the run SKILL.md names for that end writes no file, checks the install, and sends the user to no new session
+  const end = /`setup\.mjs (--apply --rules none)`/.exec(skill);
+  assert.ok(end, 'SKILL.md names no run for a setup with no file to change');
+  const out = ok(dir, ...end[1].split(' '));
+  assert.match(out, /So there is nothing to change[\s\S]*The install (is fine|has a fault)[\s\S]*This run changed no file/);
+  assert.doesNotMatch(out, /Start a new Claude Code session/);
+  assert.deepEqual(tree(dir), before);
+  // a run that changes a file still ends on the new session
+  const fresh = ok(home(USED), '--apply');
+  assert.match(fresh, /Start a new Claude Code session/);
+  assert.doesNotMatch(fresh, /This run changed no file/);
+});
+
 test('an answer can be taken back or given in part, with the options SKILL.md names', () => {
   const skill = readFileSync(join(HERE, 'SKILL.md'), 'utf8');
   const dir = home(USED);

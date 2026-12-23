@@ -1,6 +1,6 @@
 {
   "name": "agent-swarm",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "For a job too long for one session: it divides the job into sessions that each fit 250k tokens, settles the direction with you before work is built on it, and brings you the decisions that are yours.",
   "author": { "name": "albert0703", "url": "https://github.com/albert0703" },
   "homepage": "https://github.com/albert0703/swarm-fits-the-bill",
