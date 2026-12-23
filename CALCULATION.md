@@ -50,7 +50,7 @@ How to read it:
 
 ## Why twice the context is four times the tokens
 
-A reply sends the whole history of its session again. Take a session that starts with 38k tokens, as the ones counted here do, and grows by the same step with each reply. By the time it holds 512k it has sent 4.1 times the tokens of one that stops at 256k: twice the replies, and each sends about twice the history. One that stops at 128k has sent 0.23 times. The README's table rounds them to 4 and 0.25.
+A reply sends the whole history of its session again. Take a session that starts with 38k tokens, as the ones counted here do, and grows by the same step with each reply. By the time it holds 512k it has sent 4.1 times the tokens of one that stops at 256k: twice the replies, and each sends about twice the history. One that stops at 128k has sent 0.23 times. The README's table gives 4.8 and 0.21 in their place, as a paper measured them on runs with twice the calls (arXiv 2604.22750).
 
 The longer session has also done about twice the work. For the same work in shorter sessions the saving is about half, less what a new session reads again. And it is a saving in tokens: history read from the cache costs a twentieth of new text, so in USD the difference is smaller. Still, the context is the larger part of the money: over the three jobs, history sent again is 26% of it and what is written into the context about 36%, against about 38% for the output. The USD are the list price. On a Max plan you do not pay it, and what runs out is the plan's limit.
 

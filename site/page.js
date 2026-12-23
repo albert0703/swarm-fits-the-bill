@@ -160,8 +160,7 @@ function drawWhys(o, { five, offs }) {
       const t = S.termOf({ work: o.work, there: o.there, design: d.id });
       const own = t.state === 'ok' ? `At your job, without it: tokens ${signed('tokensUsd', t.change.tokensUsd)}, the job’s time ${signed('time', t.change.time)}, your time ${signed('humanLoad', t.change.humanLoad)}.` : t.why;
       return [el('h4', {}, `${d.number}. ${d.name}`), line, loses, el('p', {}, WHY[d.id]), el('p', { 'data-own': d.id }, own),
-        // Design 5's line in the README is from an earlier count, so its figures here are the function's alone.
-        ...(d.id === 'planFiles' ? [] : [el('p', {}, `In the README, for a job of ${S.R_JOBS.S2t.work}M tokens: ${d.figure}`)])];
+        el('p', {}, `In the README, for a job of ${S.R_JOBS.S2t.work}M tokens: ${d.figure}`)];
     }),
     el('p', {}, 'The equation, the measured values and the guesses: ', el('a', { href: `${S.REPO}/blob/main/CALCULATION.md` }, 'CALCULATION.md'), '.'));
 }

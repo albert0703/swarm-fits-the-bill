@@ -156,7 +156,7 @@ export const DESIGNS = [
   { id: 'selfManaging', number: 2, name: 'Self-managing sessions', figure: 'Token price 9% lower; time lower; human load lower.' },
   { id: 'compaction', number: 3, name: 'Custom compaction', figure: 'Token price 11% lower; time lower; human load lower; accuracy higher.' },
   { id: 'direction', number: 4, name: 'Direction check', figure: 'Token price 40% lower; human load higher; accuracy higher.' },
-  { id: 'planFiles', number: 5, name: 'Work with plan files', figure: 'Token price 31% lower; time 33% lower; human load 27% lower; accuracy higher: 70% of what you asked for comes out right instead of 35%.' },
+  { id: 'planFiles', number: 5, name: 'Work with plan files', figure: 'Token price 25% lower; time 17% lower; human load lower; accuracy higher.' },
 ];
 
 // ---------------------------------------------------------------------------

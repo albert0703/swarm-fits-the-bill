@@ -1,71 +1,24 @@
 # swarm-fits-the-bill
 
-Context management is all you need: a balance between token price, time, human load and accuracy.
-
 A repo that respects your token price and your attention, where others, like superpowers or grill-me, treat one as free.
 
-## Context is the price
+<a href="https://albert0703.github.io/swarm-fits-the-bill/site/"><picture><source media="(prefers-color-scheme: dark)" srcset="site/bill-dark.png"><img src="site/bill-light.png" width="720" alt="Your pay and the bill: one job with no skill, a light skill, a heavy skill and this skill, in dollars, the job’s time and your time"></picture></a>
 
-Context is the biggest factor in token price. A call sends the whole history again, and as the context grows, accuracy drops dramatically.
+> [!TIP]
+> **Generally, if your hourly pay is 10 to 100 USD, preventing a session guessing you wrong is worth your time.**
 
-| Context | Token cost | Accuracy (MRCR, Claude Opus 5) |
-|---|---|---|
-| 128k | 0.25× | 91% |
-| 256k | 1× | 66% |
-| 512k | 4× | 43% |
+**Plug in your task size and your hourly pay on the [website](https://albert0703.github.io/swarm-fits-the-bill/site/), and it calculates your bill.**
 
-Token cost: by the numbers of one measured session in [CALCULATION.md](CALCULATION.md).
+## Common pitfalls of a swarm
 
-Accuracy: the MRCR test of [Context Arena](https://contextarena.ai/), as reported in [Opus 5 and the 1M Promise](https://gabrielmoraru.com/opus-5-1m-context-window/).
+Spawning is the easy part: one prompt in Claude Code can start [dozens of agents](https://code.claude.com/docs/en/workflows). The hard part is what happens next:
 
-Context accuracy is hard to raise: the memory, GPUs and compute behind it grow only steadily, and a model provider will not give you unlimited thinking tokens or time to keep a long context accurate. A model that stays capable across a 1M window is not coming soon.
+- **"Spawn 10 agents", and each one guesses.** They read the same files again and build the wrong thing.
+- **Reviews of everything, or of nothing.** A reviewer on a trivial edit costs more than the miss it finds; a wrong result nobody checks gets built on.
+- **Overbinding.** The task an agent gets comes out narrower than what you asked.
+- **Agents in each other's way.** Merge conflicts, and the same work done twice.
 
-Therefore, this skill gives a structure, with clean agent and task division, that lets an agent swarm run reliably at a 250k-token setting.
-
-## The cost of one task
-
-The cost of one task is its base work plus three costs that depend on how the task is run:
-
-```math
-\text{Total Cost} = \underbrace{C_{\text{base}}(W)}_{\text{Base work}} + \underbrace{C_{\text{exec}}(N, k)}_{\text{History + re-reads + reviews}} + \underbrace{C_{\text{redo}}(A + B + C + D)}_{\text{Local + mismatch + downstream + intent redo}} + \underbrace{C_{\text{human}}(K, S, \tau)}_{\text{Switch floor + focus time}}
-```
-
-| Term | What it is |
-|---|---|
-| Base work, W | The work itself. Splitting does not change it. |
-| Execution overhead, N and k | What splitting into N agents with k compactions each adds: history carried along, files read again, reviews. |
-| Redo, A to D | Work done again: A a miss inside one piece, B two pieces that do not fit, C work built on a wrong result, D work built on a wrong reading of you. |
-| Human load, K, S and τ | Your attention: K blocks of focus, S the cost of a switch, τ your focus time. |
-
-Those three trade against one another across token price, accuracy, human load and time. More reviews raise accuracy but cost tokens and time; fewer questions to you lower your load but risk building the wrong thing. Lowering one alone raises another, so a good setup makes a good trade-off between them.
-
-Generally, if your hourly pay is 10 to 100 USD, A and B redo is not worth your time, and C and D redo is. If you are curious and want to see the calculation, see [`CALCULATION.md`](CALCULATION.md) or run `node calculate.mjs`.
-
-## The approach
-
-1. **Divide by limits.** Build the structure in advance to fit each session's context, instead of giving a session a token count to guess how much it can hold and hoping the model provider saves tokens for you.
-2. **Guard the costly C and D mistakes.** A wrong result or a wrong reading of you is caught before work builds on it.
-3. **Decide, don't babysit.** Sessions solve what they can and bring you what is yours to decide.
-
-## Top five designs that save the most
-
-Percentages are of a job's token cost, by the cost equation above.
-
-**1. Division by the 250k limit.** The work is divided and orchestrated to respect a session's 250k limit, how many sessions run in parallel, and how the tasks differ, with no duplication. A task's size is named in advance from the cost equation, instead of a session guessing blind and hoping the model thinks it through.
-Token price **27% lower**; time lower; human load slightly higher; accuracy higher.
-
-**2. Self-managing sessions.** The session routes the work to the right part by itself, instead of you triggering a command per stage. A session is given the context and warnings it needs, when it needs them, and no more.
-Token price **9% lower**; time lower; human load lower.
-
-**3. Custom compaction.** A compaction stops being a second copy of the session's plan, and stops writing a false, shrunken version of your skill and rules. They stay in their files, and the summary carries what is new.
-Token price **11% lower**; time lower; human load lower; accuracy higher.
-
-**4. Direction check.** The main session gathers the facts it needs, then settles the direction with you. Then a Haiku check (not built yet) detects when the work drifts from your intention, and a subagent double checks that the main session read you right and prevents the main session from overbinding it, instead of agents building on a wrong reading of you.
-Token price **40% lower**; human load higher; accuracy higher.
-
-**5. Work with plan files.** An orchestrator session actively maintains the plan and spec during its work, instead of guessing it at the start without the facts, or writing it at the end from memory when a long context has dropped its accuracy. So work is dispatched and handed off cleanly to subagent or recover after compact.
-Token price **31% lower**; time **33% lower**; human load **27% lower**; accuracy higher: **70%** of what you asked for comes out right instead of **35%**.
-This sets a job of 5M tokens of content against the same job with no plan files and a normal compaction, until nothing you asked for is lost. Its first bill is 7% higher. At 25M it is 64% instead of 8%.
+The skill handles them for you.
 
 ## Install
 
@@ -89,9 +42,77 @@ The third line shows what it would change in your files, asks, and then:
 - sets auto-compaction to 250k or 300k if you pick one, and leaves it as you have it if you do not. To set it yourself, run `/autocompact 250k` or `/autocompact 300k` for each model you use;
 - checks the install.
 
-Then start a new session and give it a job. `/agent-swarm:setup undo` puts your files back.
+> [!NOTE]
+> - **Recommended for the main session: Fable.** Type `/model` and switch to Fable.
+> - **Want the swarm to work by itself?** Tell the session you are away, and a reviewer subagent checks the plan in your place.
 
-If Claude Code does not know `/agent-swarm:setup`, type `/reload-plugins` and then the third line again.
+**To see your own sessions on the [website](https://albert0703.github.io/swarm-fits-the-bill/site/), type `/agent-swarm:replay`.**
+
+## The cost of one task
+
+The cost of one task is its base work plus three costs that depend on how the task is run:
+
+```math
+\text{Total Cost} = \underbrace{C_{\text{base}}(W)}_{\text{Base work}} + \underbrace{C_{\text{exec}}(N, k)}_{\text{History + re-reads + reviews}} + \underbrace{C_{\text{redo}}(A + B + C + D)}_{\text{Local + mismatch + downstream + intent redo}} + \underbrace{C_{\text{human}}(K, S, \tau)}_{\text{Switch floor + focus time}}
+```
+
+| Term | What it is |
+|---|---|
+| Base work, W | The work itself. Splitting does not change it. |
+| Execution overhead, N and k | What splitting into N agents with k compactions each adds: history carried along, files read again, reviews. |
+| Redo, A to D | Work done again:<br>**A** local: a miss inside one piece<br>**B** mismatch: two pieces that do not fit<br>**C** downstream: work built on a wrong result<br>**D** intent: work built on a wrong reading of you |
+| Human load, K, S and τ | Your attention: K blocks of focus, S the cost of a switch, τ your focus time. |
+
+Those three trade against one another across token price, accuracy, human load and time. More reviews raise accuracy but cost tokens and time; fewer questions to you lower your load but risk building the wrong thing. Lowering one alone raises another, so a good setup makes a good trade-off between them.
+
+The working is in [`CALCULATION.md`](CALCULATION.md).
+
+## Context is the price
+
+Context is the biggest factor in token price. A call sends the whole history again, and as the context grows, accuracy drops dramatically.
+
+| Context | Token cost (SWE-bench Verified, 4 models) | Accuracy (MRCR, Claude Opus 5) |
+|---|---|---|
+| 128k | 0.21× | 91% |
+| 256k | 1× | 66% |
+| 512k | 4.8× | 43% |
+
+Token cost: half the calls took 79% fewer tokens at similar accuracy, in [How Do AI Agents Spend Your Money?](https://arxiv.org/abs/2604.22750v4).
+
+Accuracy: the MRCR test of [Context Arena](https://contextarena.ai/), as reported in [Opus 5 and the 1M Promise](https://gabrielmoraru.com/opus-5-1m-context-window/).
+
+**Bigger context: pay more, get less.** Cost per right answer ≈ context² ÷ accuracy.
+
+**A model upgrade does not solve this.** At 256k and 512k, Opus 5 is only a few points ahead of the older Opus 4.8. Context accuracy is hard to raise: the memory, GPUs and compute behind it grow only steadily, and a **model provider will not give you unlimited resources** to keep a long context accurate. A model that stays capable across a 1M window is not coming soon.
+
+Therefore, this skill gives a workflow, with clean agent and task division, that runs a swarm reliably at 250k.
+
+**Think you need 1M?** A bigger window still loses your requirements and decisions: at 512k, accuracy is 43%. The skill moves them out of the window into plan and spec files ([When the Specification Emerges](https://arxiv.org/abs/2603.17104)): subagents build from the files in fresh windows, reviewers check against them, and a compaction cannot drop them.
+
+## The approach
+
+1. **Divide by limits.** Build the workflow in advance to fit each session's context, instead of giving a session a token count to guess how much it can hold and hoping the model provider saves tokens for you.
+2. **Guard the costly downstream and intent mistakes.** A wrong result or a wrong reading of you is caught before work builds on it.
+3. **Decide, don't babysit.** Sessions solve what they can and bring you what is yours to decide.
+
+## Top five designs that save the most
+
+Percentages are of a job's token cost, by the cost equation above.
+
+**1. Division by the 250k limit.** The skill sets up the orchestration cycle for you, from main session to reviewer: who defines the work, who builds which piece and who reviews it. The pieces are cut to respect a session's 250k limit.<br>
+Token price **27% lower**; time lower; human load slightly higher; accuracy higher.
+
+**2. Self-managing sessions.** The session routes the work to the right part by itself, instead of relying on a human. A session is given the context and warnings it needs, when it needs them, and no more. It is given no unrealistic target and no bare metric to comply with: give a session a token or context number to stay under, and it tends to skip the review and drop work to meet it.<br>
+Token price **9% lower**; time lower; human load lower.
+
+**3. Custom compaction.** A compaction stops being a second copy of the session's plan, and stops writing a false, shrunken version of your skill and rules. They stay in their files, and the summary carries what is new.<br>
+Token price **11% lower**; time lower; human load lower; accuracy higher.
+
+**4. Direction check.** The main session gathers the facts it needs, then settles the direction with you. Then a subagent double checks that the main session read you right and prevents the main session from overbinding it, instead of agents building on a wrong reading of you.<br>
+Token price **40% lower**; human load higher; accuracy higher.
+
+**5. Work with plan files.** An orchestrator session actively maintains the plan and spec during its work, instead of guessing it at the start without the facts, or writing it at the end from memory when a long context has dropped its accuracy. So work is dispatched and handed off cleanly to subagent or recover after compact.<br>
+Token price **25% lower**; time **17% lower**; human load lower; accuracy higher.
 
 ## Uninstall
 
