@@ -180,7 +180,7 @@ function countLogs(paths) {
 // Records the times of the frames, and when body[data-loading] is gone again, from before the files are chosen.
 const WATCH_LOAD = `new Promise((started) => {
   const L = window.__load = { start: null, end: null, seen: false, frames: [] };
-  document.querySelector('#log-file').addEventListener('change', () => { L.start ??= performance.now(); }, { capture: true });
+  document.querySelector('#folder').addEventListener('change', () => { L.start ??= performance.now(); }, { capture: true });
   new MutationObserver(() => {
     L.seen = true;
     L.end = document.body.hasAttribute('data-loading') ? null : performance.now();
@@ -193,10 +193,15 @@ const WATCH_LOAD = `new Promise((started) => {
   requestAnimationFrame(tick);
 })`;
 
-/** Chooses the files in #log-file and waits for the page to have read them. */
+/**
+ * Gives the files to #folder and waits for the page to have read the largest of their sessions. A driver cannot pick a
+ * folder, so the attribute that makes the input a folder's is taken off first; an agent's log is then matched to its
+ * session by the sessionId it holds.
+ */
 async function load(browser, paths) {
   await browser.evaluate(WATCH_LOAD);
-  await browser.setFiles('#log-file', paths);
+  await browser.evaluate('document.querySelector("#folder").removeAttribute("webkitdirectory")');
+  await browser.setFiles('#folder', paths);
   const why = async () => `#log-error: "${await browser.evaluate('document.querySelector("#log-error")?.textContent ?? ""')}"; console: ${browser.errors.join(' | ') || 'no error'}`;
   await browser.waitFor('window.__load.seen', { timeout: 60_000 })
     .catch(async () => assert.fail(`body never had data-loading after the files were chosen; ${await why()}`));
@@ -229,10 +234,7 @@ function compareTotals(shown, expected) {
     .map(([name, value]) => `data-total="${name}": the page has ${shown[name]}, the files hold ${value}`);
 }
 
-const missingShown = (browser) => browser.evaluate(`(() => {
-  const e = document.querySelector('#missing');
-  return e && e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' ? e.getAttribute('data-value') : null;
-})()`);
+const textOf = (browser, selector) => browser.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? ''`);
 
 /**
  * Loads the files, then checks the totals. The gaps between frames are printed, and checked when SITE_LOGS is set: they are a
@@ -351,35 +353,39 @@ test('P2: the replay of a log: totals, missing agents, a compaction and frame ga
     await onPage(async (browser) => {
       await load(browser, paths);
       await eventually(async () => {
-        const shown = await missingShown(browser);
-        return shown === null || Number(shown) === 0 ? [] : [`#missing shows ${shown} with both agents' logs given`];
+        const says = await textOf(browser, '#r-how-text');
+        return says.includes('was given the log') ? [`with both agents' logs given, #r-how-text reads "${says}"`] : [];
       });
-      // The line under the playhead holds the session's counts at its minute: at the end, the whole log's.
-      const tickerAt = (place) => browser.evaluate(`(() => {
+      // The session's line holds its counts, and the key holds them up to the playhead: at the end, the whole log's.
+      const at = (place) => browser.evaluate(`(() => {
         const head = document.querySelector('#playhead');
         head.value = ${JSON.stringify(place)} === 'max' ? head.max : ${JSON.stringify(place)};
         head.dispatchEvent(new Event('input', { bubbles: true }));
-        return document.querySelector('#ticker').textContent;
+        return ['#readout', '#k-usd', '#k-agents', '#k-typed'].map((s) => document.querySelector(s).textContent).join(' | ');
       })()`);
-      const atEnd = `8 replies, 2 agents, $${byHand.cost.toFixed(2)} of tokens, 1 message typed.`;
+      const atEnd = `| $${byHand.cost.toFixed(2)} of tokens | 2 agents started | 1 message typed`;
       await eventually(async () => {
-        const says = await tickerAt('max');
-        return says.endsWith(atEnd) ? [] : [`the ticker at the end reads "${says}", expected it to end "${atEnd}"`];
+        const says = await at('max');
+        return says.endsWith(atEnd) ? [] : [`at the end the card reads "${says}", expected it to end "${atEnd}"`];
       });
       await eventually(async () => {
-        const says = await tickerAt(0);
-        return says.startsWith('0 min of ') && says.includes(' of 8 replies, ') ? [] : [`the ticker at the start reads "${says}"`];
+        const says = await at(0);
+        return says.startsWith('0 min of ') && says.includes(` of $${byHand.cost.toFixed(2)} of tokens`) ? [] : [`at the start the card reads "${says}"`];
+      });
+      await eventually(async () => {
+        const says = await textOf(browser, '#log-name');
+        return says.endsWith(' · 8 replies · 2 agents') ? [] : [`#log-name reads "${says}"`];
       });
     });
   });
 
-  await t.test('the main log alone says how many logs are missing', async (t) => {
+  await t.test('the main log alone says that its agents\' logs are missing', async (t) => {
     const [main] = smallSession(t);
     await onPage(async (browser) => {
       await load(browser, [main]);
       await eventually(async () => {
-        const shown = await missingShown(browser);
-        return shown === '2' ? [] : [`#missing ${shown === null ? 'is not shown' : `has data-value ${shown}`}, expected shown with 2`];
+        const says = await textOf(browser, '#r-how-text');
+        return says.includes('was given the log of none of the agents started') ? [] : [`#r-how-text reads "${says}"`];
       });
     });
   });
@@ -439,13 +445,13 @@ test('P3: the log stays in the browser: no request from the choice of the file, 
     };
     await load(browser, paths);
     await toTheEnd();
-    await browser.evaluate(`(() => {                         // the sample comes back, then the same files are dropped
-      document.querySelector('#back').click();
+    await browser.evaluate(`(() => {                         // then the same files are dropped
+      document.querySelector('#log-name').textContent = '';
       const drop = new DataTransfer();
       for (const [name, text] of ${JSON.stringify(files)}) drop.items.add(new File([text], name));
       dispatchEvent(new DragEvent('drop', { dataTransfer: drop, bubbles: true, cancelable: true }));
     })()`);
-    await browser.waitFor('!document.body.hasAttribute("data-loading") && document.querySelector("#log-name").textContent.endsWith("with 2 agents")', { timeout: 60_000 })
+    await browser.waitFor('!document.body.hasAttribute("data-loading") && document.querySelector("#log-name").textContent.endsWith(" · 2 agents")', { timeout: 60_000 })
       .catch(() => assert.fail('the dropped log was not played'));
     await toTheEnd();
     await sleep(1000);                                       // for a request sent late
@@ -492,6 +498,7 @@ test('P7: Tab, the arrows and Space reach and change pay, the size of the job, P
   const paths = smallSession(t);
   await onPage(async (browser) => {
     await load(browser, paths);
+    await browser.waitFor('document.querySelector("#play").textContent === "Play"', { timeout: 60_000 });   // a given session plays by itself
     await sleep(300);
     await browser.evaluate('document.activeElement?.blur(); scrollTo(0, 0)');
 
