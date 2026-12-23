@@ -5,7 +5,7 @@ The plugin runs with no setting of yours. The 16 options below change which mode
 To change one, type `/plugin configure agent-swarm` in Claude Code, fill in the options you want, and leave the others empty. From a terminal:
 
 ```
-echo '{"helper_model":"haiku"}' | claude plugin configure agent-swarm@affordable-agent-swarm --values-stdin
+echo '{"helper_model":"haiku"}' | claude plugin configure agent-swarm@swarm-fits-the-bill --values-stdin
 ```
 
 (In cmd.exe, leave the single quotes out.) A new session takes the change.

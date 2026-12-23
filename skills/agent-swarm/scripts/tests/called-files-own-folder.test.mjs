@@ -171,10 +171,10 @@ function assertStartAnswer(out, agentId, what) {
 }
 const AGENT_IDS = { lead: 'a0000000000000005', designer: 'a0f9e8d7c6b5a4938', other: 'a1b2c3d4e5f607182' };
 
-test('A6 SubagentStart with another name in front of the colon, or none of the skill\'s agents, gives no line: other:agent-swarm-lead, other:agent-swarm-designer, affordable-agent-swarm:agent-swarm-lead, general-purpose', async () => {
+test('A6 SubagentStart with another name in front of the colon, or none of the skill\'s agents, gives no line: other:agent-swarm-lead, other:agent-swarm-designer, swarm-fits-the-bill:agent-swarm-lead, general-purpose', async () => {
   assertStartAnswer(await startOut('agent-swarm-lead', AGENT_IDS.lead), AGENT_IDS.lead, 'control: the lead');
   assertStartAnswer(await startOut('agent-swarm-designer', AGENT_IDS.designer), AGENT_IDS.designer, 'control: the designer');
-  for (const agentType of ['other:agent-swarm-lead', 'other:agent-swarm-designer', 'affordable-agent-swarm:agent-swarm-lead', 'general-purpose']) {
+  for (const agentType of ['other:agent-swarm-lead', 'other:agent-swarm-designer', 'swarm-fits-the-bill:agent-swarm-lead', 'general-purpose']) {
     assert.equal(await startOut(agentType, AGENT_IDS.other), '', agentType);
   }
 });

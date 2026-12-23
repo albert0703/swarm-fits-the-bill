@@ -553,7 +553,7 @@ test('R1: no element of the page links to run/, and the page\'s folder holds no 
         let url;
         try { url = new URL(value, location.href); } catch { continue; }
         const beside = url.protocol === location.protocol && url.pathname.startsWith(folder) && /^run(\/|$)/.test(url.pathname.slice(folder.length));
-        if (beside || /affordable-agent-swarm\/run(\/|$)/.test(url.pathname)) found.push(`<${el.tagName.toLowerCase()} ${name}="${value}">`);
+        if (beside || /swarm-fits-the-bill\/run(\/|$)/.test(url.pathname)) found.push(`<${el.tagName.toLowerCase()} ${name}="${value}">`);
       }
     }
     return found;
@@ -854,7 +854,7 @@ test('R16: the title, the description, the link\'s preview and #h-bill are there
 // ---- R9, page-names 3: the replay's card ----
 
 const WAY = 'Your own sessions: install the plugin, then type /agent-swarm:replay in Claude Code.';
-const INSTALL = 'https://github.com/albert0703/affordable-agent-swarm#install';
+const INSTALL = 'https://github.com/albert0703/swarm-fits-the-bill#install';
 /** What #way-line says, links and holds, and whether it is in view. */
 const wayLine = (browser) => inPage(browser, () => {
   const line = document.querySelector('#way-line');

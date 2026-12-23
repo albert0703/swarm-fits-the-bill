@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "description": "For a job too long for one session: it divides the job into sessions that each fit 250k tokens, settles the direction with you before work is built on it, and brings you the decisions that are yours.",
   "author": { "name": "albert0703", "url": "https://github.com/albert0703" },
-  "homepage": "https://github.com/albert0703/affordable-agent-swarm",
-  "repository": "https://github.com/albert0703/affordable-agent-swarm",
+  "homepage": "https://github.com/albert0703/swarm-fits-the-bill",
+  "repository": "https://github.com/albert0703/swarm-fits-the-bill",
   "license": "MIT",
   "userConfig": {
     "designer_model": {

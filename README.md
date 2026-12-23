@@ -1,4 +1,4 @@
-# affordable-agent-swarm
+# swarm-fits-the-bill
 
 Context management is all you need: a balance between token price, time, human load and accuracy.
 
@@ -72,11 +72,11 @@ This sets a job of 5M tokens of content against the same job with no plan files 
 It needs [Claude Code](https://code.claude.com/docs/en/setup), [Node.js](https://nodejs.org) 22 or newer and [Git](https://git-scm.com). In Claude Code, type these three lines, one at a time:
 
 ```
-/plugin marketplace add albert0703/affordable-agent-swarm
+/plugin marketplace add albert0703/swarm-fits-the-bill
 ```
 
 ```
-/plugin install agent-swarm@affordable-agent-swarm
+/plugin install agent-swarm@swarm-fits-the-bill
 ```
 
 ```
@@ -98,7 +98,7 @@ If Claude Code does not know `/agent-swarm:setup`, type `/reload-plugins` and th
 Type `/agent-swarm:setup undo` in Claude Code first. Then:
 
 ```
-claude plugin marketplace remove affordable-agent-swarm
+claude plugin marketplace remove swarm-fits-the-bill
 ```
 
 ## In the repository

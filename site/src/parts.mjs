@@ -1,6 +1,6 @@
 // parts.mjs: what the page's scripts share: formats, the header, the theme and the bar chart.
 
-export const REPO = 'https://github.com/albert0703/affordable-agent-swarm';
+export const REPO = 'https://github.com/albert0703/swarm-fits-the-bill';
 
 // ---- numbers for the eye ----
 
@@ -54,7 +54,7 @@ export function header() {
     repaint();
   });
   top.replaceChildren(
-    el('a', { class: 'name', href: '#top' }, 'affordable-agent-swarm', el('small', {}, 'a Claude Code plugin')),
+    el('a', { class: 'name', href: '#top' }, 'swarm-fits-the-bill', el('small', {}, 'a Claude Code plugin')),
     el('nav', { 'aria-label': 'Parts of the page' }, LINKS.map(([href, text]) => el('a', { href }, text)), el('a', { href: REPO }, 'GitHub')),
     theme,
   );

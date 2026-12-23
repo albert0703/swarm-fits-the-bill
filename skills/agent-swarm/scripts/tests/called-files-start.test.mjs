@@ -391,7 +391,7 @@ test('S2 SubagentStart: `agent-swarm-<type>` with no prefix gives the same text 
 test('S3 SubagentStart: an agent_type that is none of the seven (another name in front of the colon, another agent, an unknown type) gives no byte; the lead of the same run gives its text', async () => {
   const cwd = work();
   await assertStart(await startText(SKILL, payloadOf('SubagentStart', 'lead', { cwd })), { type: 'lead', cwd });
-  for (const agentType of ['general-purpose', 'other:agent-swarm-lead', 'affordable-agent-swarm:agent-swarm-investigator', 'agent-swarm:agent-swarm-wizard', 'Explore']) {
+  for (const agentType of ['general-purpose', 'other:agent-swarm-lead', 'swarm-fits-the-bill:agent-swarm-investigator', 'agent-swarm:agent-swarm-wizard', 'Explore']) {
     assert.equal(await hook(SKILL, payloadOf('SubagentStart', 'lead', { cwd, agent_type: agentType })), '', agentType);
   }
 });
