@@ -1,13 +1,17 @@
 # swarm-fits-the-bill
 
-A repo that respects your token price and your attention, where others, like superpowers or grill-me, treat one as free.
+A repo that respects your token price and your attention.
+
+Most agent repos optimize one factor by charging the half you aren't tracking. `superpowers` spends your token quota, `grill-me` spends your attention, and no skill quietly costs the most of both.
+
+Tokens and attention on one bill, with your time at $40/hr:
 
 <a href="https://albert0703.github.io/swarm-fits-the-bill/site/"><picture><source media="(prefers-color-scheme: dark)" srcset="site/bill-dark.png"><img src="site/bill-light.png" width="720" alt="Your pay and the bill: one job with no skill, a light skill, a heavy skill and this skill, in dollars, the job’s time and your time"></picture></a>
 
 > [!TIP]
 > **Generally, if your hourly pay is 10 to 100 USD, preventing a session guessing you wrong is worth your time.**
 
-**Plug in your task size and your hourly pay on the [website](https://albert0703.github.io/swarm-fits-the-bill/site/), and it calculates your bill.**
+Plug in your task size and hourly pay on the [website](https://albert0703.github.io/swarm-fits-the-bill/site/) to calculate your own bill.
 
 ## Common pitfalls of a swarm
 
