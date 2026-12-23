@@ -297,7 +297,7 @@ function numbersText(opts) {
   L.push('', '**Guesses**', '', '| Number | Value | Why this value |', '|---|---|---|');
   for (const row of GUESS_ROWS) L.push(`| ${cell(row.number)} | ${row.value(opts)} | ${row.why()} |`);
   L.push('', '**The ledger**', '', LEDGER_NOTE, '');
-  L.push('The ledger\'s own cells stand in shared.md. Below is what calc-core.mjs exports: what an earlier count measured that one design switched off adds (under 0: takes off), and what each column beside no skill and this skill holds.', '');
+  L.push('The ledger\'s own cells stand in shared.md, and the column From names the line a figure is taken from in calc-table.md, columns.md or SPEC-16.md. Those four files are the author\'s working notes and are not in this repository. Below is what calc-core.mjs exports: what an earlier count measured that one design switched off adds (under 0: takes off), and what each column beside no skill and this skill holds.', '');
   L.push(`| Cell | ${LEDGER_JOBS.map((j) => j.name).join(' | ')} | From |`, '|---|---|---|---|---|---|');
   for (const row of ledgerRows()) L.push(`| ${row.join(' | ')} |`);
   const notes = columnNotes();

@@ -105,7 +105,7 @@ A number stands here with its reason: what it is made of, or why it has its size
 
 Part 2 of the result is one ledger of a job's terms with the rule of your check-ins: you look about once in 30 minutes of the sessions' work, and with you away your return is the check-in. The ledger is counted at four jobs of work (1M there, 5M there, 5M away, 16M away), and a job of another size from 0.2M to 50M is worked out from them. A design's switch moves the terms that design owns, and no skill is the ledger with the five off: one session does the whole job.
 
-The ledger's own cells stand in shared.md. Below is what calc-core.mjs exports: what an earlier count measured that one design switched off adds (under 0: takes off), and what each column beside no skill and this skill holds.
+The ledger's own cells stand in shared.md, and the column From names the line a figure is taken from in calc-table.md, columns.md or SPEC-16.md. Those four files are the author's working notes and are not in this repository. Below is what calc-core.mjs exports: what an earlier count measured that one design switched off adds (under 0: takes off), and what each column beside no skill and this skill holds.
 
 | Cell | 1M there | 5M there | 5M away | 16M away | From |
 |---|---|---|---|---|---|
